@@ -163,3 +163,25 @@ def test_the_route_still_counts_the_losses_at_a_place(lab: Lab) -> None:
     for count in range(1, stood[0] + 1):
         copy.did(walk, count)
     assert copy.loss_stands(LEAD) == 2 * LEAD
+
+
+def test_a_way_that_ends_in_the_dying_is_cut_to_before_the_mistake_however_often(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    r, route, harness, did = a_game(lab, monkeypatch, toy_hopper.DYING_FRAMES)
+    went, takes = WENT[toy_hopper.DYING_FRAMES], TAKES[toy_hopper.DYING_FRAMES]
+    short = went - takes - LEAD
+    for _ in range(3):  # the place costs a life three times: the lead is doubled twice
+        a_go(lab, r, did[len(route.moves) :], went)
+        r.finish()
+    # A way that ends in the dying, more than thirty steps before the count but after
+    # the mistake: cut to thirty steps before the mistake, and no further.
+    way = did[: went - LEAD - 2]
+    planted(route, harness, way)
+    assert short < len(way) < went - LEAD
+    with caplog.at_level(logging.INFO, logger=LOG):
+        a_go(lab, r, did[len(way) :], went)
+    assert lab.game.state.lives == START_LIVES - 1
+    assert CUT % (went, short, len(way)) in said(caplog)
+    assert route.moves == tuple(did[:short])
+    r.finish()

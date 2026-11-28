@@ -3144,7 +3144,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Expected changes:** `src/retro_ai_lab/training/episode.py`, `src/retro_ai_lab/training/route.py` (docstring), `tests/unit/training/test_remembered_way_same_lead.py` (new), the two tests named above (with approval), `README.md`, `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
 - **Test plan (written before the code; the try-outs above came first):**
   1. *The runner on the practice hopper* behind the real services, with a planted way and no search: four losses for good at the same step; the way cut 30 steps before it the first time and not again, the story ending 30, 60, 120 and 240 before it, the log's lines (criteria 1, 2).
-  2. *With the game's pause known* (T-1071): the story by the doubled lead and the pause, the way not cut to nothing (criteria 1, 2).
+  2. *With the game's pause known* (T-1071): the story by the doubled lead and the pause, the way not cut to nothing; a way that ends in the dying, planted after three losses at the place, cut to thirty steps before the mistake and no further (criteria 1, 2).
   3. *A way cut while it was played,* and then the same loss standing: not cut again (criteria 2, 3).
   4. *The route still counts the places* (criterion 3).
   5. *Deliberate breaks* of the changed lines, each of which a test must notice.
