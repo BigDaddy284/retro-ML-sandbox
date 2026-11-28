@@ -1290,11 +1290,11 @@ class EpisodeRunner:
         a few steps of a loss the AI finds no way past would bring every go to the
         same end. The next go arrives earlier, with room to do something else.
 
-        Where a loss stood at about the same place in earlier goes, the route notes it
-        (T-1029) and the log says so, and the lead is the same as the first time
-        (T-1074): ending further back each time (60, 120, 240 steps) cut what the AI
-        remembered of a level to nothing on the practice game's hard levels, and the
-        next go met every earlier place again.
+        Where a loss stood at about the same place in earlier goes, that room was not
+        enough: the route says how much further back to end the story (T-1029). The
+        way it began with is cut no further back than the first time (T-1074): cut
+        by the same doubled lead it was cut to nothing on the practice game's hard
+        levels, and the next go met every earlier place again.
 
         "Before it" is before the step the loss was settled at, as far as the game has
         shown how long it takes over a lost life (T-1071): a game that takes 54 steps
@@ -1307,14 +1307,14 @@ class EpisodeRunner:
         if route is None:
             return
         had = len(route.moves)
-        lead = LEAD
-        if route.loss_stands(LEAD) > LEAD:  # the route notes the place (T-1029)
+        lead = route.loss_stands(LEAD)
+        if lead > LEAD:
             log.info(
                 "A life went at step %d with no way past, about where one went for good "
-                "in an earlier go. What the AI remembers of this go still ends %d steps "
-                "before the place, as the first time: backing off further threw away "
-                "more of the way than it helped.",
+                "in an earlier go: the AI ends what it remembers of this go %d steps "
+                "before the place instead of %d, to come at it from further back.",
                 self._steps,
+                lead,
                 LEAD,
             )
         pause = self._settled_before()
@@ -1327,8 +1327,8 @@ class EpisodeRunner:
                 "step the life was counted at.",
                 pause,
             )
-        lead += pause
-        if route.failed(lead):
+        # The way is cut by the plain lead (T-1074), the story by the doubled one.
+        if route.failed(LEAD + pause):
             log.info(
                 "A life went at step %d, close behind the end of the way the AI remembers, "
                 "and it found no way past: it now remembers %d steps of that way instead "
@@ -1337,7 +1337,7 @@ class EpisodeRunner:
                 len(route.moves),
                 had,
             )
-        route.lost(lead)
+        route.lost(lead + pause)
 
     def _settled_before(self) -> int:
         """Steps before a life is counted that its loss was settled at, as far as the
