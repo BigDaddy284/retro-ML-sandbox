@@ -1,15 +1,15 @@
-"""T-1074: a place that keeps costing a life is not backed off from further each time.
+"""T-1074: at a place that keeps costing a life, the remembered way is cut no further
+back than the first time.
 
 Where a life goes for good and no way past is found, what the go remembers of itself
 ends ``LEAD`` steps before the place, and the way it began with too if it ended that
 close (T-1014, T-1015). T-1029 doubled that for each earlier loss that stood about
-there: 60, 120, at most 240 steps. On the practice game's hard levels (a walker
-pacing before every gap) lives keep going at the same few places, the doubling soon
-reached 240 and stayed there, and four times in one run it cut what the AI
-remembered of the level to nothing: the next go began from the very start and met
-the earlier places again. The same eight runs without the doubling finished 205
-levels against 107. The route still notes the places, and the log says when a loss
-stands where one stood before.
+there, 60, 120, at most 240 steps, for both. On the practice game's hard levels (a
+walker pacing before every gap) lives keep going at the same few places, the
+doubling soon reached 240 and stayed there, and four times in one run it cut what the
+AI remembered of the level to nothing: the next go began from the very start and met
+the earlier places again. The story still ends further back each time; the way is cut
+by the plain lead. The same eight runs finished 175 levels against 107.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import Lab, steps
 from tests.unit.training.test_remembered_way import planted, remembering
 from tests.unit.training.test_remembered_way_ends_before_the_mistake import (
+    LONG,
     TAKES,
     WENT,
     a_game,
@@ -41,10 +42,10 @@ CUT = (
     "found no way past: it now remembers %d steps of that way instead of %d, to arrive "
     "there earlier."
 )
-SAME = (
+BACK = (
     "A life went at step %d with no way past, about where one went for good in an earlier "
-    "go. What the AI remembers of this go still ends %d steps before the place, as the "
-    "first time: backing off further threw away more of the way than it helped."
+    "go: the AI ends what it remembers of this go %d steps before the place instead of %d, "
+    "to come at it from further back."
 )
 
 
@@ -52,7 +53,7 @@ def said(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [rec.getMessage() for rec in caplog.records if rec.name == LOG]
 
 
-def test_the_same_place_again_and_again_is_backed_off_from_as_the_first_time(
+def test_the_way_is_cut_once_and_the_story_further_back_each_time(
     lab: Lab, caplog: pytest.LogCaptureFixture
 ) -> None:
     r, route, harness = remembering(lab, ways_per_go=0)  # no search: every loss stands
@@ -76,27 +77,26 @@ def test_the_same_place_again_and_again_is_backed_off_from_as_the_first_time(
         r.finish()
         return lines
 
-    # The first time at the place: thirty steps before the loss, and the way that
-    # ended eight steps before it cut to there. Nothing said of an earlier go.
+    # The first time at the place: thirty steps before the loss, for the story and for
+    # the way that ended eight steps before it.
     assert go() == [CUT % (SECOND, SECOND - LEAD, len(way))]
     kept = tuple(way[: SECOND - LEAD])
     assert route.moves == kept and route.story == kept
-    # The second, third and fourth time: thirty steps before it still. The way, which
-    # ends thirty steps before it, is not cut for the loss (doubled, it was cut to 28
-    # steps the second time and to nothing the third). What a go is paid for playing it
-    # may end it a step or two earlier (T-1026), and that is all.
-    for _ in range(3):
+    # The second, third and fourth time: the story ends 60, 120 and 240 steps before
+    # the place (T-1029), and the way, which ends thirty steps before it, is not cut
+    # again: doubled, it was cut to 28 steps the second time and to nothing the third.
+    # What a go is paid for playing it may end it a step or two earlier (T-1026).
+    for lead in (2 * LEAD, 4 * LEAD, 8 * LEAD):
         remembered = len(route.moves)
-        assert go() == [SAME % (SECOND, LEAD)]
+        assert go() == [BACK % (SECOND, lead, LEAD)]
         assert r.remembered == remembered
-        assert route.story == kept
+        assert route.story == tuple(way[: max(0, SECOND - lead)])
         assert route.moves == kept[: len(route.moves)]
         assert len(route.moves) > SECOND - 2 * LEAD
-    # The route has noted the place each time (T-1029, written down with it, T-1064).
     assert route.to_dict()["stood"] == [SECOND] * 4
 
 
-def test_with_the_games_pause_known_the_lead_is_the_same_each_time(
+def test_with_the_games_pause_known_the_way_is_cut_by_the_plain_lead_and_the_pause(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     r, route, _, did = a_game(lab, monkeypatch, toy_hopper.DYING_FRAMES)
@@ -105,20 +105,50 @@ def test_with_the_games_pause_known_the_lead_is_the_same_each_time(
     a_go(lab, r, did, went)
     assert r.dying_steps == takes and route.story == tuple(did[:short])
     r.finish()
-    for _ in range(3):
+    kept = route.moves
+    assert 0 < len(kept) <= short
+    for lead in (2 * LEAD, 4 * LEAD):
         with caplog.at_level(logging.INFO, logger=LOG):
             caplog.clear()
             a_go(lab, r, did[len(route.moves) :], went)
         assert lab.game.state.lives == START_LIVES - 1
-        assert route.story == tuple(did[:short])
-        assert SAME % (went, LEAD) in said(caplog)
+        assert route.story == tuple(did[: max(0, went - takes - lead)])
+        assert BACK % (went, lead, LEAD) in said(caplog)
+        assert [line for line in said(caplog) if "close behind" in line] == []
         r.finish()
-        assert 0 < len(route.moves) <= short
+        # Doubled and before the mistake, that is before the start: the way was cut to
+        # nothing. It is as it was.
+        assert went - takes - lead < 0 and route.moves == kept
 
 
-def test_a_route_that_counts_earlier_losses_is_told_of_each(lab: Lab) -> None:
-    # The runner asks the route as before, so the route goes on counting: a loss the
-    # runner has left at a place doubles the lead for the next one there, as it did.
+def test_a_way_cut_while_it_was_played_is_not_cut_again_for_the_same_loss(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    r, route, harness, did = a_game(lab, monkeypatch, LONG)
+    went, takes = WENT[LONG], TAKES[LONG]
+    a_go(lab, r, did, went)  # a first go at the place: the game shows how long it takes
+    assert r.dying_steps == takes
+    r.finish()
+    planted(route, harness, did[: went + 10])  # a way that walks into the walker
+    with caplog.at_level(logging.INFO, logger=LOG):
+        a_go(lab, r, [], went)
+    assert r.remembered == went + 10 and lab.game.state.lives == START_LIVES - 1
+    lines = said(caplog)
+    assert (
+        f"A life went at step {went} while the AI was playing the way it remembers, so it "
+        f"no longer trusts that way from {takes + LEAD} steps before there."
+    ) in lines
+    # The second loss to stand at the place: the story ends twice the lead before the
+    # mistake, which is before the start, and the way stays where the first cut left it.
+    assert BACK % (went, 2 * LEAD, LEAD) in lines
+    assert route.story == () and route.moves == tuple(did[: went - takes - LEAD])
+    assert [line for line in lines if "close behind" in line] == []
+    r.finish()
+
+
+def test_the_route_still_counts_the_losses_at_a_place(lab: Lab) -> None:
+    # The runner asks the route as before, so a loss the runner has left at a place
+    # doubles the lead the route gives for the next one there.
     r, route, _ = remembering(lab, ways_per_go=0)
     walk = lab.move("right")
     lab.agent.script.extend([walk] * 100)
