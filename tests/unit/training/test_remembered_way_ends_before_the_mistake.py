@@ -160,10 +160,12 @@ def test_a_life_that_goes_while_the_way_is_played_is_not_trusted_from_before_the
         f"A life went at step {went} while the AI was playing the way it remembers, so it "
         f"no longer trusts that way from {takes + LEAD} steps before there."
     ) in lines
-    # And as this is the second loss that stands at the place, twice the lead before
-    # the mistake (T-1029), which here is before the start.
-    assert CUT % (went, 0, went - takes - LEAD) in lines
-    assert went - takes - 2 * LEAD < 0 and route.moves == ()
+    # And as this is the second loss that stands at the place, the story ends twice the
+    # lead before the mistake (T-1029), which here is before the start. The way, cut
+    # thirty steps before the mistake already, is not cut again (T-1074).
+    assert went - takes - 2 * LEAD < 0 and route.story == ()
+    assert route.moves == tuple(did[: went - takes - LEAD])
+    assert [line for line in lines if "close behind" in line] == []
     r.finish()
 
 

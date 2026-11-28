@@ -1,5 +1,6 @@
 """T-1029: the runner comes at a place that cost a life for good from further back
-each time, with the practice game and the real services."""
+each time, with the practice game and the real services. Since T-1074 that is the
+go's story: the remembered way is cut no further back than the first time."""
 
 from __future__ import annotations
 
@@ -59,14 +60,17 @@ def test_a_second_loss_at_the_place_backs_off_twice_as_far(
     assert go(SECOND) == [CUT % (SECOND, SECOND - LEAD, 80)]
     assert route.story == tuple(way[: SECOND - LEAD]) and route.moves == route.story
     # The next go arrives by that way, with thirty steps of its own, and the life goes
-    # at the same step: sixty steps before it this time, for the story and for the way.
-    assert go(SECOND) == [
-        BACK % (SECOND, 2 * LEAD, LEAD),
-        CUT % (SECOND, SECOND - 2 * LEAD, SECOND - LEAD),
-    ]
-    assert route.story == tuple(way[: SECOND - 2 * LEAD]) and route.moves == route.story
-    # The third go's way ends before the second jump, so it walks into the gap before
-    # the place: 28 steps short of it is the same place still, and 120 steps before
-    # the loss is before the start.
-    assert go(FIRST) == [BACK % (FIRST, 4 * LEAD, LEAD), CUT % (FIRST, 0, SECOND - 2 * LEAD)]
-    assert route.story == () and route.moves == ()
+    # at the same step: sixty steps before it this time for the story. The way, which
+    # ends thirty steps before it, is not cut again (T-1074; it was cut to 28 steps
+    # here, and to nothing the time after). What a go is paid for playing it may end it
+    # a step or two earlier (T-1026).
+    assert go(SECOND) == [BACK % (SECOND, 2 * LEAD, LEAD)]
+    assert route.story == tuple(way[: SECOND - 2 * LEAD])
+    assert route.moves == tuple(way[: len(route.moves)])
+    assert SECOND - 2 * LEAD < len(route.moves) <= SECOND - LEAD
+    # The third time, 120 steps before the loss for the story, which is before the
+    # start; the way is as it was.
+    kept = route.moves
+    assert go(SECOND) == [BACK % (SECOND, 4 * LEAD, LEAD)]
+    assert route.story == () and route.moves == kept[: len(route.moves)]
+    assert len(route.moves) > SECOND - 2 * LEAD

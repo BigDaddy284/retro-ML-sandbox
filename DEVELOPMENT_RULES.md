@@ -45,6 +45,7 @@ Every task entry in `TASK_TRACKER.md` uses this shape:
 
 - 100% of mandatory tests pass, or the task is not done. 99% is a failure.
 - Prohibited: skipping, disabling or `xfail`-ing a failing test; weakening assertions; catching and hiding errors; marking unfinished work done; proceeding with a known regression.
+- Changing an existing test (Boss, 28 Nov 2026): allowed only where the test pins down the very rule a task deliberately changes (for example "a second loss at a place cuts the way back 60 steps"), so that it describes the new rule. Never to get a pass: a test of a result (the AI gets further, crashes less, learns) that fails means the change is not good enough, and the change goes, not the test. Each such change is named in the task's scope and completion report with the reason.
 - An exclusion is allowed only when a test is genuinely inapplicable in an environment (for example, a real-emulator test on a CI runner with no emulator). It must be recorded in the task's results with a reason and a manual verification procedure that covers the gap.
 - Tests check behaviour, not merely that a class exists.
 
