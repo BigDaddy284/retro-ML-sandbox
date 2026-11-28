@@ -112,7 +112,14 @@ def test_the_next_search_about_a_place_is_told_what_got_past_there(
         # way, where there is one).
         first, again = asked.out[0], asked.out[2]
         assert again.way is not None and again.again and not first.again
-        assert again.way.change == first.way.change and again.way.moves == first.way.moves  # type: ignore[union-attr]
+        # The same change, begun as many steps before the loss, and the same moves from
+        # it on. (The moments the two searches go back to may lie a step apart since
+        # T-1075, which saves none between a life lost and the next look: the step of
+        # the change in its trace is then a step apart too.)
+        c1, c2 = first.way.change, again.way.change  # type: ignore[union-attr]
+        assert (c2.move, c2.hold) == (c1.move, c1.hold)
+        assert len(asked.traces[2]) - c2.at == len(asked.traces[0]) - c1.at
+        assert again.way.moves[c2.at :] == first.way.moves[c1.at :]  # type: ignore[union-attr]
         assert again.tries == (2 if told.plain is None else 3) < first.tries
         # It is kept from go to go, and a search for nothing leaves it as it is: the
         # next go loses three lives at the gap, and each search there is told it.

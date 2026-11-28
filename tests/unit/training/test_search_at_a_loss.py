@@ -142,11 +142,12 @@ def test_no_way_found_leaves_the_game_where_it_was(
     assert lab.game.state.lives == toy_hopper.START_LIVES - 1
     # The loss stands: what was saved before it leads nowhere any more.
     assert len(moments) == 0
-    # The go carries on as if nobody had looked, and saves afresh with its next step.
+    # The go carries on as if nobody had looked, and saves afresh with its first step
+    # after the watch has looked since the life went (T-1075; it was the next step).
     for step in range(DIED_AT, DIED_AT + 12):
         assert r.step()
         assert (lab.game.state, r.state, r.reward) == states[step]
-    assert [m.step for m in moments.kept] == [DIED_AT]
+    assert [m.step for m in moments.kept] == [DIED_AT + 1]
     result = r.finish()
     assert lab.agent.learned == taught
     assert (result.setbacks, result.ways_sought, result.ways_found) == (1, 1, 0)
