@@ -21,7 +21,7 @@ from retro_ai_lab.training.moments import Moments
 from retro_ai_lab.training.search import Search
 from retro_ai_lab.training.vision import Mark
 from tests.unit.training import test_going_back as going_back
-from tests.unit.training.test_going_back import DIED_AT, SLOTS, Lab, steps
+from tests.unit.training.test_going_back import DIED_AT, Lab, steps
 from tests.unit.training.test_remembered_way import remembering
 
 lab = going_back.lab  # the practice game behind the real services (pytest fixture)
@@ -32,7 +32,8 @@ def walking(lab: Lab, monkeypatch: pytest.MonkeyPatch, look_every: int) -> episo
     ``look_every`` steps, and whose searches find nothing: the loss stands, the game
     puts the player back, and the go walks on."""
     monkeypatch.setattr(episode, "find_way", lambda *a, **k: Search(None, 0))
-    r, _, _ = remembering(lab, moments=Moments(SLOTS, every=1), look_every=look_every)
+    slots = tuple(f"back{n}" for n in range(12))  # room for every moment after the loss
+    r, _, _ = remembering(lab, moments=Moments(slots, every=1), look_every=look_every)
     lab.agent.script.extend([lab.move("right")] * 200)
     return r
 
@@ -65,26 +66,31 @@ def test_a_moment_after_a_life_lost_is_of_the_life_after_it(
     r.finish()
 
 
-@pytest.mark.parametrize("look_every", [3, 5])
-def test_going_back_to_a_moment_after_the_loss_counts_no_new_ground(
+@pytest.mark.parametrize("look_every", [2, 3, 4, 5, 7])
+def test_going_back_to_the_first_moment_after_the_loss_counts_no_new_ground(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, look_every: int
 ) -> None:
     r = walking(lab, monkeypatch, look_every)
     r.begin()
     steps(r, DIED_AT)
-    watch = r.watch
-    assert watch is not None
-    reach = watch.ground.reach[0]
-    steps(r, look_every + 1)
-    moments = r.moments
-    assert moments is not None
-    after = [m for m in moments.kept if m.step >= DIED_AT]
+    watch, moments = r.watch, r.moments
+    assert watch is not None and moments is not None
+    # The first moment saved from the loss on, as soon as there is one.
+    for _ in range(look_every + 1):
+        after = [m for m in moments.kept if m.step >= DIED_AT]
+        if after:
+            break
+        steps(r, 1)
     assert after
+    steps(r, look_every)  # the watch has looked since the life went
+    reach, unit = watch.ground.reach[0], watch.ground.unit
+    assert unit is not None
     # Put back there and walked on short of where the life before went, the ground
-    # walked again is no new ground: the go had been there.
+    # walked again is no new ground: the go had been there. (A pixel or two of the
+    # camera's travel is how closely the screen measures it.)
     r.go_back(after[0])
     lives = lab.game.state.lives
     steps(r, DIED_AT - 12)
     assert lab.game.state.lives == lives  # short of the gap
-    assert watch.ground.reach[0] == reach
+    assert watch.ground.reach[0] - reach < unit
     r.finish()
