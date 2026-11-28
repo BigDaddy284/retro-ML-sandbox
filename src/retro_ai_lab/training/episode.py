@@ -1869,7 +1869,10 @@ class EpisodeRunner:
         """Save the game when a moment is due (T-1004). False if the link dropped.
 
         Only while a life or health value is watched: without one nothing can be seen
-        to be lost, so there is never a reason to go back.
+        to be lost, so there is never a reason to go back. And not between a life lost
+        and the watch's next look (T-1075): the moment would keep where the life went
+        as where the game is, and going back to it the walk from where the game put
+        the player back would count as new ground.
         """
         moments = self._moments
         if moments is None or self._cannot_save or not moments.due():
@@ -1878,6 +1881,11 @@ class EpisodeRunner:
             return True
         if self._ways_per_go and not self._ways_left and not self._ahead_left:
             return True  # no search is left to go back for (T-1007, T-1052)
+        if self._unseen_lost:
+            # A life has gone since the watch last looked (T-1075): its mark is of the
+            # game before the loss, and the game saved now has put the player back.
+            # The moment is saved once the watch has looked.
+            return True
         slot = moments.next_slot()
         try:
             with app_work.timed("step: save"):

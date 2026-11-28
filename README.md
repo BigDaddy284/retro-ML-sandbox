@@ -366,7 +366,11 @@ that has paid it best so far, with one small change at a time (a jump
 here, a button held longer there). If that finds nothing it plays its own
 last seconds again, again with one small change at a time. If it finds a
 way it plays on from there, so the go continues beyond the spot that
-killed it, and the brain learns from the way that worked.
+killed it, and the brain learns from the way that worked. Right after a
+life goes it saves no moment until it has looked at the screen again: a
+moment saved before that would remember the AI as still standing where it
+died, and going back to it, the walk from where the game restarted it would
+count as new ground.
 
 What counts as "past" depends on the game. Where the screen scrolls, a try
 must keep the life and reach ground the go had not been on: standing still

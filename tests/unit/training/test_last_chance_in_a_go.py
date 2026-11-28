@@ -360,10 +360,11 @@ def test_the_game_is_put_back_when_nothing_is_found(
     assert settled.endswith(" to find out).")
     assert "Went back 34 steps and made 1 tries" in missed and "none got past" in missed
     # The loss stands: what was saved before it leads nowhere any more. The go carries
-    # on, and saves afresh with its next step.
+    # on, and saves afresh with its first step after the watch has looked since the
+    # life went (T-1075; it was the next step).
     assert len(moments) == 0
     steps(r, 12)
-    assert [m.step for m in moments.kept] == [LONG_DIED]
+    assert [m.step for m in moments.kept] == [LONG_DIED + 1]
     assert lab.game.state.lives == toy_hopper.START_LIVES - 1
     result = r.finish()
     assert (result.setbacks, result.ways_sought, result.ways_found) == (1, 1, 0)
