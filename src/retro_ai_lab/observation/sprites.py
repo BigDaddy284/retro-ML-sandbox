@@ -46,7 +46,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
-from retro_ai_lab.observation.screen import to_array
+from retro_ai_lab.observation.screen import differs, to_array
 
 DEFAULT_TOLERANCE = 24  # per channel, out of 255
 DEFAULT_MIN_SCORE = 0.9
@@ -158,7 +158,7 @@ class SpriteTemplate:
             if len(background) != frame.channels:
                 raise ConfigurationError(f"The background colour needs {frame.channels} values.")
             bg = np.array(background, np.uint8)
-        solid = (crop != bg).any(axis=2)
+        solid = differs(crop, bg)
         if not solid.any():
             solid[:] = True
         return cls(
