@@ -38,15 +38,50 @@ DEFAULT_MAX_SIZE = 64  # wider or taller than this is scenery
 DEFAULT_MOST_KINDS = 256
 
 
+BACKDROP_STEP = 4  # every 4th pixel each way names the colours worth counting (T-1083)
+BACKDROP_FEW = 3  # of which the commonest few are counted over the whole screen
+
+
+def _packed_colours(arr: NDArray[np.uint8]) -> NDArray[np.uint32]:
+    """Each pixel's channels packed into 32 bits, in place: as many as four channels
+    need, unsigned so the colours sort as their values do."""
+    packed = arr[..., 0].astype(np.uint32)
+    for ch in range(1, arr.shape[2]):
+        packed <<= 8
+        packed |= arr[..., ch]
+    return packed
+
+
 def background_colour(frame: Frame) -> tuple[int, ...]:
-    """The commonest colour of the frame (ties go to the lowest colour value)."""
-    arr = to_array(frame).reshape(-1, frame.channels).astype(np.int64)
-    packed = arr[:, 0].copy()
-    for ch in range(1, frame.channels):
-        packed = (packed << 8) | arr[:, ch]
-    colours, counts = np.unique(packed, return_counts=True)
-    value = int(colours[int(np.argmax(counts))])
-    return tuple((value >> (8 * (frame.channels - 1 - ch))) & 0xFF for ch in range(frame.channels))
+    """The commonest colour of the frame (ties go to the lowest colour value).
+
+    Counted without sorting the screen where that can be shown to give the same
+    answer (T-1083): every ``BACKDROP_STEP``-th pixel names the commonest few colours,
+    and those are counted on the whole screen, commonest first, until one has more
+    pixels than all the colours not yet counted put together, which none of them can
+    then beat or tie. Where none does, every pixel is counted, as before."""
+    arr = to_array(frame)
+    channels = frame.channels
+    total = frame.width * frame.height
+    shown, often = np.unique(
+        _packed_colours(arr[::BACKDROP_STEP, ::BACKDROP_STEP]), return_counts=True
+    )
+    best, best_n, counted = 0, -1, 0
+    for i in np.argsort(-often, kind="stable")[:BACKDROP_FEW].tolist():
+        value = int(shown[i])
+        same = arr[..., 0] == np.uint8(value >> (8 * (channels - 1)))
+        for ch in range(1, channels):
+            same &= arr[..., ch] == np.uint8((value >> (8 * (channels - 1 - ch))) & 0xFF)
+        n = int(np.count_nonzero(same))
+        counted += n
+        if n > best_n or (n == best_n and value < best):
+            best, best_n = value, n
+        if best_n > total - counted:
+            break
+    else:
+        colours, counts = np.unique(_packed_colours(arr), return_counts=True)
+        best = int(colours[int(np.argmax(counts))])
+    return tuple((best >> (8 * (channels - 1 - ch))) & 0xFF for ch in range(channels))
 
 
 @dataclass(frozen=True, slots=True)

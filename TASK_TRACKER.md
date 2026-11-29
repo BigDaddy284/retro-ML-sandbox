@@ -169,6 +169,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-876 | The Rewards panel's warning line takes its colour from the theme (the `warning` label property) instead of an inline dark orange that was unreadable on the dark look | 8 | Done | 3/3 | see PR #138 |
 | T-877 | The go's log line names every reward that paid, biggest first, instead of three and "and N more" | 8 | Done | 3/3 | see PR #139 |
 | T-878 | "Progress goes up" and "Your score jumps up" pay only when the value beats its best so far in the go, so dying and covering the same ground again earns nothing until the AI gets further; a person's own "goes up" rows are untouched | 8 | Done | 3/3 | see PR #140 |
+| T-1083 | The backdrop's colour is counted in less time: the commonest colour of a screen, asked at every look, packed each pixel's channels into a 64-bit number and sorted them all; now every fourth pixel names the commonest few colours, which are counted on the whole screen until one has more pixels than all those not yet counted, and only where none does is every pixel sorted (packed into 32 bits). Same answers, about a sixth of the time on a practice screen | 8 | Done | 5/5 | PR #324 |
 | T-1082 | The camera's last move is tried first: where the move the camera made at the last look leaves nothing that votes differing on this one, and standing still does not, that move is taken without the search over every shift in reach. On the practice bench the last move fitted exactly in 1,122 of 2,418 searches, and the search found that same move in every one | 8 | Done | 6/6 | PR #323 |
 | T-1081 | Tried and measured, not built: building the counting tables (what may not vote at each shift of the camera watch, where the player's colours are for the colour signature) in place in whole numbers. The totals were the same, but in a running process the new way took about half the old time where its test, set before building, asks for half or better, and it failed that bar once in four runs; the change was taken out, the bar kept | 8 | Closed, not built | — | — |
 | T-1080 | A screen's colours are packed once a look: the camera watch packed each screen's three colour bytes into one number five times a look (the camera's move: this screen and the last; things known by their colours: this one; movers in the scenery: this one and the last), and the last screen had been packed the look before. The watch keeps the last two screens' packing, and a packing shifts in place instead of widening all three channels first | 8 | Done | 5/5 | PR #321 |
@@ -3129,6 +3130,33 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1083 – The backdrop's colour is counted in less time
+- **Status:** Done
+- **Phase:** 8 (Boss's log of 27 Nov: a step's look took 28 to 62 ms on his PC, the largest part of a step).
+- **Why now:** the profile of the practice bench after T-1082 has the catalogue's look at a screen (`ObjectCatalogue.observe`) at 8.2 s of a 23.6 s look, and in it `background_colour` at 0.72 ms a call, more than finding the things (`_objects`, 1.0 ms) less the labelling.
+- **Try-out (29 Nov, scratch):** on a hopper screen the old way (each pixel's channels widened to int64, shifted together, `np.unique`) took 0.60 to 0.62 ms; packing in place into uint32 (the first channel widened, the others shifted in, as T-1080 does) and `np.unique` on that took 0.21 to 0.26 ms, 0.33 to 0.44 of the time; the racer's small screen 0.019 against 0.022 ms. Same answers on 3,000 random screens of 1, 3 and 4 channels. A small hash table counted no faster (0.84 ms: scattering and gathering cost more than numpy's sort of 32-bit numbers).
+- **Objective:** `objects.background_colour` packs into uint32 in place and counts those; the answer (the commonest colour, ties to the lowest colour value) is unchanged, four channels included (uint32 keeps a first byte of 128 or more above the others, as int64 did).
+- **Scope:** `observation/objects.py` (`background_colour`), one new test file, the documents. **Not in it:** anything that uses the backdrop, the other packers.
+- **Acceptance criteria:**
+  1. The same colour as the old way on random screens of 1, 3 and 4 channels with few or many colours, on screens where two colours tie (the lower value wins), and on four-channel colours whose first byte is 128 or more.
+  2. The practice games' screens give the same backdrop as before, look by look.
+  3. On a hopper screen it takes at most six tenths of the old way's time (the bar set from the try-out's 0.33 to 0.44, before building).
+  4. The practice bench reports the same as on main.
+  5. `ruff format`, `ruff check`, `mypy` and the whole suite pass; no existing test is changed.
+- **Expected changes:** `src/retro_ai_lab/observation/objects.py`, `tests/unit/observation/test_backdrop_counted_faster.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan (written before the code; the try-out above came first):**
+  1. *A property test* against the old function, copied into the test, on random screens; ties and high first bytes by construction (criterion 1).
+  2. *Forty screens* of each practice game (criterion 2).
+  3. *Timing* (criterion 3) and *the bench* (criterion 4).
+  4. *Deliberate breaks:* packing into int32 (the high first byte then sorts below the others), ties to the highest value, the last channel dropped; each must fail a test.
+  5. *The existing tests* unchanged; the whole suite (criterion 5).
+- **Changed while building:** the first build (above: every pixel packed into uint32 and sorted) passed here (9 of 9, three runs) and on three of the four test machines, but the Linux machine with Python 3.12 timed it at 0.438 ms against 0.682, 0.64 of the old time where the test asks for 0.6. The bar was kept. The rework counts without sorting the screen wherever that can be shown to give the same answer: every 4th pixel each way (`BACKDROP_STEP`) is packed and sorted (a sixteenth of the screen), the commonest 3 there (`BACKDROP_FEW`) are counted on the whole screen plane by plane, commonest first, and the first time the best of those has more pixels than all the pixels not yet counted, it is the answer (nothing uncounted can beat or tie it). Otherwise every pixel is packed into uint32 and sorted, as in the first build. New tests: a colour only on rows the sample skips (counted in full, found), colours told apart by one channel only (four cases), the practice games' screens taking the shortcut every time, a screen with forty even colours counted in full. Measured here: 0.105 ms against 0.735 (0.14).
+- **Results (29 Nov):**
+  - The new tests: 16 of 16 pass. Deliberate breaks: a tie with what is not counted taken as a win (5 fail), no full count when nothing is shown to win (7), packing into int32 (3), the last channel's comparison dropped (2), the first channel's comparison dropped (3), and in the first build ties to the highest value (5).
+  - The practice bench (hopper, seed 0), main against this branch side by side, twice: the same report both times; 33.8 and 33.4 s against 31.8 and 31.0 s (about 6%).
+  - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: see the PR's checks and the run below.
+- **Completion report:** done, by the second way. Exact: a short cut is taken only where it is shown to give the same answer, and every pixel is counted otherwise. About half a millisecond off each look on a practice screen.
 
 ### T-1082 – The camera's last move is tried first
 - **Status:** Done
