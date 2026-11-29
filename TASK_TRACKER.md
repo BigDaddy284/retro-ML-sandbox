@@ -3151,7 +3151,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   5. *The existing tests* unchanged; the whole suite (criterion 5).
 - **Results (29 Nov):**
   - The new tests: 12 of 12 pass. The deliberate breaks each fail them: a memory of one screen only (4 fail), one found by frame number (1), a packing left writable (1), packings kept over a reset (1).
-  - Calls of the packer over 40 looks of each practice game: each screen once (before: three times by the watch's own count, five in `_camera_move`, `_known_by_their_colours` and `_movers_in_scenery`, two more inside `moving_mask`).
+  - Calls of the packer over 40 looks of each practice game: each screen once (before: seven times over the two looks it is in, by `_camera_move` twice, `_known_by_their_colours` once, `_movers_in_scenery` twice and `moving_mask` twice).
   - The practice bench (hopper, seed 0, six goes with look-ahead), main against this branch at once: the same report line for line; 44.4 s against 38.4 s.
   - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: 3,499 passed, 10 skipped (the real-emulator tests, which need BizHawk), none failed; no existing test changed.
 
