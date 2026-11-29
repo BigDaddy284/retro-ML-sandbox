@@ -900,9 +900,9 @@ class ObjectTracker:
         # ended above.
         last = self._scroll
         scroll: tuple[int, int] | None = None
-        if last != (0, 0) and abs(last[0]) <= reach[0] and abs(last[1]) <= reach[1]:
-            if _mismatch(a, b, va, vb, *last) == 0.0:
-                scroll = last
+        within = abs(last[0]) <= reach[0] and abs(last[1]) <= reach[1]
+        if last != (0, 0) and within and _mismatch(a, b, va, vb, *last) == 0.0:
+            scroll = last
         if scroll is None:
             scroll = _search(a, b, va, vb, *reach)
         still = _mismatch(a, b, va, vb, 0, 0)
