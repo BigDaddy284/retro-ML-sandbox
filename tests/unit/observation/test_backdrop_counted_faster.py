@@ -1,9 +1,11 @@
 """T-1083: the backdrop's colour is counted in less time.
 
 ``background_colour`` is the commonest colour of a screen, ties to the lowest
-colour value. It packed each pixel's channels into a 64-bit number and counted
-those; it now packs them in place into a 32-bit one, as many bits as four
-channels need. The answer must be exactly the old one.
+colour value. It packed each pixel's channels into a 64-bit number and sorted
+them all. Now every fourth pixel each way names the commonest few colours, which
+are counted on the whole screen until one has more pixels than all the colours not
+yet counted (none can then beat or tie it); failing that, every pixel is counted,
+packed into 32 bits. The answer must be exactly the old one either way.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from retro_ai_lab.emulator.fake.toy_hopper import BUTTON_NAMES as HOPPER_BUTTONS
 from retro_ai_lab.emulator.fake.toy_hopper import ToyHopper
 from retro_ai_lab.emulator.fake.toy_racer import BUTTON_NAMES as RACER_BUTTONS
 from retro_ai_lab.emulator.fake.toy_racer import ToyRacer
+from retro_ai_lab.observation import objects
 from retro_ai_lab.observation.objects import background_colour
 from retro_ai_lab.observation.screen import to_array
 
@@ -82,6 +85,49 @@ def test_every_channel_counts() -> None:
     pixels = np.zeros((3, 3, 3), np.uint8)
     pixels[:2, :, 2] = 7  # differs only in the last channel: six of (0, 0, 7)
     assert background_colour(_frame(pixels)) == (0, 0, 7)
+
+
+def test_a_colour_the_sample_misses_is_still_found() -> None:
+    # The commonest colour lies only on rows the every-fourth-pixel look skips: the
+    # few it names cannot be shown to win, so every pixel is counted.
+    pixels = np.zeros((16, 16, 3), np.uint8)
+    pixels[:, :] = (50, 50, 50)
+    pixels[1::4] = pixels[2::4] = (9, 9, 9)  # 128 pixels, none of them sampled
+    pixels[0::4, :4] = (60, 60, 60)
+    assert background_colour(_frame(pixels)) == (9, 9, 9) == _old(_frame(pixels))
+
+
+def _counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    sizes: list[int] = []
+    real = objects._packed_colours
+
+    def counted(arr: np.ndarray) -> np.ndarray:
+        sizes.append(arr.shape[0] * arr.shape[1])
+        return real(arr)
+
+    monkeypatch.setattr(objects, "_packed_colours", counted)
+    return sizes
+
+
+def test_a_screen_with_a_clear_backdrop_is_not_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
+    sizes = _counting(monkeypatch)
+    frames = list(_frames("hopper", 20)) + list(_frames("racer", 20))
+    for frame in frames:
+        assert background_colour(frame) == _old(frame)
+    # Only the every-fourth-pixel look was packed: the shortcut held on every screen.
+    assert len(sizes) == len(frames)
+    assert all(size <= ((240 + 3) // 4) * ((256 + 3) // 4) for size in sizes)
+
+
+def test_a_screen_with_no_clear_backdrop_is_counted_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sizes = _counting(monkeypatch)
+    rng = np.random.default_rng(5)
+    palette = rng.integers(0, 256, (40, 3), dtype=np.uint8)
+    frame = _frame(palette[rng.integers(0, 40, (64, 64))])  # forty colours, none ahead
+    assert background_colour(frame) == _old(frame)
+    assert sizes == [16 * 16, 64 * 64]
 
 
 def _frames(game: str, count: int) -> Iterator[Frame]:
