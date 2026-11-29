@@ -52,11 +52,12 @@ Sample = tuple[Frame, Box]
 
 
 def _packed(frame: Frame) -> NDArray[np.int64]:
-    """One whole number per pixel (the channels packed)."""
-    arr = to_array(frame).astype(np.int64)
-    out = arr[..., 0].copy()
+    """One whole number per pixel (the channels packed), shifted in place (T-1080)."""
+    arr = to_array(frame)
+    out = arr[..., 0].astype(np.int64)
     for ch in range(1, frame.channels):
-        out = (out << 8) | arr[..., ch]
+        out <<= 8
+        out |= arr[..., ch]
     return out
 
 
