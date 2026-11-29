@@ -39,11 +39,16 @@ DEFAULT_MOST_KINDS = 256
 
 
 def background_colour(frame: Frame) -> tuple[int, ...]:
-    """The commonest colour of the frame (ties go to the lowest colour value)."""
-    arr = to_array(frame).reshape(-1, frame.channels).astype(np.int64)
-    packed = arr[:, 0].copy()
+    """The commonest colour of the frame (ties go to the lowest colour value).
+
+    The channels are packed in place into 32 bits, as many as four need, which numpy
+    counts about three times faster than the 64 bits they were packed into before
+    (T-1083); unsigned, so the order of the colours, and so the ties, are as they were."""
+    arr = to_array(frame)
+    packed = arr[..., 0].astype(np.uint32)
     for ch in range(1, frame.channels):
-        packed = (packed << 8) | arr[:, ch]
+        packed <<= 8
+        packed |= arr[..., ch]
     colours, counts = np.unique(packed, return_counts=True)
     value = int(colours[int(np.argmax(counts))])
     return tuple((value >> (8 * (frame.channels - 1 - ch))) & 0xFF for ch in range(frame.channels))
