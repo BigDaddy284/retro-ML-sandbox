@@ -458,6 +458,10 @@ first the next time a life goes, or is seen going, about there: the same
 press, held as long, as many steps before the loss as it was the last time
 (the log line then ends "That is the change that got past about here
 before, tried first."). The AI keeps that for as long as the app is open.
+Each try in a search costs a step of the game and a look of the AI's eyes,
+so the less a look costs, the more tries fit in those 15 seconds; finding
+the things on a screen takes about half the time it did (T-1076), with
+exactly the same answers.
 Where a search finds nothing, the next line says what its tries came to:
 how many ran into the same loss no later, how many lost the life later and
 by how much, and how many kept it but were not counted as getting anywhere
