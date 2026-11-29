@@ -66,6 +66,9 @@ COARSE = 4  # the coarse search looks at every fourth pixel and tries every four
 KEEP = 3  # coarse answers looked at closely
 CODES = 254  # colours a byte numbers, with two numbers left for no say (T-1077)
 SMALL = 8192  # pixels of a screen at most whose shifts are counted all in one pass (T-1077)
+FEW_OUT = 0.125  # share of the screen after left out at most for votes from a table (T-1079)
+HASHED = 12  # bits of the table a colour is numbered by, through a hash of it (T-1079)
+_HASH = np.uint32(2654435761)  # Knuth's multiplier: packed colours spread over the slots
 GLASS_AFTER = 2  # camera moves a row stood still through before it counts as glass
 GLASS_MOST = 4  # ... and the most that are counted, so a row can be unlearnt again
 SCREEN_SHARE = 4  # the camera's reach is at most a quarter of the screen either way
@@ -147,6 +150,30 @@ _OUT_A = {True: CODES, False: -1}
 _OUT_B = {True: CODES + 1, False: -2}
 
 
+def _slots(packed: NDArray[np.int32]) -> NDArray[np.uint32]:
+    """Each packed colour's slot in a table of ``2 ** HASHED`` (a multiplicative hash)."""
+    as_unsigned = packed.view(np.uint32) if packed.dtype == np.int32 else packed.astype(np.uint32)
+    slots: NDArray[np.uint32] = (as_unsigned * _HASH) >> np.uint32(32 - HASHED)
+    return slots
+
+
+def _hashed(
+    colours: NDArray[np.int32], a: NDArray[np.int32], b: NDArray[np.int32]
+) -> tuple[NDArray[np.uint8], NDArray[np.uint8]] | None:
+    """Each pixel's colour as its place among ``colours`` (sorted), looked up in a small
+    table by a hash of the colour (T-1079), which costs less than a sorted search; None
+    where two of the colours share a slot or a pixel has a colour not among them."""
+    slots = _slots(colours)
+    if len(np.unique(slots)) != len(colours):
+        return None
+    table = np.zeros(1 << HASHED, np.uint8)
+    table[slots] = np.arange(len(colours), dtype=np.uint8)
+    ca, cb = table[_slots(a)], table[_slots(b)]
+    if not (np.array_equal(colours[ca], a) and np.array_equal(colours[cb], b)):
+        return None
+    return ca, cb
+
+
 def _marked(
     a: NDArray[np.int32],
     b: NDArray[np.int32],
@@ -163,6 +190,8 @@ def _marked(
     )
     codes: tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]] | None = None
     if len(colours) <= CODES:
+        codes = _hashed(colours, a, b)
+    if codes is None and len(colours) <= CODES:
         ia, ib = np.searchsorted(colours, a), np.searchsorted(colours, b)
         last = len(colours) - 1
         if np.array_equal(colours[np.minimum(ia, last)], a) and np.array_equal(
@@ -215,9 +244,72 @@ class _Shifts:
         before[ky : ky + height, kx : kx + width] = b
         says = np.zeros(before.shape, np.bool_)
         says[ky : ky + height, kx : kx + width] = True if vb is None else vb
+        # Contiguous, as the coarse look's every fourth pixel is not: compared faster.
+        a = np.ascontiguousarray(a)
+        va = None if va is None else np.ascontiguousarray(va)
         self._a, self._va, self._kx, self._ky = a, va, kx, ky
         self._before = sliding_window_view(before, (height, width))
         self._says = sliding_window_view(says, (height, width))
+        # The votes at a shift (T-1079): the screen's pixels, less those the screen
+        # after leaves out, less those the screen before leaves out in the shift's
+        # window (a summed-area table of the rimmed screen), plus those both leave
+        # out (the few the screen after leaves out, looked up in the window).
+        self._table: NDArray[np.int32] | None = None
+        self._out_after: NDArray[np.intp] = np.zeros(0, np.intp)
+        self._silent: NDArray[np.bool_] = np.zeros(0, np.bool_)
+        if va is None or a.size - int(np.count_nonzero(va)) <= FEW_OUT * a.size:
+            silent = ~says
+            rimmed = width + 2 * kx
+            table = np.zeros((height + 2 * ky + 1, rimmed + 1), np.int32)
+            table[1:, 1:] = silent.cumsum(axis=0, dtype=np.int32).cumsum(axis=1)
+            self._table, self._silent = table, silent.ravel()
+            if va is not None:
+                ys, xs = np.nonzero(~va)
+                self._out_after = ys * rimmed + xs
+
+    def votes(self, dx: int, dy: int) -> int:
+        """The pixels both screens let vote at the shift."""
+        top, left = dy + self._ky, dx + self._kx
+        if self._table is None:
+            says = self._says[top, left]
+            return int(np.count_nonzero(says if self._va is None else says & self._va))
+        t, (height, width) = self._table, self._a.shape
+        bottom, right = top + height, left + width
+        before_out = int(t[bottom, right] - t[top, right] - t[bottom, left] + t[top, left])
+        both_out = int(
+            np.count_nonzero(
+                self._silent.take(self._out_after + (top * (width + 2 * self._kx) + left))
+            )
+        )
+        return self._a.size - len(self._out_after) - before_out + both_out
+
+    def _votes_of(self, xs: range, ys: range) -> NDArray[np.intp] | None:
+        """:meth:`votes` of every shift of a block at once, from the table."""
+        if self._table is None:
+            return None
+        t, (height, width) = self._table, self._a.shape
+        tops = np.arange(ys.start, ys.stop) + self._ky
+        lefts = np.arange(xs.start, xs.stop) + self._kx
+        before_out = (
+            t[np.ix_(tops + height, lefts + width)]
+            - t[np.ix_(tops, lefts + width)]
+            - t[np.ix_(tops + height, lefts)]
+            + t[np.ix_(tops, lefts)]
+        )
+        votes: NDArray[np.intp] = self._a.size - len(self._out_after) - before_out.astype(np.intp)
+        if len(self._out_after):
+            corners = tops[:, None] * (width + 2 * self._kx) + lefts[None, :]
+            looked = self._silent[self._out_after[None, None, :] + corners[..., None]]
+            votes += np.count_nonzero(looked, axis=2)
+        return votes
+
+    def key(self, dx: int, dy: int) -> _Key | None:
+        """The rank key of one shift; None where no pixel votes at it."""
+        n = self.votes(dx, dy)
+        if not n:
+            return None
+        d = int(np.count_nonzero(self._before[dy + self._ky, dx + self._kx] != self._a))
+        return (round((d - (self._a.size - n)) / n, 6), abs(dx) + abs(dy), dy, dx)
 
     def keys(self, xs: range, ys: range) -> list[_Key]:
         """The rank keys of the shifts (dx in ``xs``, dy in ``ys``) that any pixel votes
@@ -227,17 +319,17 @@ class _Shifts:
         if size > SMALL:  # a pass a shift: an array the size of the screen at a time
             for dy in ys:
                 for dx in xs:
-                    says = self._says[dy + self._ky, dx + self._kx]
-                    n = int(np.count_nonzero(says if self._va is None else says & self._va))
-                    if n:
-                        d = int(np.count_nonzero(self._before[dy + self._ky, dx + self._kx] != a))
-                        keys.append((round((d - (size - n)) / n, 6), abs(dx) + abs(dy), dy, dx))
+                    key = self.key(dx, dy)
+                    if key is not None:
+                        keys.append(key)
             return keys
         across = slice(xs.start + self._kx, xs.stop + self._kx)
         down = slice(ys.start + self._ky, ys.stop + self._ky)
         differ = np.count_nonzero(self._before[down, across] != a, axis=(2, 3))
-        says = self._says[down, across]
-        votes = np.count_nonzero(says if self._va is None else says & self._va, axis=(2, 3))
+        votes = self._votes_of(xs, ys) if self._table is not None else None
+        if votes is None:
+            says = self._says[down, across]
+            votes = np.count_nonzero(says if self._va is None else says & self._va, axis=(2, 3))
         for j, (in_row, voted) in enumerate(zip(differ.tolist(), votes.tolist(), strict=True)):
             dy = ys.start + j
             for i, (d, n) in enumerate(zip(in_row, voted, strict=True)):
@@ -277,12 +369,12 @@ def _search(
             ky,
         )
         best = sorted(coarse.keys(range(-kx, kx + 1), range(-ky, ky + 1)))[:KEEP]
-        found = {(k[3], k[2]): k for k in whole.keys(range(0, 1), range(0, 1))}
+        shifts = {(0, 0)}  # and round the best few, each shift once (T-1079)
         for _, _, y, x in best:
-            xs = range(max(-max_dx, c * x - c + 1), min(max_dx + 1, c * x + c))
-            ys = range(max(-max_dy, c * y - c + 1), min(max_dy + 1, c * y + c))
-            found.update(((k[3], k[2]), k) for k in whole.keys(xs, ys))
-        ranked = sorted(found.values())
+            for dy in range(max(-max_dy, c * y - c + 1), min(max_dy + 1, c * y + c)):
+                for dx in range(max(-max_dx, c * x - c + 1), min(max_dx + 1, c * x + c)):
+                    shifts.add((dx, dy))
+        ranked = sorted(k for k in (whole.key(dx, dy) for dx, dy in shifts) if k is not None)
     if not ranked:
         return (0, 0)
     return ranked[0][3], ranked[0][2]
