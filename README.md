@@ -460,7 +460,8 @@ press, held as long, as many steps before the loss as it was the last time
 before, tried first."). The AI keeps that for as long as the app is open.
 Each try in a search costs a step of the game and a look of the AI's eyes,
 so the less a look costs, the more tries fit in those 15 seconds; finding
-the things on a screen takes about half the time it did (T-1076), with
+the things on a screen takes about half the time it did (T-1076), and
+weighing how far the camera moved about three quarters (T-1077), both with
 exactly the same answers.
 Where a search finds nothing, the next line says what its tries came to:
 how many ran into the same loss no later, how many lost the life later and
