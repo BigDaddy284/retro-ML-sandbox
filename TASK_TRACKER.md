@@ -3155,7 +3155,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results (29 Nov):**
   - The new tests: 16 of 16 pass. Deliberate breaks: a tie with what is not counted taken as a win (5 fail), no full count when nothing is shown to win (7), packing into int32 (3), the last channel's comparison dropped (2), the first channel's comparison dropped (3), and in the first build ties to the highest value (5).
   - The practice bench (hopper, seed 0), main against this branch side by side, twice: the same report both times; 33.8 and 33.4 s against 31.8 and 31.0 s (about 6%).
-  - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: see the PR's checks and the run below.
+  - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: 3,529 passed, 10 skipped (the real-emulator tests), none failed; all five test machines green on the rework; no existing test changed.
 - **Completion report:** done, by the second way. Exact: a short cut is taken only where it is shown to give the same answer, and every pixel is counted otherwise. About half a millisecond off each look on a practice screen.
 
 ### T-1082 – The camera's last move is tried first
