@@ -89,11 +89,15 @@ HISTORY = 30  # positions kept per track
 
 
 def _packed(frame: Frame) -> NDArray[np.int32]:
-    """One int per pixel (the channels packed), so comparing pixels is one comparison."""
-    arr = to_array(frame).astype(np.int32)
-    out = arr[..., 0].copy()
+    """One int per pixel (the channels packed), so comparing pixels is one comparison.
+
+    The first channel is widened and the others shifted into it in place (T-1080):
+    the same numbers as widening every channel first, a third less time."""
+    arr = to_array(frame)
+    out = arr[..., 0].astype(np.int32)
     for ch in range(1, frame.channels):
-        out = (out << 8) | arr[..., ch]
+        out <<= 8
+        out |= arr[..., ch]
     return out
 
 
@@ -485,8 +489,14 @@ def moving_mask(before: Frame, after: Frame, scroll: tuple[int, int]) -> NDArray
     left out.
     """
     _check_pair(before, after)
+    return _moving(_packed(after), _packed(before), scroll)
+
+
+def _moving(
+    a: NDArray[np.int32], b: NDArray[np.int32], scroll: tuple[int, int]
+) -> NDArray[np.bool_]:
+    """:func:`moving_mask` on packed screens (T-1080: the camera watch has them)."""
     dx, dy = scroll
-    a, b = _packed(after), _packed(before)
     out = np.zeros(a.shape, bool)
     h, w = a.shape
     if abs(dx) >= w or abs(dy) >= h:
@@ -596,6 +606,9 @@ class ObjectTracker:
         # the kinds: what an enemy looks like is the same every go.
         self._movers: dict[tuple[int, ...], str] = {}
         self._previous: Frame | None = None
+        # The packing of this screen and the last, by the screen itself (T-1080): a
+        # look wants each several times, and the last screen was packed the look before.
+        self._packings: list[tuple[Frame, NDArray[np.int32]]] = []
         self._tracks: dict[int, Track] = {}
         self._next_id = 1
         self._camera = (0, 0)  # where the camera is in the level, summed scrolls
@@ -692,6 +705,7 @@ class ObjectTracker:
     def reset(self) -> None:
         """Forget everything followed (a new go, a loaded state); kinds are kept."""
         self._previous = None
+        self._packings.clear()
         self._tracks.clear()
         self._camera = (0, 0)
         self._scroll = (0, 0)
@@ -807,10 +821,22 @@ class ObjectTracker:
             self._unexplained = 0.0
         self._match(objects, frame.number)
         self._previous = frame
+        self._packings = [(f, p) for f, p in self._packings if f is frame]
         self._hidden = hide
         return self.tracks()
 
     # ------------------------------------------------------------ internals
+
+    def _pack(self, frame: Frame) -> NDArray[np.int32]:
+        """``frame`` packed, once while it is this screen or the last (T-1080). The
+        packing is shared, so it cannot be written to."""
+        for seen, packed in self._packings:
+            if seen is frame:
+                return packed
+        packed = _packed(frame)
+        packed.flags.writeable = False
+        self._packings.append((frame, packed))
+        return packed
 
     def _camera_move(
         self,
@@ -819,7 +845,7 @@ class ObjectTracker:
         hide: tuple[int, int, int, int] | None,
         expect: tuple[int | None, int | None] | None = None,
     ) -> tuple[int, int]:
-        a, b = _packed(frame), _packed(prev)
+        a, b = self._pack(frame), self._pack(prev)
         self._unexplained = 0.0
         self._windowed, self._strips = False, None
         if self._stuck is None:
@@ -1225,7 +1251,7 @@ class ObjectTracker:
         still screen already, nor a patch bigger than a thing may be."""
         if not self._movers:
             return []
-        packed = _packed(frame)
+        packed = self._pack(frame)
         screen = (0, 0, frame.width, frame.height)
         found: list[ScreenObject] = []
         for colours, kind in self._movers.items():
@@ -1247,7 +1273,7 @@ class ObjectTracker:
         hide: tuple[int, int, int, int] | None = None,
     ) -> list[ScreenObject]:
         """Moving patches not already covered by a thing: a walker on the ground."""
-        moved = moving_mask(prev, frame, self._scroll)
+        moved = _moving(self._pack(frame), self._pack(prev), self._scroll)
         if self._stuck is not None:
             moved[self._stuck >= GLASS_AFTER] = False  # what is on the glass moves with nothing
         if self._strips is not None:
@@ -1277,7 +1303,7 @@ class ObjectTracker:
             return []
         labels, count = _label(_dilate(moved))
         arr = to_array(frame)
-        packed, before = _packed(frame), _packed(prev)
+        packed, before = self._pack(frame), self._pack(prev)
         bg = self._catalogue.background
         found: list[ScreenObject] = []
         for i in range(1, count + 1):

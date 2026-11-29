@@ -169,6 +169,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-876 | The Rewards panel's warning line takes its colour from the theme (the `warning` label property) instead of an inline dark orange that was unreadable on the dark look | 8 | Done | 3/3 | see PR #138 |
 | T-877 | The go's log line names every reward that paid, biggest first, instead of three and "and N more" | 8 | Done | 3/3 | see PR #139 |
 | T-878 | "Progress goes up" and "Your score jumps up" pay only when the value beats its best so far in the go, so dying and covering the same ground again earns nothing until the AI gets further; a person's own "goes up" rows are untouched | 8 | Done | 3/3 | see PR #140 |
+| T-1080 | A screen's colours are packed once a look: the camera watch packed each screen's three colour bytes into one number five times a look (the camera's move: this screen and the last; things known by their colours: this one; movers in the scenery: this one and the last), and the last screen had been packed the look before. The watch keeps the last two screens' packing, and a packing shifts in place instead of widening all three channels first | 8 | Done | 5/5 | PR pending |
 | T-1079 | The camera watch counts a shift's votes from a table: of the pixels both screens let vote, the count at a shift was a join of two masks the size of the screen, every shift of the close look. It is now the screen less the pixels the screen after leaves out, less those the screen before leaves out in the shift's window (a summed-area table), plus those both leave out (a look at the few the screen after leaves out). The same counts; T-1077's timing test failed on Windows, Python 3.11, at 0.86 of the old search against 0.85 | 8 | Done | 5/5 | see PR #320 |
 | T-1078 | Telling the things from the backdrop reads each colour plane once: "which pixels are not the backdrop's colour" was a comparison of every channel followed by `.any(axis=2)`, which numpy does slowly over a last axis of three; it is now one comparison a plane, joined. The same pixels, twelve times faster on a full screen, and it is done twice a look (the things on the screen and the floor beside the player) | 8 | Done | 5/5 | see PR #319 |
 | T-1077 | The camera watch weighs its shifts in less time, with the same answers: each colour of the two screens is a byte-sized number, a pixel with no say is a number of its own, and the coarse look at every fourth pixel counts all its shifts in one pass. After T-1076 the camera's search is the largest share of a look (16 to 20 s of a 45 to 49 s look on six practice goes) | 8 | Done | 5/5 | see PR #318 |
@@ -3126,6 +3127,33 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1080 – A screen's colours are packed once a look
+- **Status:** Done
+- **Phase:** 8 (Boss's log of 27 Nov: a step's look took 45 of 93 ms on his PC; every look a search makes costs it tries).
+- **Why now:** after T-1076 to T-1079 the profile of the practice bench (hopper, seed 0, six goes with look-ahead) has `tracking._packed` at 16,226 calls for 3,492 looks, 3.2 s of a 38 s look: `_camera_move` packs this screen and the last, `_known_by_their_colours` this one, `_movers_in_scenery` this one and the last. One of the five is new each look.
+- **Try-out (29 Nov, scratch):** packing a 256 by 240 screen of three channels by widening the first channel and shifting the others into it in place took 127 µs against 193 µs for widening all three channels first, with the same numbers (four channels included, whose first byte lands in the sign bit the same way).
+- **Objective:** `ObjectTracker` packs a screen at most once while it is this screen or the last (it keeps the two packings, by the screen itself, and forgets them on `reset`); the packing it hands out cannot be written to; `_packed` and `signature._packed` shift in place.
+- **Scope:** `observation/tracking.py` (`_packed`, `ObjectTracker`), `observation/signature.py` (`_packed`), one new test file, the documents. **Not in it:** `estimate_scroll` and `moving_mask` (functions of two screens with no memory), `places.py`, how often the watch looks.
+- **Changed while building:** counting the packer's calls showed `_movers_in_scenery` packed both screens a second time inside `moving_mask`, which the profile had not split out (seven packings a screen over two looks, not five). `moving_mask` now packs and hands the packings to `_moving`, and the watch calls `_moving` with its own; `moving_mask` itself is unchanged for its other callers. The memory is cut to this screen's packing when a look ends rather than when the next begins, so between looks it holds one.
+- **Acceptance criteria:**
+  1. Both `_packed` give exactly the numbers they gave before for one, three and four channels, every byte value included, as int32 and int64 as before.
+  2. Over a run of looks, the watch packs each screen once (counted by patching the packer), and the packing it uses is read-only.
+  3. A screen that is a different object with the same pixels is packed afresh (the memory is of the screen, not of what it shows); `reset` forgets.
+  4. The practice bench reports the same as on main.
+  5. `ruff format`, `ruff check`, `mypy` and the whole suite pass; no existing test is changed.
+- **Expected changes:** `src/retro_ai_lab/observation/tracking.py`, `src/retro_ai_lab/observation/signature.py`, `tests/unit/observation/test_pack_a_screen_once.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan (written before the code; the try-out above came first):**
+  1. *A property test* of both packers against the widen-first formula on random screens of 1, 3 and 4 channels (criterion 1).
+  2. *Forty looks* of each practice game through `ObjectTracker.update`, counting the packer's calls by screen (criteria 2, 3).
+  3. *The bench*, before and after, in Results (criterion 4).
+  4. *Deliberate breaks:* a memory that keeps one screen only, one keyed by the frame number, and a packing left writable; each must fail a test.
+  5. *The existing tests* unchanged; the whole suite (criterion 5).
+- **Results (29 Nov):**
+  - The new tests: 12 of 12 pass. The deliberate breaks each fail them: a memory of one screen only (4 fail), one found by frame number (1), a packing left writable (1), packings kept over a reset (1).
+  - Calls of the packer over 40 looks of each practice game: each screen once (before: seven times over the two looks it is in, by `_camera_move` twice, `_known_by_their_colours` once, `_movers_in_scenery` twice and `moving_mask` twice).
+  - The practice bench (hopper, seed 0, six goes with look-ahead), main against this branch at once: the same report line for line; 44.4 s against 38.4 s.
+  - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: 3,499 passed, 10 skipped (the real-emulator tests, which need BizHawk), none failed; no existing test changed.
 
 ### T-1079 – The camera watch counts a shift's votes from a table
 - **Status:** Done
