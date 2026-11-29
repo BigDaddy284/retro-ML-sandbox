@@ -296,7 +296,7 @@ class _Shifts:
             - t[np.ix_(tops + height, lefts)]
             + t[np.ix_(tops, lefts)]
         )
-        votes = self._a.size - len(self._out_after) - before_out.astype(np.intp)
+        votes: NDArray[np.intp] = self._a.size - len(self._out_after) - before_out.astype(np.intp)
         if len(self._out_after):
             corners = tops[:, None] * (width + 2 * self._kx) + lefts[None, :]
             looked = self._silent[self._out_after[None, None, :] + corners[..., None]]
