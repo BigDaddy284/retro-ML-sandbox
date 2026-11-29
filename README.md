@@ -464,7 +464,9 @@ the things on a screen takes about half the time it did (T-1076),
 telling them from the backdrop a twelfth (T-1078), weighing how far
 the camera moved about six tenths (T-1077, T-1079), and each screen is
 turned into numbers once a look instead of seven times over two
-(T-1080), all with exactly the same answers.
+(T-1080), all with exactly the same answers. Where the camera's last move
+explains the whole new screen, nothing else having moved, that move is
+taken without weighing the others (T-1082).
 Where a search finds nothing, the next line says what its tries came to:
 how many ran into the same loss no later, how many lost the life later and
 by how much, and how many kept it but were not counted as getting anywhere

@@ -893,7 +893,18 @@ class ObjectTracker:
         if int(np.max(xs) - np.min(xs)) < thin and int(np.max(ys) - np.min(ys)) < tall:
             return (0, 0)  # one small thing changed: that is no camera move
         self._searches += 1
-        scroll = _search(a, b, va, vb, *reach)
+        # The last look's move first (T-1082): where it leaves nothing that votes
+        # differing, no shift can do better, and the search would rank it first unless
+        # a smaller move fitted as well (a level of identical tiles). Standing still is
+        # not such a move: had nothing differed without a move, this look would have
+        # ended above.
+        last = self._scroll
+        scroll: tuple[int, int] | None = None
+        within = abs(last[0]) <= reach[0] and abs(last[1]) <= reach[1]
+        if last != (0, 0) and within and _mismatch(a, b, va, vb, *last) == 0.0:
+            scroll = last
+        if scroll is None:
+            scroll = _search(a, b, va, vb, *reach)
         still = _mismatch(a, b, va, vb, 0, 0)
         if scroll != (0, 0):
             # The best of a bad lot is no measure: after a cut to another place, or a
