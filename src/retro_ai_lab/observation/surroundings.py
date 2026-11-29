@@ -26,7 +26,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
-from retro_ai_lab.observation.screen import to_array
+from retro_ai_lab.observation.screen import differs, to_array
 
 Box = tuple[int, int, int, int]
 
@@ -87,7 +87,7 @@ def read(
     x, y, w, h = box
     if x >= frame.width or x + w <= 0 or y >= frame.height or y + h <= 0:
         return None
-    thing: NDArray[np.bool_] = (to_array(frame) != np.array(backdrop, np.uint8)).any(axis=2)
+    thing = differs(to_array(frame), backdrop)
     feet = max(0, y + h)
     # A column with anything in it from the player's feet down holds floor.
     floor = _any(thing[feet:], 0)

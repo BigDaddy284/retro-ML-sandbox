@@ -9,6 +9,7 @@ the understanding engine can tell static HUD areas from the playfield.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -55,6 +56,21 @@ def to_array(frame: Frame) -> NDArray[np.uint8]:
     return np.frombuffer(frame.pixels, dtype=np.uint8).reshape(
         frame.height, frame.width, frame.channels
     )
+
+
+def differs(arr: NDArray[np.uint8], colour: Sequence[int] | NDArray[np.uint8]) -> NDArray[np.bool_]:
+    """The pixels of ``arr`` (height, width, channels) whose colour is not ``colour``.
+
+    One comparison a colour plane, joined (T-1078): the same pixels as
+    ``(arr != colour).any(axis=2)``, which numpy does slowly over a last axis of
+    three, about twelve times faster on a whole screen."""
+    channels = arr.shape[2]
+    if len(colour) != channels:
+        raise ConfigurationError(f"The colour needs {channels} values.")
+    out: NDArray[np.bool_] = arr[..., 0] != np.uint8(colour[0])
+    for ch in range(1, channels):
+        out |= arr[..., ch] != np.uint8(colour[ch])
+    return out
 
 
 def _check_grid(grid: tuple[int, int], frame: Frame) -> None:

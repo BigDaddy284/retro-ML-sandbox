@@ -56,7 +56,7 @@ from retro_ai_lab.observation.objects import (
     _dilate,
     _label,
 )
-from retro_ai_lab.observation.screen import to_array
+from retro_ai_lab.observation.screen import differs, to_array
 
 DEFAULT_MAX_SHIFT = 8  # pixels a frame the camera may move either way
 # Every shift is tried while that costs no more than 8 pixels of reach either way on a
@@ -1111,7 +1111,7 @@ class ObjectTracker:
             crop = arr[y0 : y0 + h, x0 : x0 + w]
             mask = region[y0 : y0 + h, x0 : x0 + w].copy()
             if bg is not None:
-                mask &= (crop != np.array(bg, np.uint8)).any(axis=2)
+                mask &= differs(crop, bg)
             whole = None
             if self._whole and mask.any():
                 own = np.zeros(region.shape, np.bool_)

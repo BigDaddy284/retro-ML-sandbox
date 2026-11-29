@@ -30,7 +30,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
-from retro_ai_lab.observation.screen import to_array
+from retro_ai_lab.observation.screen import differs, to_array
 from retro_ai_lab.observation.sprites import SpriteTag, SpriteTemplate
 
 DEFAULT_MIN_PIXELS = 3  # smaller is a speck (a star, a stray pixel), not a thing
@@ -148,7 +148,7 @@ def _foreground(
         background = background_colour(frame)
     elif len(background) != frame.channels:
         raise ConfigurationError(f"The background colour needs {frame.channels} values.")
-    return arr, (arr != np.array(background, np.uint8)).any(axis=2)
+    return arr, differs(arr, background)
 
 
 def _objects(fg: NDArray[np.bool_], min_pixels: int, max_size: int) -> list[ScreenObject]:
