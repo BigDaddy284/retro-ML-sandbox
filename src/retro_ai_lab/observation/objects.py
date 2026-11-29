@@ -81,9 +81,18 @@ def _dilate(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
 
 
 def _label(mask: NDArray[np.bool_]) -> tuple[NDArray[np.int32], int]:
-    """Connected areas (8-neighbour) of a mask, numbered from 1; run-based union-find."""
-    height = mask.shape[0]
-    labels = np.zeros(mask.shape, np.int32)
+    """Connected areas (8-neighbour) of a mask, numbered from 1; run-based union-find.
+
+    Every row's runs are found at once and painted at once (T-1076); between those
+    the runs are joined one by one, in the order the row-at-a-time walk took them, so
+    the areas are numbered as they always were (callers go through them in order)."""
+    height, width = mask.shape
+    padded = np.zeros((height, width + 2), np.int8)
+    padded[:, 1:-1] = mask
+    rows, cols = np.nonzero(np.diff(padded, axis=1))
+    run_rows: list[int] = rows[::2].tolist()
+    starts: list[int] = cols[::2].tolist()
+    stops: list[int] = cols[1::2].tolist()
     parent: list[int] = [0]
 
     def find(i: int) -> int:
@@ -92,34 +101,43 @@ def _label(mask: NDArray[np.bool_]) -> tuple[NDArray[np.int32], int]:
             i = parent[i]
         return i
 
-    previous: list[tuple[int, int, int]] = []  # (start, stop, label) of the row above
-    padded = np.zeros(mask.shape[1] + 2, np.int8)
-    for y in range(height):
-        padded[1:-1] = mask[y]
-        edges = np.flatnonzero(np.diff(padded))
-        current: list[tuple[int, int, int]] = []
-        for start, stop in zip(edges[::2], edges[1::2], strict=True):
-            s, e = int(start), int(stop)
-            label = 0
-            for ps, pe, pl in previous:
-                if ps <= e and pe >= s:  # touches, diagonals included
-                    root = find(pl)
-                    if label == 0:
-                        label = root
-                    elif root != label:
-                        parent[root] = label
+    run_label = [0] * len(run_rows)
+    above_from = above_to = 0  # the runs of the row above: run_label[above_from:above_to]
+    row_from, row, nxt = 0, -2, 0
+    for k, y in enumerate(run_rows):
+        if y != row:
+            above_from, above_to = (row_from, k) if y == row + 1 else (k, k)
+            row_from, row, nxt = k, y, above_from
+        s, e = starts[k], stops[k]
+        # Runs above that end left of this one end left of every later run of the row.
+        while nxt < above_to and stops[nxt] < s:
+            nxt += 1
+        label = 0
+        q = nxt
+        while q < above_to and starts[q] <= e:  # touches, diagonals included
+            root = find(run_label[q])
             if label == 0:
-                label = len(parent)
-                parent.append(label)
-            current.append((s, e, label))
-            labels[y, s:e] = label
-        previous = current
+                label = root
+            elif root != label:
+                parent[root] = label
+            q += 1
+        if label == 0:
+            label = len(parent)
+            parent.append(label)
+        run_label[k] = label
     roots = np.array([find(i) for i in range(len(parent))], np.int32)
     # Renumber the roots 1..n.
     unique = np.unique(roots[1:]) if len(parent) > 1 else np.array([], np.int32)
     renumber = np.zeros(len(parent), np.int32)
     renumber[unique] = np.arange(1, len(unique) + 1, dtype=np.int32)
-    return renumber[roots][labels], len(unique)
+    # Each run adds its number where it starts and takes it off where it stops: runs
+    # of a row never touch, so the sum along the row is the run's number inside it.
+    edges = np.zeros((height, width + 1), np.int32)
+    numbers = renumber[roots][np.array(run_label, np.intp)]
+    edges[rows[::2], cols[::2]] = numbers
+    edges[rows[1::2], cols[1::2]] = -numbers
+    labels = np.cumsum(edges[:, :width], axis=1, dtype=np.int32)
+    return labels, len(unique)
 
 
 def _foreground(
