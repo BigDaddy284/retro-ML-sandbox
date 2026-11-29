@@ -39,11 +39,11 @@ the tracker without that.
 from __future__ import annotations
 
 import itertools
-from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
@@ -64,6 +64,8 @@ DEFAULT_MAX_SHIFT = 8  # pixels a frame the camera may move either way
 EXHAUSTIVE = 17 * 17 * 256 * 240
 COARSE = 4  # the coarse search looks at every fourth pixel and tries every fourth shift
 KEEP = 3  # coarse answers looked at closely
+CODES = 254  # colours a byte numbers, with two numbers left for no say (T-1077)
+SMALL = 8192  # pixels of a screen at most whose shifts are counted all in one pass (T-1077)
 GLASS_AFTER = 2  # camera moves a row stood still through before it counts as glass
 GLASS_MOST = 4  # ... and the most that are counted, so a row can be unlearnt again
 SCREEN_SHARE = 4  # the camera's reach is at most a quarter of the screen either way
@@ -139,24 +141,110 @@ def _mismatch(
     return float(np.count_nonzero(differ & ok)) / votes
 
 
-_Key = tuple[float, int, int, int]
+# The numbers a pixel with no say has, after and before, in bytes and in packed colours
+# (a packed colour is never below nought); the rim round the screen before has the latter.
+_OUT_A = {True: CODES, False: -1}
+_OUT_B = {True: CODES + 1, False: -2}
 
 
-def _rank(
+def _marked(
     a: NDArray[np.int32],
     b: NDArray[np.int32],
     va: NDArray[np.bool_] | None,
     vb: NDArray[np.bool_] | None,
-    shifts: Iterable[tuple[int, int]],
-) -> list[_Key]:
-    """The shifts, best first: least mismatch, then the smallest move."""
-    keys: list[_Key] = []
-    for dx, dy in shifts:
-        mismatch = _mismatch(a, b, va, vb, dx, dy)
-        if mismatch is not None:
-            keys.append((round(mismatch, 6), abs(dx) + abs(dy), dy, dx))
-    keys.sort()
-    return keys
+) -> tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]]:
+    """The two screens as :class:`_Shifts` compares them (T-1077): each colour a small
+    number, the same on both, so a comparison reads a byte, not four (the packed
+    colours where there are more than a byte can number); and a pixel with no say
+    a number of its own on each screen, so it differs from whatever it is laid over
+    and needs no mask of its own in the comparison."""
+    colours = np.unique(
+        np.concatenate((a[::COARSE, ::COARSE].ravel(), b[::COARSE, ::COARSE].ravel()))
+    )
+    codes: tuple[NDArray[np.integer[Any]], NDArray[np.integer[Any]]] | None = None
+    if len(colours) <= CODES:
+        ia, ib = np.searchsorted(colours, a), np.searchsorted(colours, b)
+        last = len(colours) - 1
+        if np.array_equal(colours[np.minimum(ia, last)], a) and np.array_equal(
+            colours[np.minimum(ib, last)], b
+        ):
+            codes = ia.astype(np.uint8), ib.astype(np.uint8)
+    if codes is None:
+        colours = np.union1d(np.unique(a), np.unique(b))  # a colour the look-over missed
+        if len(colours) <= CODES:
+            codes = (
+                np.searchsorted(colours, a).astype(np.uint8),
+                np.searchsorted(colours, b).astype(np.uint8),
+            )
+    ca: NDArray[np.integer[Any]]
+    cb: NDArray[np.integer[Any]]
+    if codes is None:
+        out_a, out_b = _OUT_A[False], _OUT_B[False]
+        ca, cb = a, b
+    else:
+        out_a, out_b = _OUT_A[True], _OUT_B[True]
+        ca, cb = codes
+    ma = ca if va is None else np.where(va, ca, ca.dtype.type(out_a))
+    mb = cb if vb is None else np.where(vb, cb, cb.dtype.type(out_b))
+    return ma, mb
+
+
+_Key = tuple[float, int, int, int]
+
+
+class _Shifts:
+    """The screens of :func:`_marked`, laid over each other at shifts within reach
+    (T-1077). The screen before is set in a rim with no say, so each shift is a window
+    of it, and a block of shifts is counted in one pass. A pixel whose partner is off
+    the screen is laid over the rim, so it differs and has no vote, as if it were left
+    out: the counts are those of each shift by itself."""
+
+    def __init__(
+        self,
+        a: NDArray[np.integer[Any]],
+        b: NDArray[np.integer[Any]],
+        va: NDArray[np.bool_] | None,
+        vb: NDArray[np.bool_] | None,
+        kx: int,
+        ky: int,
+    ) -> None:
+        height, width = a.shape
+        before = np.full(
+            (height + 2 * ky, width + 2 * kx), _OUT_B[bool(b.dtype == np.uint8)], b.dtype
+        )
+        before[ky : ky + height, kx : kx + width] = b
+        says = np.zeros(before.shape, np.bool_)
+        says[ky : ky + height, kx : kx + width] = True if vb is None else vb
+        self._a, self._va, self._kx, self._ky = a, va, kx, ky
+        self._before = sliding_window_view(before, (height, width))
+        self._says = sliding_window_view(says, (height, width))
+
+    def keys(self, xs: range, ys: range) -> list[_Key]:
+        """The rank keys of the shifts (dx in ``xs``, dy in ``ys``) that any pixel votes
+        at: the share that differ of those that vote, then the smallest move."""
+        a, size = self._a, self._a.size
+        keys: list[_Key] = []
+        if size > SMALL:  # a pass a shift: an array the size of the screen at a time
+            for dy in ys:
+                for dx in xs:
+                    says = self._says[dy + self._ky, dx + self._kx]
+                    n = int(np.count_nonzero(says if self._va is None else says & self._va))
+                    if n:
+                        d = int(np.count_nonzero(self._before[dy + self._ky, dx + self._kx] != a))
+                        keys.append((round((d - (size - n)) / n, 6), abs(dx) + abs(dy), dy, dx))
+            return keys
+        across = slice(xs.start + self._kx, xs.stop + self._kx)
+        down = slice(ys.start + self._ky, ys.stop + self._ky)
+        differ = np.count_nonzero(self._before[down, across] != a, axis=(2, 3))
+        says = self._says[down, across]
+        votes = np.count_nonzero(says if self._va is None else says & self._va, axis=(2, 3))
+        for j, (in_row, voted) in enumerate(zip(differ.tolist(), votes.tolist(), strict=True)):
+            dy = ys.start + j
+            for i, (d, n) in enumerate(zip(in_row, voted, strict=True)):
+                if n:
+                    dx = xs.start + i
+                    keys.append((round((d - (size - n)) / n, 6), abs(dx) + abs(dy), dy, dx))
+        return keys
 
 
 def _search(
@@ -167,31 +255,34 @@ def _search(
     max_dx: int,
     max_dy: int,
 ) -> tuple[int, int]:
-    """:func:`estimate_scroll` on packed screens and masks of the pixels that vote."""
-    if (2 * max_dx + 1) * (2 * max_dy + 1) * a.size <= EXHAUSTIVE:
-        shifts = {
-            (dx, dy) for dy in range(-max_dy, max_dy + 1) for dx in range(-max_dx, max_dx + 1)
-        }
+    """:func:`estimate_scroll` on packed screens and masks of the pixels that vote.
+
+    The shifts are ranked best first, by least mismatch, then the smallest move."""
+    ma, mb = _marked(a, b, va, vb)
+    whole = _Shifts(ma, mb, va, vb, max_dx, max_dy)
+    across, down = range(-max_dx, max_dx + 1), range(-max_dy, max_dy + 1)
+    if len(across) * len(down) * a.size <= EXHAUSTIVE:
+        ranked = sorted(whole.keys(across, down))
     else:
         # Every fourth pixel, every fourth shift, over the whole reach; then every
         # shift round the best few. A reach of 32 costs less than 8 does in full.
         c = COARSE
         kx, ky = -(-max_dx // c), -(-max_dy // c)
-        coarse = _rank(
-            a[::c, ::c],
-            b[::c, ::c],
+        coarse = _Shifts(
+            ma[::c, ::c],
+            mb[::c, ::c],
             None if va is None else va[::c, ::c],
             None if vb is None else vb[::c, ::c],
-            ((x, y) for y in range(-ky, ky + 1) for x in range(-kx, kx + 1)),
+            kx,
+            ky,
         )
-        shifts = {(0, 0)}
-        for key in coarse[:KEEP]:
-            y, x = key[2], key[3]
-            for dy in range(c * y - c + 1, c * y + c):
-                for dx in range(c * x - c + 1, c * x + c):
-                    if abs(dx) <= max_dx and abs(dy) <= max_dy:
-                        shifts.add((dx, dy))
-    ranked = _rank(a, b, va, vb, shifts)
+        best = sorted(coarse.keys(range(-kx, kx + 1), range(-ky, ky + 1)))[:KEEP]
+        found = {(k[3], k[2]): k for k in whole.keys(range(0, 1), range(0, 1))}
+        for _, _, y, x in best:
+            xs = range(max(-max_dx, c * x - c + 1), min(max_dx + 1, c * x + c))
+            ys = range(max(-max_dy, c * y - c + 1), min(max_dy + 1, c * y + c))
+            found.update(((k[3], k[2]), k) for k in whole.keys(xs, ys))
+        ranked = sorted(found.values())
     if not ranked:
         return (0, 0)
     return ranked[0][3], ranked[0][2]
@@ -210,7 +301,7 @@ def _search_each(
     looks), so each can be tried, and a coarse look at every fourth of them would miss
     the thin things a move across little scenery is told by. Of more than ``FEW``, that
     many vote, picked without a pattern (every other one would be one side of each thin
-    thing, and a pixel more or less would fit as well). Ranked as :func:`_rank` does;
+    thing, and a pixel more or less would fit as well). Ranked as :func:`_search` ranks;
     (0, 0) where none votes."""
     ys, xs = np.nonzero(votes)
     if len(ys) == 0:
