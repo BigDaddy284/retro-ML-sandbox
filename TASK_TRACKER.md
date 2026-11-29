@@ -169,7 +169,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-876 | The Rewards panel's warning line takes its colour from the theme (the `warning` label property) instead of an inline dark orange that was unreadable on the dark look | 8 | Done | 3/3 | see PR #138 |
 | T-877 | The go's log line names every reward that paid, biggest first, instead of three and "and N more" | 8 | Done | 3/3 | see PR #139 |
 | T-878 | "Progress goes up" and "Your score jumps up" pay only when the value beats its best so far in the go, so dying and covering the same ground again earns nothing until the AI gets further; a person's own "goes up" rows are untouched | 8 | Done | 3/3 | see PR #140 |
-| T-1083 | The backdrop's colour is counted in less time: the commonest colour of a screen, asked at every look, packed each pixel's channels into a 64-bit number and sorted them; it now packs them in place into a 32-bit one (as many bits as four channels need), which numpy counts about three times faster, with the same answer | 8 | In progress | 0/5 | — |
+| T-1083 | The backdrop's colour is counted in less time: the commonest colour of a screen, asked at every look, packed each pixel's channels into a 64-bit number and sorted them; it now packs them in place into a 32-bit one (as many bits as four channels need), which numpy counts about three times faster, with the same answer | 8 | Done | 5/5 | PR pending |
 | T-1082 | The camera's last move is tried first: where the move the camera made at the last look leaves nothing that votes differing on this one, and standing still does not, that move is taken without the search over every shift in reach. On the practice bench the last move fitted exactly in 1,122 of 2,418 searches, and the search found that same move in every one | 8 | Done | 6/6 | PR #323 |
 | T-1081 | Tried and measured, not built: building the counting tables (what may not vote at each shift of the camera watch, where the player's colours are for the colour signature) in place in whole numbers. The totals were the same, but in a running process the new way took about half the old time where its test, set before building, asks for half or better, and it failed that bar once in four runs; the change was taken out, the bar kept | 8 | Closed, not built | — | — |
 | T-1080 | A screen's colours are packed once a look: the camera watch packed each screen's three colour bytes into one number five times a look (the camera's move: this screen and the last; things known by their colours: this one; movers in the scenery: this one and the last), and the last screen had been packed the look before. The watch keeps the last two screens' packing, and a packing shifts in place instead of widening all three channels first | 8 | Done | 5/5 | PR #321 |
@@ -3132,7 +3132,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
 
 ### T-1083 – The backdrop's colour is counted in less time
-- **Status:** In progress
+- **Status:** Done
 - **Phase:** 8 (Boss's log of 27 Nov: a step's look took 28 to 62 ms on his PC, the largest part of a step).
 - **Why now:** the profile of the practice bench after T-1082 has the catalogue's look at a screen (`ObjectCatalogue.observe`) at 8.2 s of a 23.6 s look, and in it `background_colour` at 0.72 ms a call, more than finding the things (`_objects`, 1.0 ms) less the labelling.
 - **Try-out (29 Nov, scratch):** on a hopper screen the old way (each pixel's channels widened to int64, shifted together, `np.unique`) took 0.60 to 0.62 ms; packing in place into uint32 (the first channel widened, the others shifted in, as T-1080 does) and `np.unique` on that took 0.21 to 0.26 ms, 0.33 to 0.44 of the time; the racer's small screen 0.019 against 0.022 ms. Same answers on 3,000 random screens of 1, 3 and 4 channels. A small hash table counted no faster (0.84 ms: scattering and gathering cost more than numpy's sort of 32-bit numbers).
@@ -3151,6 +3151,11 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   3. *Timing* (criterion 3) and *the bench* (criterion 4).
   4. *Deliberate breaks:* packing into int32 (the high first byte then sorts below the others), ties to the highest value, the last channel dropped; each must fail a test.
   5. *The existing tests* unchanged; the whole suite (criterion 5).
+- **Results (29 Nov):**
+  - The new tests: 9 of 9 pass, three runs in a row. Deliberate breaks: packing into int32 (3 fail), ties to the highest value (5), the last channel dropped (7).
+  - The practice bench (hopper, seed 0), main against this branch side by side, three times: the same report every time; 34.7, 38.0 and 35.3 s against 34.5, 35.5 and 36.0 s. About 2%, within the spread from run to run: the backdrop was about 0.4 ms of a look's 7 here.
+  - `ruff format`, `ruff check`, `mypy` (155 files) and mypy under Python 3.11 on `observation/` pass. The whole suite: 3,522 passed, 10 skipped (the real-emulator tests), none failed; no existing test changed.
+- **Completion report:** done as planned. Exact, and small: it takes a third of a millisecond off each look.
 
 ### T-1082 – The camera's last move is tried first
 - **Status:** Done
