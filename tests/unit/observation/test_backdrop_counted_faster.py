@@ -87,6 +87,17 @@ def test_every_channel_counts() -> None:
     assert background_colour(_frame(pixels)) == (0, 0, 7)
 
 
+@pytest.mark.parametrize(("channels", "plane"), [(3, 1), (3, 2), (4, 0), (4, 3)])
+def test_colours_told_apart_by_one_channel_are_counted_apart(channels: int, plane: int) -> None:
+    # The sampled corner is a colour that differs from the backdrop in one channel only,
+    # and it is the rarer one: counting it must not count the backdrop with it.
+    pixels = np.zeros((4, 4, channels), np.uint8)
+    pixels[0, :] = 0
+    pixels[0, :, plane] = 7  # five of the rare colour, the sampled corner among them
+    pixels[1, 0, plane] = 7
+    assert background_colour(_frame(pixels)) == tuple([0] * channels) == _old(_frame(pixels))
+
+
 def test_a_colour_the_sample_misses_is_still_found() -> None:
     # The commonest colour lies only on rows the every-fourth-pixel look skips: the
     # few it names cannot be shown to win, so every pixel is counted.
