@@ -251,6 +251,23 @@ def hard_run() -> dict[str, Any]:
     sought: list[object] = []
     real_find = episode.find_way
     real_sought = EpisodeRunner._sought_about
+    real_seek = EpisodeRunner._seek
+    real_moved = EpisodeRunner._moved_since
+    near: list[str] = []
+    moved: list[bool] = []
+
+    def spy_seek(self: EpisodeRunner, **kw: Any) -> bool:
+        near.append(kw.get("near", ""))
+        moved.clear()
+        try:
+            return real_seek(self, **kw)
+        finally:
+            near.pop()
+
+    def spy_moved(self: EpisodeRunner, step: int) -> bool:
+        got = real_moved(self, step)
+        moved.append(got)
+        return got
 
     def spy_sought(self: EpisodeRunner, where: Any) -> Any:
         got = real_sought(self, where)
@@ -260,6 +277,7 @@ def hard_run() -> dict[str, Any]:
     def spy(*args: Any, **kw: Any) -> Search:
         before = sought[-1] if sought else None
         sought.clear()
+        mover = moved[-1] if moved else None
         got = real_find(*args, **kw)
         without = None
         if got.waited:
@@ -270,6 +288,8 @@ def hard_run() -> dict[str, Any]:
                 "space": args[3],
                 "trace": list(args[2]),
                 "sought": before,
+                "near": near[-1] if near else "",
+                "mover": mover,
                 "found": got,
                 "without": without,
             }
@@ -289,6 +309,8 @@ def hard_run() -> dict[str, Any]:
         monkeypatch.setattr(toy_hopper, "_level", _hard)
         monkeypatch.setattr(episode, "find_way", spy)
         monkeypatch.setattr(EpisodeRunner, "_sought_about", spy_sought)
+        monkeypatch.setattr(EpisodeRunner, "_seek", spy_seek)
+        monkeypatch.setattr(EpisodeRunner, "_moved_since", spy_moved)
         practice_bench.run(GOES, seed=0, look_ahead=True, dying_frames=48, pc_time=True)
     logger.removeHandler(handler)
     logger.setLevel(old)
@@ -322,7 +344,11 @@ def test_the_runner_asks_for_it_where_a_search_found_nothing_before(
     calls = hard_run["calls"]
     for c in calls:
         kw = c["kw"]
-        expected = c["sought"] is not None and not kw.get("stood") and not kw.get("still")
+        # Where something that moves was near: a thing of a kind that has cost a life
+        # seen coming, or a thing that moves in reach at a look in what it goes back
+        # over.
+        harm = bool(c["near"]) or bool(c["mover"])
+        expected = c["sought"] is not None and not kw.get("stood") and not kw.get("still") and harm
         assert kw.get("wait", False) is expected
     assert any(c["kw"].get("wait") for c in calls)
     assert any(not c["kw"].get("wait") and not c["kw"].get("stood") for c in calls)

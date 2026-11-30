@@ -41,6 +41,7 @@ import logging
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 
 from retro_ai_lab.core import ConfigurationError, Frame
 from retro_ai_lab.observation.camera_memory import CameraMemory
@@ -62,6 +63,8 @@ DEFAULT_LOOK_EVERY = 2  # steps between two looks (a look costs a screenshot and
 SOON_LOOKS = 45
 FIRST_LOOK_REACH = 16  # pixels from where the player was found, at a go's first look
 PART_REACH = 128  # pixels across within which a thing is in the brain's view (T-978)
+# Sightings in a row a thing must have moved between to be taken as moving (T-1086).
+MOVING_LOOKS = 3
 NEAR = 48  # pixels across within which a thing is "close" rather than "coming"
 LEVEL = 8  # pixels within which a thing is level with the player, or on top of it
 HIDE_MARGIN = 1  # pixels round the player's own colours left out with it (its outline)
@@ -100,6 +103,17 @@ class Mark:
     last_me: tuple[int, int] | None
     screen: Frame | None = None
     hide: tuple[int, int, int, int] | None = None
+
+
+def _moving(track: Track) -> bool:
+    """Whether a thing is moving in the level now (T-1086): its place moved between
+    each of its last three sightings. Once is not enough: a thing coming into sight
+    at the screen's edge, or a counter on the glass the camera has not yet been told
+    from, seems to move once and then stays put."""
+    last = track.history[-MOVING_LOOKS:]
+    if len(last) < MOVING_LOOKS:
+        return False
+    return all(abs(b[1] - a[1]) + abs(b[2] - a[2]) > 1 for a, b in pairwise(last))
 
 
 class ScreenWatch:
@@ -950,6 +964,35 @@ class ScreenWatch:
         ]
         near.sort(key=lambda t: (abs(t.centre[0] - mx) + abs(t.centre[1] - my), t.id))
         return tuple((t.id, t.kind) for t in near if t.kind is not None)
+
+    def movers(self) -> tuple[int, ...]:
+        """The things in sight that move in the level (T-1086), within ``PART_REACH``
+        across of the player and not the player's own: their tracks, the nearest
+        first. A walker pacing where the AI would land is one; a gap, a wall or a
+        coin is not, and nor is a thing cut by the screen's edge, whose seen place
+        shifts as more or less of it shows. Nothing where the player was not seen at
+        the last look."""
+        shown = self._shown[0] if self._shown is not None else None
+        if self._box is None or shown is None:
+            return ()
+        width = shown.width
+        tracks = self._tracker.tracks()
+        x, y, w, h = self._box
+        mx, my = x + w // 2, y + h // 2
+        mine = {self._me} if self._sign is None else {t.id for t in tracks if within(t, self._box)}
+        near = [
+            t
+            for t in tracks
+            if t.id not in mine
+            and t.missing == 0
+            and not t.glass
+            and t.x > 0
+            and t.x + t.width < width
+            and _moving(t)
+            and abs(t.centre[0] - mx) <= PART_REACH
+        ]
+        near.sort(key=lambda t: (abs(t.centre[0] - mx) + abs(t.centre[1] - my), t.id))
+        return tuple(t.id for t in near)
 
     def news(self) -> tuple[Role, ...]:
         """Roles that are new or changed since the last call (for the log)."""
