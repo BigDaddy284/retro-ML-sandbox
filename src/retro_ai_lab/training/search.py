@@ -378,7 +378,8 @@ def find_way(
 
     ``elsewhere`` are ways that got past other places (T-1085), each one change or
     two (:attr:`Way.first` and then :attr:`Way.change`), each change told from the
-    loss its way was made before, as ``known`` is. They are tried in the order given,
+    loss its way was made before, as ``known`` is (the second of two can begin after
+    it: less than one step before). They are tried in the order given,
     after ``known`` and before the plain way and the lists: each is placed on the
     trace and the carry-on, and one whose first change would begin before the trace
     or where the loss is settled (``live``) is passed over unplayed, as are moves
@@ -467,10 +468,15 @@ def find_way(
                 "Each way from elsewhere is one change or two that got past, made to what "
                 "the AI did."
             )
-        for c in other:
+        for n, c in enumerate(other):
             space[c.move]
             _whole(c.hold, "A change's hold", 1)
-            _whole(c.before, "A change's steps before the loss", 1)
+            if n == 0:
+                _whole(c.before, "A change's steps before the loss", 1)
+            elif isinstance(c.before, bool) or not isinstance(c.before, int):
+                # The second change of two can begin after the loss the way was made
+                # before: the first put that loss off (T-1059).
+                raise ConfigurationError("A change's steps before the loss must be a whole number.")
     for move in trace:
         space[move]  # refuses a move the controls don't have, before anything is played
     if plain is not None:
@@ -584,6 +590,8 @@ def find_way(
             at = len(trace) - c.before
             if at < 0 or (not placed and live is not None and at >= live):
                 return None  # it would begin before the trace, or once nothing changes it
+            if at >= len(moves_on):
+                return None  # a second change past the end of the carry-on
             moves_on[at : at + c.hold] = [c.move] * c.hold
             placed.append(Change(at, c.move, c.hold))
         moves = tuple(moves_on[: len(trace) + carry_on])

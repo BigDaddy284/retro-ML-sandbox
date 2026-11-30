@@ -19,7 +19,7 @@ from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.tools import practice_bench
 from retro_ai_lab.training import episode, search
 from retro_ai_lab.training.episode import ELSEWHERE
-from retro_ai_lab.training.search import Known, Search, Way
+from retro_ai_lab.training.search import CARRY_ON, Known, Search, Way
 from retro_ai_lab.training.trial import Outcome
 from retro_ai_lab.training.ways import Change, changes
 from tests.unit.training import test_going_back as going_back
@@ -93,6 +93,16 @@ def test_a_way_of_two_changes_is_placed_whole(
     assert found.way.first == plain.way.change
     assert found.way.change == Change(len(trace) - 2, right, 2)
     assert found.way.moves == plain.way.moves and found.tries == 2
+    # The second of two can begin after the loss (the first put it off): three steps
+    # into the carry-on. Past the carry-on's end it does not fit, and costs no play.
+    after = (_told(plain.way, trace), Known(right, 2, -3))
+    later = look_for(hopper, trace, trial, elsewhere=[after])
+    assert later.borrowed and later.way is not None
+    assert later.way.change == Change(len(trace) + 3, right, 2)
+    assert later.way.moves == plain.way.moves and later.tries == 2
+    beyond = (_told(plain.way, trace), Known(right, 2, -CARRY_ON))
+    passed_over = look_for(hopper, trace, trial, elsewhere=[beyond])
+    assert not passed_over.borrowed and passed_over.tries == plain.tries
 
 
 def test_a_way_from_elsewhere_that_loses_leaves_the_search_as_it_was(
@@ -169,6 +179,8 @@ def test_it_is_only_for_a_life_lost_and_refuses_nonsense(hopper: Hopper) -> None
         [(Known(good.move, 0, good.before),)],
         [(Known(good.move, good.hold, 0),)],
         [(Known(999, good.hold, good.before),)],
+        [(good, Known(good.move, good.hold, True))],  # type: ignore[arg-type]
+        [(good, Known(good.move, good.hold, "3"))],  # type: ignore[arg-type]
     ]
     for elsewhere in bad:
         with pytest.raises(ConfigurationError):
@@ -264,6 +276,10 @@ def test_the_runner_keeps_two_changes_whole_and_leaves_out_the_rest(lab: Lab) ->
     r = lab.runner()
     r._keep_elsewhere(_way(2, 8, 45, first=Change(30, 3, 12)), 50, stood=False)
     assert r._elsewhere == [(Known(3, 12, 20), Known(2, 8, 5))]
+    # A second change after the loss the way was made before is kept as it was.
+    r._keep_elsewhere(_way(2, 8, 53, first=Change(30, 3, 12)), 50, stood=False)
+    assert r._elsewhere[-1] == (Known(3, 12, 20), Known(2, 8, -3))
+    r._elsewhere.pop()
     r._keep_elsewhere(_way(2, 8, 45), 50, stood=True)  # at a standstill
     r._keep_elsewhere(_way(2, 8, 45, plain=2), 50, stood=False)  # the plain way's
     assert r._elsewhere == [(Known(3, 12, 20), Known(2, 8, 5))]
