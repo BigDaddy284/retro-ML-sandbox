@@ -13,13 +13,18 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.emulator.fake import toy_hopper
+from retro_ai_lab.emulator.registry import default_registry
 from retro_ai_lab.learning.actions import ActionSpace
+from retro_ai_lab.observation.tracking import Track
+from retro_ai_lab.services import ConnectionService
 from retro_ai_lab.tools import practice_bench
 from retro_ai_lab.training import episode, search
 from retro_ai_lab.training.episode import EpisodeRunner
@@ -33,9 +38,15 @@ from retro_ai_lab.training.search import (
     Search,
 )
 from retro_ai_lab.training.trial import Outcome
+from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, MOVING_LOOKS, ScreenWatch, _moving
 from retro_ai_lab.training.ways import carry
+from retro_ai_lab.understanding.player import find_player_in_game
+from tests.unit.training import test_going_back as going_back
+from tests.unit.training.test_going_back import Lab
 from tests.unit.training.test_search import look_for
 from tests.unit.training.test_trial import FRAMES, LIVES, SPOT, Hopper, a_go_that_fell_in
+
+lab = going_back.lab  # the practice game behind the real services (pytest fixture)
 
 
 class Plays:
@@ -254,19 +265,23 @@ def hard_run() -> dict[str, Any]:
     real_seek = EpisodeRunner._seek
     real_moved = EpisodeRunner._moved_since
     near: list[str] = []
-    moved: list[bool] = []
+    coming: list[int] = []
+    moved: list[tuple[bool, int, int]] = []
 
     def spy_seek(self: EpisodeRunner, **kw: Any) -> bool:
         near.append(kw.get("near", ""))
+        coming.append(len(kw.get("coming", ())))
         moved.clear()
         try:
             return real_seek(self, **kw)
         finally:
             near.pop()
+            coming.pop()
 
     def spy_moved(self: EpisodeRunner, step: int) -> bool:
         got = real_moved(self, step)
-        moved.append(got)
+        assert self._moments is not None
+        moved.append((got, step, self._moments.steps))
         return got
 
     def spy_sought(self: EpisodeRunner, where: Any) -> Any:
@@ -278,6 +293,7 @@ def hard_run() -> dict[str, Any]:
         before = sought[-1] if sought else None
         sought.clear()
         mover = moved[-1] if moved else None
+        ahead = coming[-1] if coming else 0
         got = real_find(*args, **kw)
         without = None
         if got.waited:
@@ -290,6 +306,7 @@ def hard_run() -> dict[str, Any]:
                 "sought": before,
                 "near": near[-1] if near else "",
                 "mover": mover,
+                "coming": ahead,
                 "found": got,
                 "without": without,
             }
@@ -347,7 +364,12 @@ def test_the_runner_asks_for_it_where_a_search_found_nothing_before(
         # Where something that moves was near: a thing of a kind that has cost a life
         # seen coming, or a thing that moves in reach at a look in what it goes back
         # over.
-        harm = bool(c["near"]) or bool(c["mover"])
+        harm = bool(c["near"]) or bool(c["mover"] and c["mover"][0])
+        if c["mover"] is not None:
+            # Asked from the moment it went back to: the story's step that many steps
+            # before the loss.
+            _, step, story = c["mover"]
+            assert story + c["coming"] - step == len(c["trace"])
         expected = c["sought"] is not None and not kw.get("stood") and not kw.get("still") and harm
         assert kw.get("wait", False) is expected
     assert any(c["kw"].get("wait") for c in calls)
@@ -379,3 +401,110 @@ def test_the_log_says_it_waited(hard_run: dict[str, Any]) -> None:
     said = [line for line in hard_run["lines"] if "letting go of everything for" in line]
     assert len(said) == waited > 0
     assert all("something had to be let by first" in line for line in said)
+
+
+# ------------------------------------------------------------- what moves near
+
+
+def _track(places: list[tuple[int, int]], **kw: Any) -> Track:
+    history = [(8 * n, x, y) for n, (x, y) in enumerate(places)]
+    return Track(1, "thing-9", 100, 100, 8, 8, 0, 8 * len(places), history=history, **kw)
+
+
+def test_a_thing_moves_when_it_moved_at_each_of_its_last_looks() -> None:
+    assert MOVING_LOOKS == 3
+    assert _moving(_track([(10, 50), (18, 50), (26, 50)]))
+    assert _moving(_track([(0, 0), (0, 0), (10, 50), (18, 50), (10, 50)]))  # back again
+    assert _moving(_track([(10, 50), (10, 58), (10, 66)]))  # up or down too
+    assert not _moving(_track([(10, 50), (18, 50), (18, 50)]))  # moved once: came in
+    assert not _moving(_track([(10, 50), (10, 50), (18, 50)]))
+    assert not _moving(_track([(10, 50), (11, 50), (12, 50)]))  # a pixel: the camera
+    assert not _moving(_track([(10, 50), (18, 50)]))  # too few looks
+
+
+def _standing(level: Any, monkeypatch: pytest.MonkeyPatch, looks: int = 30) -> ScreenWatch:
+    """A watch of the player standing at the start of a level of the practice game's
+    rules, ``looks`` looks."""
+    monkeypatch.setattr(toy_hopper, "_level", lambda number: level)
+    bus = EventBus(on_error=lambda exc, event, handler: (_ for _ in ()).throw(exc))
+    connection = ConnectionService(default_registry(), bus)
+    connection.connect("fake", game="hopper", seed=0)
+    adapter = connection.adapter
+    names = [b.name for b in adapter.buttons() if b.name not in ("start", "select")]
+    player = find_player_in_game(connection, names)
+    assert player is not None
+    watch = ScreenWatch(player)
+    watch.begin_go()
+    for step in range(looks * DEFAULT_LOOK_EVERY):
+        result = adapter.step(FRAMES, pressed=[], screenshot=step % DEFAULT_LOOK_EVERY == 0)
+        if result.frame is not None:
+            watch.look(result.frame)
+    connection.disconnect()
+    return watch
+
+
+def test_a_walker_pacing_in_reach_moves_and_still_things_do_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walker = _standing(((), (), ((96, 146),), ()), monkeypatch)
+    movers = walker.movers()
+    assert len(movers) == 1
+    moving = next(t for t in walker._tracker.tracks() if t.id == movers[0])
+    assert 96 <= moving.history[-1][1] <= 146 + 1
+    # Out of reach (128 pixels across), it is not counted.
+    far = _standing(((), (), ((400, 450),), ()), monkeypatch)
+    assert far.movers() == ()
+    # A wall, coins and a gap in reach stay put.
+    still = _standing((((9, 2),), (6,), (), ((4, toy_hopper.COIN_ROW),)), monkeypatch)
+    assert still.movers() == ()
+
+
+def test_a_thing_cut_by_the_screens_edge_or_on_the_glass_is_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    watch = _standing(((), (), ((96, 146),), ()), monkeypatch)
+    real = watch._tracker.tracks()
+    moving = next(t for t in real if t.id == watch.movers()[0])
+    width = 256
+    for change in ({"x": 0}, {"x": width - moving.width}, {"glass": True}, {"missing": 1}):
+        changed = replace(moving, **change)
+        monkeypatch.setattr(watch._tracker, "tracks", lambda c=changed: (c,))
+        assert watch.movers() == (), change
+    one_in = replace(moving, x=1)
+    monkeypatch.setattr(watch._tracker, "tracks", lambda: (one_in,))
+    assert watch.movers() == (one_in.id,)
+
+
+class _Seen:
+    def __init__(self) -> None:
+        self.now: tuple[int, ...] = ()
+
+    def movers(self) -> tuple[int, ...]:
+        return self.now
+
+
+def test_the_runner_notes_where_something_moved_and_forgets_a_story_gone_back_over(
+    lab: Lab,
+) -> None:
+    r = lab.runner()
+    seen = _Seen()
+    own = r._watch
+    r._watch = seen  # type: ignore[assignment]
+    for step in range(0, 40, 2):
+        seen.now = (7,) if 10 <= step <= 14 else ()
+        r._note_movers(step)
+    assert list(r._movers_at) == [10, 12, 14]
+    assert r._moved_since(0) and r._moved_since(14)
+    assert not r._moved_since(15)
+    # Gone back to step 12: what was noted from there on is of a story undone.
+    seen.now = ()
+    r._note_movers(12)
+    assert list(r._movers_at) == [10]
+    assert not r._moved_since(11)
+    # A new go begins with nothing noted.
+    seen.now = (7,)
+    r._note_movers(30)
+    assert list(r._movers_at) == [10, 30]
+    r._watch = own
+    r.begin()
+    assert list(r._movers_at) == []

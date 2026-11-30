@@ -469,9 +469,9 @@ changes wherever a life next goes or is seen going, each as many steps
 before that loss as it was before its own (a wait then a jump that got past
 one enemy often gets past the next). The log line then ends "That is a way
 that got past another place, tried first."
-Where a search about a place has already found nothing, the next one there
-first waits for an opening: something there, such as an enemy pacing where
-the AI lands, may have to be let by. It lets go of every button for a few
+Where a search about a place has already found nothing, and something that
+moves was near (an enemy pacing where the AI lands, say), the next search
+there first waits for an opening: the thing may have to be let by. It lets go of every button for a few
 steps (2 to 16), then holds its usual move with one button more (on the
 practice game, the jump) for 16 steps, trying that from each step back from the loss; that list gets at most
 half the search's tries and time. The log then says "letting go of
