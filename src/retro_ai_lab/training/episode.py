@@ -2182,9 +2182,12 @@ class EpisodeRunner:
                     deeper_at=sought.deeper_at if sought is not None and deeper else TOP,
                     known=None if past is None else past.known,
                     elsewhere=() if stood else tuple(reversed(self._elsewhere)),
-                    # A search about here found nothing before: something there may
-                    # have to be let by first (T-1086).
-                    wait=sought is not None and not stood and not still,
+                    # A search about here found nothing before, and a thing of a kind
+                    # that has cost a life is near: it may have to be let by (T-1086).
+                    wait=sought is not None
+                    and not stood
+                    and not still
+                    and bool(near or watch.threats()),
                 )
                 # A part of the way (T-1060) is for a life that has gone: one seen
                 # coming is still to be had, and the go carries on to it.
