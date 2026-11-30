@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.core import Button, ConfigurationError, StepResult
 from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.emulator.fake import FakeEmulatorAdapter, ToyHopper, toy_hopper
 from retro_ai_lab.emulator.registry import default_registry
@@ -37,6 +37,7 @@ from retro_ai_lab.services import (
 from retro_ai_lab.storage import GoalStore, KnowledgeStore, RewardStore
 from retro_ai_lab.training import Mode, TrainingService
 from retro_ai_lab.training.episode import STAND_AFTER
+from retro_ai_lab.training.service import WAY_SECONDS
 from retro_ai_lab.understanding import VariableKind
 
 PROG = "python -m retro_ai_lab.tools.practice_bench"
@@ -55,6 +56,67 @@ CAMERA_TARGET = 90  # the camera's move between two looks measured right (T-992)
 MOST_CAMERA = 32  # further than this between two looks is a cut to another place
 GROUND_TARGET = 90  # goes whose counted ground is the game's own furthest, to a step (T-993)
 MOST_DICE = 0xFFFF  # the highest number the learner's other dice can have (T-1037)
+# What the emulator's calls cost on Boss's PC (T-1084), from his log of 27 November:
+# a play that settles a loss took 0.164 s for 44.0 steps and a load, a play of a
+# search 0.263 s for 44.5 steps, 1.77 of them with a screenshot, and a load. A load
+# is taken as 10 ms and a save as the same (neither is in his log on its own). His
+# PC's times are from before T-1076 to T-1083 made a look at the screen faster.
+PC_STEP = 0.0035  # seconds a step, with what the app does around it
+PC_SHOT = 0.055  # seconds more for a step whose screenshot the app looks at
+PC_LOAD = 0.010  # seconds to put the game back to a saved moment
+PC_SAVE = 0.010  # seconds to save a moment
+
+
+class PcClock:
+    """Time as it passes on Boss's PC while the practice game is played (T-1084).
+
+    Read like ``time.monotonic``: the seconds since it began. It stands still
+    between the emulator's calls and moves on by what each costs there, so a
+    search timed on it stops after as many tries as his PC makes in the time,
+    and the bench stays repeatable. Only the step, the save and the load are
+    costed: they are the calls going back makes.
+    """
+
+    def __init__(self) -> None:
+        self.steps = 0
+        self.shots = 0
+        self.loads = 0
+        self.saves = 0
+
+    def __call__(self) -> float:
+        return (
+            self.steps * PC_STEP
+            + self.shots * PC_SHOT
+            + self.loads * PC_LOAD
+            + self.saves * PC_SAVE
+        )
+
+    def attach(self, adapter: FakeEmulatorAdapter) -> None:
+        """Have ``adapter``'s steps, saves and loads move this clock on."""
+        step, save, load = adapter._do_step, adapter._do_save_state, adapter._do_load_state
+
+        def stepped(
+            frames: int,
+            pressed: frozenset[Button] | None,
+            reads: Sequence[tuple[str, int, int]],
+            screenshot: bool,
+            watch: bool = False,
+        ) -> StepResult:
+            self.steps += 1
+            self.shots += bool(screenshot)
+            return step(frames, pressed, reads, screenshot, watch)
+
+        def saved(slot: str) -> None:
+            self.saves += 1
+            save(slot)
+
+        def loaded(slot: str) -> None:
+            self.loads += 1
+            load(slot)
+
+        adapter._do_step = stepped  # type: ignore[method-assign]
+        adapter._do_save_state = saved  # type: ignore[method-assign]
+        adapter._do_load_state = loaded  # type: ignore[method-assign]
 
 
 @dataclass
@@ -124,6 +186,7 @@ class Report:
     # searches above.
     look_ahead: bool = False
     looked_ahead: int = 0
+    pc_time: bool = False  # searches were timed as on Boss's PC (T-1084)
     ways_ahead: int = 0
     ways_ahead_found: int = 0
 
@@ -148,6 +211,12 @@ class Report:
         frames = self.dying_frames
         return f", with a dying pause of {frames} frame{'' if frames == 1 else 's'}"
 
+    def _describe_pc(self) -> str:
+        """ ", each search given 15 seconds at the pace of the PC of 27 Nov", or "" (T-1084)."""
+        if not self.pc_time:
+            return ""
+        return f", each search given {WAY_SECONDS:g} seconds at the pace of the PC of 27 Nov"
+
     def _describe_dice(self) -> str:
         """ ", with other dice (1000)", or "" with the usual ones (T-1037)."""
         return f", with other dice ({self.dice})" if self.dice else ""
@@ -161,7 +230,7 @@ class Report:
             f"{'' if self.remember else ', without the way it remembers'}"
             f"{'' if self.stand else ', without going back where it stands still'}"
             f"{', looking ahead' if self.look_ahead else ''}"
-            f"{self._describe_pause()}{self._describe_dice()}."
+            f"{self._describe_pause()}{self._describe_dice()}{self._describe_pc()}."
         ]
         if self.looks:
             out.append(
@@ -301,6 +370,7 @@ def run(
     dying_frames: int | None = None,
     dice: int = 0,
     look_ahead: bool = False,
+    pc_time: bool = False,
 ) -> Report:
     """Run the bench and return what it measured. Seeded: the same arguments, the same report.
 
@@ -319,6 +389,9 @@ def run(
     has cost a life comes near, the go plays ahead off the record, and a life seen
     going is searched for before it goes. Off unless asked: the bench's older
     measures were made without it.
+    ``pc_time=True`` gives going back the time limits the app has (T-1084), timed on a
+    ``PcClock``: a search stops where Boss's PC would have run out of time. Off, it
+    may make all its tries, as before.
     """
     if not isinstance(remember, bool):
         raise ConfigurationError("The bench needs remember to be True or False.")
@@ -326,6 +399,8 @@ def run(
         raise ConfigurationError("The bench needs stand to be True or False.")
     if not isinstance(look_ahead, bool):
         raise ConfigurationError("The bench needs look_ahead to be True or False.")
+    if not isinstance(pc_time, bool):
+        raise ConfigurationError("The bench needs pc_time to be True or False.")
     if dying_frames is not None and (
         isinstance(dying_frames, bool)
         or not isinstance(dying_frames, int)
@@ -355,7 +430,9 @@ def run(
         dying_frames=dying_frames,
         dice=dice,
         look_ahead=look_ahead,
+        pc_time=pc_time,
     )
+    clock = PcClock() if pc_time else None
     with tempfile.TemporaryDirectory() as scratch:
         data = Path(scratch)
         bus = EventBus()
@@ -375,7 +452,10 @@ def run(
             seed=seed + dice,  # the learner's dice; the level below has its own number
             goals=goals,
             rewards=rewards,
-            way_seconds=None,  # a search cut short by the clock would not be repeatable
+            # A search cut short by real time would not be repeatable: none, or the
+            # app's on a clock that only the practice game moves (T-1084).
+            way_seconds=None if clock is None else WAY_SECONDS,
+            way_clock=clock,
             remember=remember,
             stand_after=STAND_AFTER if stand else 0,
             look_ahead=look_ahead,  # T-1052: the app asks for it
@@ -385,6 +465,8 @@ def run(
         try:
             adapter = connection.adapter
             assert isinstance(adapter, FakeEmulatorAdapter)
+            if clock is not None:
+                clock.attach(adapter)
             game = adapter.game
             assert isinstance(game, ToyHopper)
             if dying_frames is not None:
@@ -646,6 +728,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help=f"other dice for the learner on the same level (0 to {MOST_DICE}; 0 is the usual)",
     )
+    parser.add_argument(
+        "--pc-time",
+        action="store_true",
+        help="give each search 15 seconds, timed at the pace of the PC whose log of 27 Nov "
+        "set it, instead of all its tries",
+    )
     return parser
 
 
@@ -692,6 +780,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         dying_frames=args.dying_frames,
         dice=args.dice,
         look_ahead=args.look_ahead,
+        pc_time=args.pc_time,
     )
     for line in report.lines():
         print(line)
@@ -714,6 +803,11 @@ __all__ = [
     "MOST_DICE",
     "MOST_KINDS",
     "ON_PLAYER",
+    "PC_LOAD",
+    "PC_SAVE",
+    "PC_SHOT",
+    "PC_STEP",
+    "PcClock",
     "Report",
     "build_parser",
     "first_go",

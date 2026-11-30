@@ -243,6 +243,7 @@ class TrainingService:
         rewards: RewardService | None = None,
         ways_per_go: int = WAYS_PER_GO,
         way_seconds: float | None = WAY_SECONDS,
+        way_clock: Callable[[], float] | None = None,
         remember: bool = True,
         stand_after: int = STAND_AFTER,
         look_ahead: bool = False,
@@ -263,6 +264,8 @@ class TrainingService:
             or not way_seconds > 0
         ):
             raise ConfigurationError("way_seconds must be a number above 0 (or None).")
+        if way_clock is not None and not callable(way_clock):
+            raise ConfigurationError("way_clock must give the time when called.")
         if lookahead < 1:
             raise ConfigurationError("lookahead must be at least 1.")
         if promote_at < 1:
@@ -282,6 +285,7 @@ class TrainingService:
         self._lookahead = lookahead  # steps a return spans when the AI learns (T-963)
         self._ways_per_go = ways_per_go  # going back for a way past a life lost (T-1009)
         self._way_seconds = way_seconds
+        self._way_clock = way_clock  # what going back is timed on, None for real time (T-1084)
         self._remember = remember  # begin each go with the best way played (T-1015)
         # Going back where a go stays about one spot with no life lost (T-1018); 0 never.
         self._stand_after = stand_after
@@ -1450,6 +1454,7 @@ class TrainingService:
                 route=self._route if goes_back and self._remember else None,
                 ways_per_go=self._ways_per_go if goes_back else 0,
                 way_seconds=self._way_seconds,
+                way_clock=self._way_clock,
                 give_up_after=GIVE_UP_AFTER,
                 press_after=PRESS_AFTER if goes_back else 0,
                 stand_after=self._stand_after if goes_back else 0,

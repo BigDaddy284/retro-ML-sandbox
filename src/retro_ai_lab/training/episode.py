@@ -693,6 +693,7 @@ class EpisodeRunner:
         ways_per_go: int = 0,
         way_tries: int = BUDGET,
         way_seconds: float | None = None,
+        way_clock: Callable[[], float] | None = None,
         give_up_after: int | None = None,
         flat_out: Callable[[], AbstractContextManager[None]] | None = None,
         press_after: int = 0,
@@ -731,6 +732,8 @@ class EpisodeRunner:
             or not way_seconds > 0
         ):
             raise ConfigurationError("way_seconds must be a number above 0 (or None).")
+        if way_clock is not None and not callable(way_clock):
+            raise ConfigurationError("way_clock must give the time when called.")
         if give_up_after is not None and (
             isinstance(give_up_after, bool)
             or not isinstance(give_up_after, int)
@@ -801,6 +804,11 @@ class EpisodeRunner:
         self._ways_per_go = ways_per_go
         self._way_tries = way_tries
         self._way_seconds = way_seconds
+        # What going back is timed on (T-1084): real time (None), or a clock at
+        # another machine's pace for a bench that is to be repeatable. Handed on to
+        # what it times only when given, so each part keeps its own default.
+        self._way_clock = way_clock
+        self._clocked: dict[str, Any] = {} if way_clock is None else {"clock": way_clock}
         # Whether a value paid for going up went up whatever was pressed: which are
         # worth asking the game about, and who is told the answer (T-1036).
         self._rise_worth_asking = rise_worth_asking
@@ -1159,6 +1167,10 @@ class EpisodeRunner:
         return self._unsticks
 
     # ------------------------------------------------------------ driving
+
+    def _way_now(self) -> float:
+        """The time going back is timed on (T-1084): the clock given, or real time."""
+        return time.monotonic() if self._way_clock is None else self._way_clock()
 
     def begin(self, *, restore: bool = True) -> State:
         """Start an episode: restore the checkpoint if there is one, read the first state.
@@ -1594,6 +1606,7 @@ class EpisodeRunner:
                         frames_per_step=self._frames_per_step,
                         value=value,
                         seconds=self._way_seconds,
+                        **self._clocked,
                     )
                     if rise is None:
                         continue
@@ -2153,6 +2166,7 @@ class EpisodeRunner:
                     budget=self._way_tries * (STAND_TRIES if stood else 1),
                     look_every=self._look_every,
                     seconds=self._way_seconds,
+                    **self._clocked,
                     plain=paid[0][1] if paid else None,
                     stood=stood,
                     enough=self._left_the_spot if stood else None,
@@ -2437,7 +2451,7 @@ class EpisodeRunner:
         assert moments is not None
         at, first = self._steps, moments.steps - moment.step
         allowed = self._way_seconds
-        began = time.monotonic()
+        began = self._way_now()
         plays = 0
         live: int | None = None
         room = 0  # steps before the settled step that are there for certain
@@ -2478,7 +2492,7 @@ class EpisodeRunner:
                     expected - 1 if expected is not None and live is None and expected > 1 else None
                 )
                 tried = len(since[1])
-                left = None if allowed is None else allowed - (time.monotonic() - began)
+                left = None if allowed is None else allowed - (self._way_now() - began)
                 found = (
                     None
                     if left is not None and left <= 0
@@ -2490,6 +2504,7 @@ class EpisodeRunner:
                         frames_per_step=self._frames_per_step,
                         lives=lives,
                         seconds=left,
+                        **self._clocked,
                         # The newer moment was too late from its first step.
                         shut=between if live == 0 else None,
                         partial=True,
@@ -2497,7 +2512,7 @@ class EpisodeRunner:
                     )
                 )
                 if found is None:
-                    late = allowed is not None and time.monotonic() - began >= allowed
+                    late = allowed is not None and self._way_now() - began >= allowed
                     break
                 plays += found.plays
                 live, sure = found.live, found.sure
@@ -2515,7 +2530,7 @@ class EpisodeRunner:
             moment, trace = older, since[1]
             if room >= ROOM:
                 break
-        took = time.monotonic() - began
+        took = self._way_now() - began
         gone = moments.steps - moment.step
         what = (
             f"Carrying on from step {at} would cost a life {_steps(len(coming))} on."

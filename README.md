@@ -163,7 +163,12 @@ as the app does and looks ahead when a thing of a kind that has cost a life
 comes near (see "Before the AI loses a life"); the first line then says
 "looking ahead" and a last line, "Looking ahead:", says how often it did,
 how often a life would have gone and how often it found the way past
-first. Without it the bench measures as it did before.
+first. Without it the bench measures as it did before. On the bench a search
+may make all its tries; in the app it has 15 seconds, and on a PC like the
+one whose log of 27 Nov set the figures almost every search ran out of them
+first. `--pc-time` gives each search those 15 seconds, timed on a clock that
+the practice game moves on by what each step, screenshot, save and load
+took on that PC, so the run is still repeatable; the first line then says so.
 
 To measure what the AI learns by itself, on either practice game, run the
 learning bench:
