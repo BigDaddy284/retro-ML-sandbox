@@ -110,6 +110,8 @@ STAND_NEAR = 8  # pixels: it "came to the spot" at the first look this near wher
 STAND_REACH = 4  # steps past that look which the way tried from before it still covers
 REST_GOES = 4  # goes it leaves going back alone for, where going back has worked (T-1039)
 MOST_REST = 32  # and the most, however often its searches came to nothing again
+# Ways that got past other places, kept to be tried first at the next loss (T-1085).
+ELSEWHERE = 8
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
@@ -830,6 +832,9 @@ class EpisodeRunner:
         self._sought: list[_Sought] = []
         # Places where a search found a way past, and the change that did (T-1072).
         self._past: list[_Past] = []
+        # The ways its searches found after a life lost or seen coming, oldest first,
+        # each told from its loss (T-1085): tried first, newest first, at the next.
+        self._elsewhere: list[tuple[Known, ...]] = []
         self._flat_out = flat_out
         self._ways_left = 0
         self._ways_sought = 0
@@ -2176,6 +2181,7 @@ class EpisodeRunner:
                     deeper=deeper,
                     deeper_at=sought.deeper_at if sought is not None and deeper else TOP,
                     known=None if past is None else past.known,
+                    elsewhere=() if stood else tuple(reversed(self._elsewhere)),
                 )
                 # A part of the way (T-1060) is for a life that has gone: one seen
                 # coming is still to be had, and the go carries on to it.
@@ -2319,6 +2325,7 @@ class EpisodeRunner:
                 self._rest_next = REST_GOES
             self._ways_found += 1
         change = way.change
+        self._keep_elsewhere(way, len(trace), stood=stood)
         if where is not None and way.first is None and (way.plain is None or way.lost_at):
             # What got past here is tried first at the next search about here (T-1072),
             # told from the loss it was made before. (The plain way alone is the first
@@ -2360,7 +2367,16 @@ class EpisodeRunner:
                     f", with {held}, starting {before} step{'' if before == 1 else 's'} "
                     "before that would lose the life."
                 )
-        if way.first is not None:
+        if way.first is not None and search.borrowed:
+            # A way of two changes from another place (T-1085): both, as they were.
+            first = way.first
+            how = (
+                f"{space[first.move].label} for {_steps(first.hold)}, starting "
+                f"{_steps(len(trace) - first.at)} before "
+                + ("the life would go" if coming else "the life went")
+                + f", and {_steps(change.at - first.at)} after that began {held}."
+            )
+        elif way.first is not None:
             # A way of two changes (T-1059): what is said above is the second, and its
             # steps are counted from the first.
             first = way.first
@@ -2387,8 +2403,26 @@ class EpisodeRunner:
             )
         if search.again:
             how += " That is the change that got past about here before, tried first."
+        if search.borrowed:
+            how += " That is a way that got past another place, tried first."
         log.info("%s%s", lead, how)
         return True
+
+    def _keep_elsewhere(self, way: Way, did: int, *, stood: bool) -> None:
+        """Keep a way found after a life lost or seen coming, to be tried first at the
+        next loss anywhere (T-1085): each change told from the loss, ``did`` steps
+        into what the search was given, and a way of two changes whole. Newest last,
+        at most ``ELSEWHERE``, none twice. Not the plain way's (made to another base)
+        nor a standstill's (no loss to tell it from)."""
+        if way.plain is not None or stood:
+            return
+        whole = tuple(
+            Known(c.move, c.hold, did - c.at) for c in (way.first, way.change) if c is not None
+        )
+        if whole in self._elsewhere:
+            self._elsewhere.remove(whole)
+        self._elsewhere.append(whole)
+        del self._elsewhere[:-ELSEWHERE]
 
     @staticmethod
     def _kept(part: Way, did: int, space: ActionSpace) -> str:
@@ -2980,6 +3014,7 @@ __all__ = [
     "DEFAULT_FRAMES_PER_STEP",
     "DEFAULT_MAX_STEPS",
     "DEFAULT_SETTLE_FRAMES",
+    "ELSEWHERE",
     "LOOKAHEAD_STEPS",
     "MOST_REST",
     "MOST_SOUGHT",
