@@ -21,7 +21,7 @@ from retro_ai_lab.training import episode, search
 from retro_ai_lab.training.episode import ELSEWHERE
 from retro_ai_lab.training.search import Known, Search, Way
 from retro_ai_lab.training.trial import Outcome
-from retro_ai_lab.training.ways import Change
+from retro_ai_lab.training.ways import Change, changes
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import Lab
 from tests.unit.training.test_search import look_for
@@ -109,6 +109,15 @@ def test_a_way_from_elsewhere_that_loses_leaves_the_search_as_it_was(
     assert found.way is not None and not found.borrowed
     assert found.way.change == plain.way.change and found.way.moves == plain.way.moves
     assert found.tries == plain.tries + 1 == len(plays.made)
+    # A losing way that is also a change on the lists is played again there: what it
+    # lost is not held against the lists, which may search on from it (T-1059).
+    # (One whose hold ends within the trace: the lists cut a hold at its end.)
+    first = next(c for c in changes(trace, hopper.space) if c.at + c.hold <= len(trace))
+    assert first != plain.way.change
+    listed = (Known(first.move, first.hold, len(trace) - first.at),)
+    plays.made.clear()
+    again = look_for(hopper, trace, trial, elsewhere=[listed])
+    assert again.way == found.way and again.tries == plain.tries + 1 == len(plays.made)
     # The same losing way twice is played once.
     plays.made.clear()
     twice = look_for(hopper, trace, trial, elsewhere=[losing, losing])
