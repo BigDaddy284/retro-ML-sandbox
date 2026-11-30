@@ -2182,6 +2182,9 @@ class EpisodeRunner:
                     deeper_at=sought.deeper_at if sought is not None and deeper else TOP,
                     known=None if past is None else past.known,
                     elsewhere=() if stood else tuple(reversed(self._elsewhere)),
+                    # A search about here found nothing before: something there may
+                    # have to be let by first (T-1086).
+                    wait=sought is not None and not stood and not still,
                 )
                 # A part of the way (T-1060) is for a life that has gone: one seen
                 # coming is still to be had, and the go carries on to it.
@@ -2367,7 +2370,17 @@ class EpisodeRunner:
                     f", with {held}, starting {before} step{'' if before == 1 else 's'} "
                     "before that would lose the life."
                 )
-        if way.first is not None and search.borrowed:
+        if way.first is not None and search.waited:
+            # It waited for an opening (T-1086): let go of everything, then the press.
+            first = way.first
+            how = (
+                f"letting go of everything for {_steps(first.hold)}, starting "
+                f"{_steps(len(trace) - first.at)} before "
+                + ("the life would go" if coming else "the life went")
+                + f", and then {held}. A search about here found nothing before: "
+                "something had to be let by first."
+            )
+        elif way.first is not None and search.borrowed:
             # A way of two changes from another place (T-1085): both, as they were.
             first = way.first
             how = (
