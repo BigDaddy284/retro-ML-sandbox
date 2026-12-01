@@ -853,6 +853,18 @@ for the AI to follow (on a very small screen, or a very fast game), it says
 so in the log ("It cannot follow the camera here") and counts no new ground
 at all, rather than pay for the slow stretches it can measure.
 
+"<score> goes up" (under Collection) is for games played on one screen, like
+an arena shooter. "Your score jumps up" pays only a rise of three times the
+score's usual one, so where every enemy shot adds the same amount the AI was
+paid for two or three rises a go. When a whole go has found no new ground
+since the game was connected, and the AI's best guess at the score goes up in
+separate jumps rather than step after step (a score that counts the way
+driven is left to the progress and ground rows), this row is added: every
+rise of the score pays, 5 points to start with, once it is past the best
+the go has reached. The log says when it comes ("from now on each rise of it
+pays"). It follows the AI's best score guess; change its points, switch it
+off or remove it like any other.
+
 The app uses the same look as Stills & Reels and StackSpace: dark by default,
 with the blue-to-purple accent. The button at the right of the toolbar switches
 between "Dark mode", "Light mode" and "Match Windows", and the app remembers
