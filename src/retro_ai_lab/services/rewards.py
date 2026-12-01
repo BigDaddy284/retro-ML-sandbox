@@ -308,8 +308,9 @@ class RewardService:
         var_id = behaviour.trigger.variable_id
         knowledge = self._discovery.knowledge
         # The score's every rise (T-1089) is no rule kept for memory: its own id is.
-        ruled = behaviour_id != SCORE_RISES_ID and var_id is not None
-        if ruled and knowledge is not None and var_id in knowledge:
+        if var_id is not None and behaviour_id == SCORE_RISES_ID:
+            var_id = None
+        if var_id is not None and knowledge is not None and var_id in knowledge:
             key = rule_key(behaviour.trigger.kind, knowledge.get(var_id).kind)
         profile.dismiss(key)
         profile.remove(behaviour_id)
