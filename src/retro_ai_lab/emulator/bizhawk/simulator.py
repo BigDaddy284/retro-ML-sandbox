@@ -51,6 +51,7 @@ class BizHawkSimulator:
         screenshot: str | None = "png",
         short_reads: bool = False,
         frame_delay_s: float = 0.0,
+        whole: bool = True,
     ) -> None:
         if drop_after is not None and drop_after < 0:
             raise ConfigurationError("drop_after must be >= 0 or None.")
@@ -58,6 +59,7 @@ class BizHawkSimulator:
         self._port = port
         self._game = ToyRacer(seed)
         self._script_version = script_version
+        self._whole = whole  # says it sends every answer whole (T-1087)
         self._answer = answer
         self._garbage = garbage
         self._drop_after = drop_after
@@ -289,6 +291,7 @@ class BizHawkSimulator:
             "domains": [{"name": DOMAIN, "size": RAM_SIZE}],
             "buttons": list(PAD),
             "commands": sorted(self._handlers()),
+            **({"whole": True} if self._whole else {}),
         }
 
     def _bye(self, request: dict[str, Any]) -> dict[str, Any]:

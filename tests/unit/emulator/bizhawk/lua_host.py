@@ -36,8 +36,9 @@ PAD_BUTTONS = tuple(b.label.encode() for b in BUTTONS)
 TICK_S = 0.0005
 
 _GLUE = r"""
-return function(py, chunk, lua_port)
+return function(py, chunk, lua_port, send_wait_s)
   RETRO_AI_LAB_PORT = lua_port
+  RETRO_AI_LAB_SEND_WAIT_S = send_wait_s
   local function wrap_client(h)
     return {
       _h = h,
@@ -46,7 +47,10 @@ return function(py, chunk, lua_port)
         local r = py.client_receive(h)
         return r.line, r.err, r.partial
       end,
-      send = function(self, data) return py.client_send(h, data) end,
+      send = function(self, data, i)
+        local r = py.client_send(h, data, i or 1)
+        return r.last, r.err, r.sent
+      end,
       close = function(self) py.client_close(h) end,
     }
   end
@@ -69,6 +73,10 @@ return function(py, chunk, lua_port)
     local ready = {}
     for _, c in ipairs(recvt or {}) do
       if py.select(c._h, timeout) then ready[#ready + 1] = c end
+    end
+    if #(recvt or {}) == 0 and #(sendt or {}) > 0 then
+      py.select_send(timeout)  -- waiting for room to send (T-1087)
+      return {}, sendt
     end
     return ready, {}
   end
@@ -122,10 +130,18 @@ end
 class LuaScriptHost:
     """The bridge script running against stubs; ``port`` is where it listens."""
 
-    def __init__(self, *, seed: int = 0, port: int = 0) -> None:
+    def __init__(self, *, seed: int = 0, port: int = 0, send_wait_s: float | None = None) -> None:
         self._runtime = lua54.LuaRuntime(encoding=None, unpack_returned_tuples=False)
         self._game = ToyRacer(seed)
         self._requested_port = port
+        self._send_wait_s = send_wait_s  # the script's SEND_WAIT_S, if not its own (T-1087)
+        # The app's side of the link as a socket that does not wait (T-1087):
+        # ``send_room`` bytes at most go out a send (None: all), none while
+        # ``taking`` is false; the rest is left to the script, as LuaSocket does.
+        self.send_room: int | None = None
+        self.taking = True
+        self.partial_sends = 0
+        self.send_waits = 0
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -166,6 +182,7 @@ class LuaScriptHost:
             "gettime": time.perf_counter,
             "client_receive": self._client_receive,
             "client_send": self._client_send,
+            "select_send": self._select_send,
             "client_close": self._client_close,
             "framecount": lambda: self._game.state.frame,
             "systemid": lambda: SYSTEM,
@@ -210,7 +227,7 @@ class LuaScriptHost:
         chunk = runtime.compile(SCRIPT.read_text(encoding="utf-8"), name="retro_ai_lab.lua")
         glue = runtime.execute(_GLUE)
         py = runtime.table_from({name.encode(): fn for name, fn in self._bridge.items()})
-        self._step = glue(py, chunk, self._requested_port)
+        self._step = glue(py, chunk, self._requested_port, self._send_wait_s)
         # Run until the script has bound its port (its first yield) so that
         # callers can connect as soon as start() returns.
         self._tick()
@@ -366,16 +383,31 @@ class LuaScriptHost:
         ready, _, _ = select.select([client], [], [], timeout)
         return bool(ready)
 
-    def _client_send(self, handle: int, data: bytes) -> int:
+    def _client_send(self, handle: int, data: bytes, first: int = 1) -> Any:
+        """LuaSocket ``send(data, i)`` on a socket that does not wait: ``last`` when
+        all of ``data`` from ``i`` went, else ``nil, "timeout", last sent`` (T-1087)."""
         client = self._clients.get(handle)
         if client is None:
-            return 0
-        self.answered_at.append(self.turns)
+            return self._runtime.table_from({b"last": 0})
+        if first <= 1:
+            self.answered_at.append(self.turns)
+        rest = data[max(first, 1) - 1 :]
+        room = len(rest) if self.send_room is None else self.send_room
+        taken = rest[: room if self.taking else 0]
         try:
-            client.sendall(data)
+            client.sendall(taken)
         except OSError:
-            return 0
-        return len(data)
+            return self._runtime.table_from({b"last": 0})
+        sent = max(first, 1) - 1 + len(taken)
+        if len(taken) == len(rest):
+            return self._runtime.table_from({b"last": len(data)})
+        self.partial_sends += 1
+        return self._runtime.table_from({b"err": b"timeout", b"sent": sent})
+
+    def _select_send(self, timeout: float | None) -> None:
+        """The script waiting for room to send: a short sleep stands in for it."""
+        self.send_waits += 1
+        time.sleep(min(timeout or 0.0, 0.002))
 
     def _client_close(self, handle: int) -> None:
         client = self._clients.pop(handle, None)
