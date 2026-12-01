@@ -243,6 +243,13 @@ class EventDetector:
         # and one of them leaving nought for the most it can hold fell below nought
         # (T-1053). Kept as the lowest and highest are.
         self._counts_down: set[_Place] = set()
+        # How often each score rose, and how often it did so straight after rising in
+        # the snapshot before, by place (T-1089): one that rises step after step counts
+        # the time or the way gone; one that rises in separate jumps marks what the
+        # player did. Kept as the lowest and highest are; ``_rose_last`` is the places
+        # that rose in the last snapshot.
+        self._rises: dict[_Place, tuple[int, int]] = {}
+        self._rose_last: frozenset[_Place] = frozenset()
 
     @property
     def observed(self) -> int:
@@ -267,6 +274,14 @@ class EventDetector:
         watch = self._watches.get(variable_id)
         return 0 if watch is None else self._times_home(watch)
 
+    def rises(self, variable_id: str) -> tuple[int, int]:
+        """How often the score at this value's place rose while it was watched as a
+        score, and how many of those rises came straight after one in the snapshot
+        before (T-1089)."""
+        if variable_id not in self._knowledge:
+            return (0, 0)
+        return self._rises.get(_place(self._knowledge.get(variable_id)), (0, 0))
+
     def take_home_goers(self) -> tuple[str, ...]:
         """The values found to be home-goers since last asked, each given once
         (T-1021)."""
@@ -279,6 +294,7 @@ class EventDetector:
 
     def reset(self) -> None:
         self._watches.clear()
+        self._rose_last = frozenset()
         self._observed = 0
         self._moved = 0
 
@@ -311,6 +327,8 @@ class EventDetector:
             for ends in (self._low, self._high):
                 for place in [p for p in ends if self._knowledge.at(p[0], p[1]) is None]:
                     del ends[place]
+            for place in [p for p in self._rises if self._knowledge.at(p[0], p[1]) is None]:
+                del self._rises[place]
         return self._tracked_list
 
     def rebase(self, snapshot: MemorySnapshot) -> None:
@@ -325,6 +343,7 @@ class EventDetector:
         """
         if not isinstance(snapshot, MemorySnapshot):
             raise ConfigurationError("EventDetector.rebase needs a MemorySnapshot.")
+        self._rose_last = frozenset()  # a rise after this follows no rise of play
         for var in self._tracked(snapshot.region_names):
             try:
                 value = var.decode(snapshot)
@@ -352,6 +371,7 @@ class EventDetector:
         returned_home: list[_Watch] = []
         dropped = False
         stirred: list[_Watch] = []  # the values that changed at all (T-1021)
+        score_rose: list[_Place] = []  # the scores that rose (T-1089)
         life_gone = hurt = given_back = False  # what lives and health did (T-1022)
         for var in self._tracked(snapshot.region_names):
             try:
@@ -366,6 +386,8 @@ class EventDetector:
                 self._watches[var.id] = _Watch(var, value, value)
                 self._seen_at(var, value)
                 continue
+            if var.kind is VariableKind.SCORE and value > watch.last:
+                score_rose.append(_place(var))
             if value != watch.last:
                 stirred.append(watch)
                 if not watch.moved:
@@ -389,6 +411,10 @@ class EventDetector:
                 # it has been there before (T-1022).
                 self._seen_at(var, value)
             watch.last = value
+        for place in score_rose:
+            rises, in_a_row = self._rises.get(place, (0, 0))
+            self._rises[place] = (rises + 1, in_a_row + (place in self._rose_last))
+        self._rose_last = frozenset(score_rose)
         sure = any(w.variable.confidence >= RESET_SURE for w in returned_home)
         most = len(returned_home) >= RESET_SHARE * self._moved
         # ... and one of them is no home-goer: it does not come home in mid-play (T-1021).

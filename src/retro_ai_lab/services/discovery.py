@@ -1176,6 +1176,12 @@ class DiscoveryService:
     def asked(self) -> frozenset[str]:
         return self._asked
 
+    def score_rises(self, variable_id: str) -> tuple[int, int]:
+        """How often this score has risen, and how many of those rises came straight
+        after another (T-1089): see :meth:`EventDetector.rises`."""
+        with self._lock:
+            return (0, 0) if self._detector is None else self._detector.rises(variable_id)
+
     def _adopt(self, knowledge: Knowledge) -> None:
         with self._lock:
             self._knowledge = knowledge
