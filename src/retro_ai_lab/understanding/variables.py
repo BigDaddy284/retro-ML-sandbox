@@ -310,14 +310,22 @@ def _classify_pair(low: ByteStats, high: ByteStats) -> tuple[VariableKind, tuple
 
 
 def find_candidates(
-    tracker: ChangeTracker, *, min_transitions: int = MIN_TRANSITIONS
+    tracker: ChangeTracker,
+    *,
+    min_transitions: int = MIN_TRANSITIONS,
+    stats: Mapping[tuple[str, int], ByteStats] | None = None,
 ) -> tuple[Candidate, ...]:
-    """Propose variables from what the tracker has seen so far, lowest offset first."""
+    """Propose variables from what the tracker has seen so far, lowest offset first.
+
+    ``stats`` are the tracker's :meth:`~ChangeTracker.all_stats` where the caller
+    has them already (T-1088).
+    """
     if min_transitions < 1:
         raise ConfigurationError("min_transitions must be at least 1.")
     if tracker.transitions < min_transitions:
         return ()
-    stats: Mapping[tuple[str, int], ByteStats] = tracker.all_stats()
+    if stats is None:
+        stats = tracker.all_stats()
     out: list[Candidate] = []
     taken: set[tuple[str, int]] = set()
     for (region, offset), st in sorted(stats.items()):

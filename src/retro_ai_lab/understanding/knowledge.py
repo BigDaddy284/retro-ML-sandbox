@@ -567,6 +567,14 @@ class Knowledge:
         self._places: dict[str, int] = {}  # relationship id -> its place in insertion order
         self._next_place = 0
         self._version = 0
+        # The guesses `believed` chose, by its arguments, for the version they were
+        # chosen at (T-1088): the rewards, the goals and the state ask for them over
+        # and over between two writes, and each answer sorted every guess.
+        self._believed_at = -1
+        self._seated: dict[tuple[Confidence, frozenset[str] | None, int], tuple[Variable, ...]] = {}
+        self._ranks: dict[
+            tuple[Confidence, frozenset[str] | None], tuple[tuple[int, Variable], ...]
+        ] = {}
         self._confident_version = 0  # a confident pair appeared, went or changed level (T-948)
         # Snapshots are observed on the play clock's worker and on the GUI thread
         # (T-818), so the finder may rewrite relationships while a handler on the
@@ -690,6 +698,27 @@ class Knowledge:
             raise ConfigurationError("per_kind must be at least 1.")
         wanted = None if regions is None else frozenset(regions)
         with self._lock:
+            if self._believed_at != self._version:
+                self._believed_at = self._version
+                self._seated.clear()
+                self._ranks.clear()
+            known = self._seated.get((at_least, wanted, per_kind))
+            if known is not None:
+                return known
+            candidates = self._ranks.get((at_least, wanted))
+            if candidates is None:
+                # The guesses in seating order, kept for the other seat counts (T-1088).
+                candidates = self._ranked(at_least, wanted)
+                self._ranks[(at_least, wanted)] = candidates
+            answer = self._seat(candidates, per_kind)
+            self._seated[(at_least, wanted, per_kind)] = answer
+            return answer
+
+    def _ranked(
+        self, at_least: Confidence, wanted: frozenset[str] | None
+    ) -> tuple[tuple[int, Variable], ...]:
+        """The guesses that may take a seat, with their place, most trusted first."""
+        with self._lock:
             candidates = [
                 (i, v)
                 for i, v in enumerate(self._variables.values())
@@ -698,6 +727,10 @@ class Knowledge:
                 and (wanted is None or v.region in wanted)
             ]
         candidates.sort(key=lambda item: belief_rank(item[1]))
+        return tuple(candidates)
+
+    @staticmethod
+    def _seat(candidates: tuple[tuple[int, Variable], ...], per_kind: int) -> tuple[Variable, ...]:
         # A moving thing is a role of its own (T-928): on the user's game sixteen plain
         # positions outranked every enemy sprite, and nothing moving was ever believed.
         seats: dict[tuple[VariableKind, bool], int] = {}

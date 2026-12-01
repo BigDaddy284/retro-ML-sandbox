@@ -12,7 +12,9 @@ to the link's. Since T-947 the AI's step is timed stage by stage as well
 (``observe: track``, ``discovery: events``, ``discovery: long look``,
 ``discovery: relationships``, ``discovery: announce``, ``discovery: review``,
 ``discovery: experiment``, ``discovery: save``), so a slow step on a user's
-PC names its slow stage in the log.
+PC names its slow stage in the log. Since T-1088 the review is timed part by
+part too (``review: statistics``, ``review: guesses``, ``review: doubts``,
+``review: long look``, ``review: told``).
 """
 
 from __future__ import annotations
