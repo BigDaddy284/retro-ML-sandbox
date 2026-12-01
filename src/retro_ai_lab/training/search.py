@@ -75,6 +75,12 @@ CARRY_ON = 20  # steps a try runs on past where the life went
 # Of the budget: the most the plain way may use (T-1012). And of the time a search
 # after a life lost may take: the plain way's changes start no play after it (T-1043).
 PLAIN_SHARE = 0.5
+# Waiting for an opening (T-1086): the steps it lets go of everything for, shortest
+# first; how long the move after that is held; and of the budget and of the time a
+# search may take, the most that list may use.
+WAITS = (2, 4, 6, 8, 10, 12, 14, 16)
+WAIT_HOLD = 16
+WAIT_SHARE = 0.5
 
 # Where in one of its lists of changes a search begins, and where it stopped (T-1042):
 # the number of the hold in ``HOLDS``, and how many steps before the last step a change
@@ -185,6 +191,10 @@ class Search:
     # The way is one that got past another place (T-1085, ``elsewhere``), played as
     # it was there. Like the time, not part of what was found.
     borrowed: bool = field(default=False, compare=False)
+    # The way waited for an opening (T-1086, ``wait``): it let go of everything for a
+    # while and then held a move near the plain one. Like the time, not part of what
+    # was found.
+    waited: bool = field(default=False, compare=False)
     # What the changes it played came to (T-1073), where it found no way. Like the
     # time, not part of what was found.
     tally: Tally | None = field(default=None, compare=False)
@@ -276,6 +286,7 @@ def find_way(
     deeper_at: tuple[Spot, Spot] = TOP,
     known: Known | None = None,
     elsewhere: Sequence[tuple[Known, ...]] = (),
+    wait: bool = False,
 ) -> Search:
     """Look for a small change to ``trace``, played from the save in ``slot``, that
     stays alive and reaches new ground.
@@ -387,6 +398,24 @@ def find_way(
     (:attr:`Search.borrowed`). Each play counts against the tries and the time, and
     one that lost the life is not held against the lists, as with ``known``. Not at a
     standstill.
+
+    ``wait`` asks the search to wait for an opening (T-1086) after those and before
+    the plain way: something that moves (a walker pacing where the AI lands) has to
+    be let by, timed to a step or two, which no single change does. The list: let go
+    of everything (the move that holds no button) for each of ``WAITS`` steps, then
+    hold a move near the plain one (one button more, :meth:`ActionSpace.near`; near
+    the move the trace mostly made where there is no plain move) for ``WAIT_HOLD``
+    steps, and carry on as every try does. It is placed at each step of the trace
+    from the last before the loss was settled (``live``) back to the first; at each
+    place the waits shortest first, and at each wait the near moves in their order.
+    Each try is played blind and, where it keeps the life, under a watch; one that
+    reaches new ground is the way, of two changes (the letting go is
+    :attr:`Way.first`), and :attr:`Search.waited`. The list makes at most
+    ``WAIT_SHARE`` of the budget's plays, and starts none once that share of the
+    time has passed; moves already played are not played again, and a try that lost
+    the life is not held against the lists. Controls with no move that holds nothing,
+    or none near the plain one, have no such list. Not at a standstill, and not where
+    ``still`` says there is no new ground to reach.
     """
     if not slot or not isinstance(slot, str):
         raise ConfigurationError("A search needs the name of the save to start from.")
@@ -477,6 +506,17 @@ def find_way(
                 # The second change of two can begin after the loss the way was made
                 # before: the first put that loss off (T-1059).
                 raise ConfigurationError("A change's steps before the loss must be a whole number.")
+    if not isinstance(wait, bool):
+        raise ConfigurationError("wait must be true or false.")
+    if wait and stood:
+        raise ConfigurationError(
+            "wait is for a search after a life lost: at a standstill none was."
+        )
+    if wait and still:
+        raise ConfigurationError(
+            "wait is for a search with new ground to reach: where the screen stands "
+            "still the life kept is the way."
+        )
     for move in trace:
         space[move]  # refuses a move the controls don't have, before anything is played
     if plain is not None:
@@ -625,6 +665,69 @@ def find_way(
         if got_on(seen):
             return _Got(placed[-1], moves, seen.ground, first)
         nowhere_new(seen)
+        return None
+
+    def waited(until: float | None) -> _Got | None:
+        """The first try of the list of waits (T-1086) that gets past, if one does
+        within its share of the tries and of the time (``until``)."""
+        nonlocal tries
+        try:
+            idle = space.index_of(())
+        except ConfigurationError:
+            return None  # no move that holds nothing: nothing to wait with
+        presses = space.near(plain if plain is not None else carry(trace))
+        limit = int(budget * WAIT_SHARE)
+        if not presses or limit < 1:
+            return None
+        made = 0
+        tried: set[tuple[int, ...]] = set()
+        total = len(trace) + carry_on
+        tail = carry(trace)
+        for at in range((len(trace) if live is None else live) - 1, -1, -1):
+            for wait_for in WAITS:
+                for press in presses:
+                    stretch = [*trace[:at], *([idle] * wait_for), *([press] * WAIT_HOLD)]
+                    moves = (*stretch, *([tail] * (total - len(stretch))))
+                    if moves in played or moves in tried:
+                        continue
+                    if made >= limit or not may_play(until):
+                        return None
+                    tried.add(moves)
+                    made += 1
+                    tries += 1
+                    blind = play(
+                        connection,
+                        slot,
+                        moves,
+                        space,
+                        frames_per_step=frames_per_step,
+                        lives=lives,
+                    )
+                    if blind.lost:
+                        lost(blind, len(trace))
+                        continue
+                    if made >= limit or not may_play(until):
+                        unseen()
+                        return None
+                    played.add(moves)  # kept the life: settled, the lists do not play it
+                    made += 1
+                    tries += 1
+                    seen = play(
+                        connection,
+                        slot,
+                        moves,
+                        space,
+                        frames_per_step=frames_per_step,
+                        lives=lives,
+                        watch=watch(),
+                        look_every=look_every,
+                    )
+                    if got_on(seen):
+                        first = Change(at, idle, wait_for)
+                        return _Got(
+                            Change(at + wait_for, press, WAIT_HOLD), moves, seen.ground, first
+                        )
+                    nowhere_new(seen)
         return None
 
     def from_spot(listed: list[Change], spot: Callable[[Change], Spot], begin: Spot) -> int:
@@ -810,6 +913,11 @@ def find_way(
         if borrowed is not None:
             way = Way(borrowed.moves, borrowed.change, tries, borrowed.ground, first=borrowed.first)
             return Search(way, tries, taken(), stopped_at=begin_at, borrowed=True)
+    if wait and may_play():
+        got = waited(None if seconds is None else seconds * WAIT_SHARE)
+        if got is not None:
+            way = Way(got.moves, got.change, tries, got.ground, first=got.first)
+            return Search(way, tries, taken(), stopped_at=begin_at, waited=True)
     if plain is not None and share >= 1 and may_play():
         held = (plain,) * (len(trace) + carry_on)
         tries += 1
@@ -914,6 +1022,9 @@ __all__ = [
     "CARRY_ON",
     "PLAIN_SHARE",
     "TOP",
+    "WAITS",
+    "WAIT_HOLD",
+    "WAIT_SHARE",
     "Known",
     "Search",
     "Spot",

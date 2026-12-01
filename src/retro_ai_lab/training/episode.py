@@ -902,6 +902,8 @@ class EpisodeRunner:
         self._stood_from = 0  # the step of the story at which it came to that spot
         # Where it was at each look since then, with the story's step (T-1018).
         self._stood_spots: deque[tuple[int, tuple[int, int]]] = deque(maxlen=256)
+        # The story's steps at which a thing that moves was in reach at a look (T-1086).
+        self._movers_at: deque[int] = deque(maxlen=256)
         self._got_somewhere = False
         self._stood_sought = False
         self._stood_missed = 0  # such searches in a row that found nothing, go to go
@@ -1230,6 +1232,7 @@ class EpisodeRunner:
         self._stood_at = None
         self._stood_for = 0
         self._stood_spots.clear()
+        self._movers_at.clear()
         self._got_somewhere = False
         self._pressed_on = 0
         self._ways_sought = 0
@@ -2182,6 +2185,12 @@ class EpisodeRunner:
                     deeper_at=sought.deeper_at if sought is not None and deeper else TOP,
                     known=None if past is None else past.known,
                     elsewhere=() if stood else tuple(reversed(self._elsewhere)),
+                    # A search about here found nothing before, and something that
+                    # moves was near: it may have to be let by (T-1086).
+                    wait=sought is not None
+                    and not stood
+                    and not still
+                    and (bool(near) or self._moved_since(moment.step)),
                 )
                 # A part of the way (T-1060) is for a life that has gone: one seen
                 # coming is still to be had, and the go carries on to it.
@@ -2367,7 +2376,17 @@ class EpisodeRunner:
                     f", with {held}, starting {before} step{'' if before == 1 else 's'} "
                     "before that would lose the life."
                 )
-        if way.first is not None and search.borrowed:
+        if way.first is not None and search.waited:
+            # It waited for an opening (T-1086): let go of everything, then the press.
+            first = way.first
+            how = (
+                f"letting go of everything for {_steps(first.hold)}, starting "
+                f"{_steps(len(trace) - first.at)} before "
+                + ("the life would go" if coming else "the life went")
+                + f", and then {held}. A search about here found nothing before: "
+                "something had to be let by first."
+            )
+        elif way.first is not None and search.borrowed:
             # A way of two changes from another place (T-1085): both, as they were.
             first = way.first
             how = (
@@ -2407,6 +2426,20 @@ class EpisodeRunner:
             how += " That is a way that got past another place, tried first."
         log.info("%s%s", lead, how)
         return True
+
+    def _note_movers(self, now: int) -> None:
+        """At a look, the story's step ``now``: whether a thing that moves is in reach
+        (T-1086). Steps from a story gone back over are forgotten first."""
+        while self._movers_at and self._movers_at[-1] >= now:
+            self._movers_at.pop()
+        watch = self._watch
+        if watch is not None and watch.movers():
+            self._movers_at.append(now)
+
+    def _moved_since(self, step: int) -> bool:
+        """Whether a thing that moves was in reach at a look from the story's ``step``
+        on (T-1086): what a search goes back over had something in it to let by."""
+        return any(at >= step for at in self._movers_at)
 
     def _keep_elsewhere(self, way: Way, did: int, *, stood: bool) -> None:
         """Keep a way found after a life lost or seen coming, to be tried first at the
@@ -2762,6 +2795,8 @@ class EpisodeRunner:
                     self._bus.publish(GroundCovered(self._observation.frame, steps, again))
                 if self._stand_after and self._moments is not None and self._ways_per_go:
                     self._note_place(steps)
+                if self._moments is not None:
+                    self._note_movers(self._moments.steps)
         self._stood_for += 1
         reward, resets = self._signals.take()
         if reward > 0:
