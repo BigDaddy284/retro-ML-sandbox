@@ -1,0 +1,91 @@
+"""Every rise of the score, where the AI has no ground to go by (T-1089).
+
+The suggested "<score> jumps up" row pays only a jump of at least three times
+the score's usual rise (:class:`~retro_ai_lab.understanding.events.EventDetector`),
+so an ordinary rise pays nothing. In a game the AI gets further in, that is as
+meant: the ground it covers and its progress pay, and a coin is not worth a
+detour. Where it covers no ground at all, as in a game played on one screen
+(Boss's Smash T.V., 1 Dec: every enemy shot adds the usual amount), the score
+is the game's own measure of doing well, and the AI was paid for 2 or 3 rises
+a go out of all it made. So after a whole go with no ground covered since the
+game was connected, where the AI's best score guess rises in separate jumps
+(:func:`in_jumps`), this row is added: every rise of that guess pays, past
+the best the go has reached. Like the ground row, it is added once, unless a
+person removed it, and is theirs to change.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from retro_ai_lab.rewards.model import Behaviour, Category, RewardProfile, Trigger
+from retro_ai_lab.understanding.events import EventKind
+from retro_ai_lab.understanding.knowledge import Variable
+
+# Not named after an event kind, so the suggestions made from memory leave the row alone.
+SCORE_RISES_ID = "score:rises"
+SCORE_RISES_POINTS = 5.0  # as much as a jump: each rise is the game saying "well done"
+# Risen this often at least, fewer than one rise in RISES_IN_A_ROW came straight after another.
+RISES_SEEN = 10
+RISES_IN_A_ROW = 2
+SCORE_RISES_NOTE = (
+    "Each time the score goes up, past the best this go. Added because the AI found no "
+    "ground to cover in this game, so the score is how it can tell it is doing well."
+)
+
+
+def in_jumps(rises: int, in_a_row: int) -> bool:
+    """Does a score that rose ``rises`` times, ``in_a_row`` of them straight after a
+    rise in the snapshot before, rise in separate jumps? One that rises step after
+    step counts the time or the way gone (the practice racer's score counts each
+    unit driven), which progress and ground pay for; one that rises in separate
+    jumps marks something the player did."""
+    return rises >= RISES_SEEN and in_a_row * RISES_IN_A_ROW < rises
+
+
+def score_rises_behaviour(score: Variable, name: str) -> Behaviour:
+    return Behaviour(
+        SCORE_RISES_ID,
+        f"{name} goes up",
+        Category.COLLECTION,
+        Trigger(EventKind.UP, score.id),
+        suggested=SCORE_RISES_POINTS,
+        value=SCORE_RISES_POINTS,
+        notes=SCORE_RISES_NOTE,
+    )
+
+
+def ensure_score_rises_row(profile: RewardProfile, score: Variable, name: str) -> bool:
+    """Add the row for ``score``, or point the row at it where the AI's best score
+    guess has changed, keeping its points and its switch. Nothing where a person
+    removed it (``profile.dismissed``). Says whether the profile changed."""
+    if SCORE_RISES_ID in profile.dismissed:
+        return False
+    had = profile.find(SCORE_RISES_ID)
+    if had is None:
+        profile.add(score_rises_behaviour(score, name))
+        profile.reset_to_suggested(SCORE_RISES_ID)  # the profile's personality weighs it
+        return True
+    if had.trigger.variable_id == score.id:
+        return False
+    profile.remove(SCORE_RISES_ID)
+    profile.add(
+        replace(
+            had,
+            name=f"{name} goes up",
+            trigger=Trigger(EventKind.UP, score.id),
+        )
+    )
+    return True
+
+
+__all__ = [
+    "RISES_IN_A_ROW",
+    "RISES_SEEN",
+    "SCORE_RISES_ID",
+    "SCORE_RISES_NOTE",
+    "SCORE_RISES_POINTS",
+    "ensure_score_rises_row",
+    "in_jumps",
+    "score_rises_behaviour",
+]

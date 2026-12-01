@@ -10,6 +10,7 @@ profile and announce :class:`RewardProfileChanged`.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -21,6 +22,11 @@ from retro_ai_lab.rewards.ground import GROUND_ID, ensure_ground_row
 from retro_ai_lab.rewards.model import Behaviour, RewardProfile
 from retro_ai_lab.rewards.own import is_own, own_behaviour, own_id
 from retro_ai_lab.rewards.personalities import Personality, apply_personality
+from retro_ai_lab.rewards.score_rises import (
+    SCORE_RISES_ID,
+    ensure_score_rises_row,
+    in_jumps,
+)
 from retro_ai_lab.rewards.suggestions import (
     RelationshipWatch,
     SuggestionReport,
@@ -38,6 +44,8 @@ from retro_ai_lab.services.observer import ButtonsHeld, GroundCovered
 from retro_ai_lab.storage.rewards import RewardStore
 from retro_ai_lab.understanding.events import EventKind, GameEvent
 from retro_ai_lab.understanding.knowledge import VariableKind, plain_names
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +149,10 @@ class RewardService:
         self._watch = RelationshipWatch()
         self._current: ExploitSuspected | None = None
         self._held: frozenset[str] = frozenset()  # the step before's buttons (T-874)
+        # Goes begun and whether any ground was covered since the game was connected
+        # (T-1089): after a whole go with none, every rise of the score pays.
+        self._goes = 0
+        self._ground = False
         self._best: dict[str, int] = {}  # per go: the best each progress/score reached
         self._happened: set[tuple[EventKind, str | None]] = set()  # per go: switches paid
         # The same two for the story of the go (T-1028): they go back with the game
@@ -295,7 +307,9 @@ class RewardService:
         key = behaviour_id
         var_id = behaviour.trigger.variable_id
         knowledge = self._discovery.knowledge
-        if var_id is not None and knowledge is not None and var_id in knowledge:
+        # The score's every rise (T-1089) is no rule kept for memory: its own id is.
+        ruled = behaviour_id != SCORE_RISES_ID and var_id is not None
+        if ruled and knowledge is not None and var_id in knowledge:
             key = rule_key(behaviour.trigger.kind, knowledge.get(var_id).kind)
         profile.dismiss(key)
         profile.remove(behaviour_id)
@@ -339,6 +353,8 @@ class RewardService:
         if knowledge is None or knowledge.game_id != profile.game_id:
             return SuggestionReport((), (), ())
         report = apply_suggestions(profile, knowledge)
+        if profile.find(SCORE_RISES_ID) is not None:
+            self._score_by_rises()  # the row follows the AI's best score guess
         if not report.is_empty:
             self._announce(
                 RewardProfileChanged(report.added, report.updated, report.removed, "suggestions")
@@ -380,6 +396,8 @@ class RewardService:
         self._best.clear()
         self._happened.clear()
         self._forget_story()
+        self._goes = 0
+        self._ground = False
         self._enabled = event.capabilities.memory_read
         if not self._enabled:
             self._profile = None
@@ -431,6 +449,9 @@ class RewardService:
         return self._watch.changed(knowledge)
 
     def _on_go_started(self, event: GoStarted) -> None:
+        self._goes += 1
+        if self._goes >= 2 and not self._ground:
+            self._score_by_rises()
         self._best.clear()
         self._happened.clear()
         self._forget_story()
@@ -482,6 +503,15 @@ class RewardService:
         """Pay for ``game_event``. ``again``: the go has been paid for it before it was
         put back, and only its story has it coming (T-1028): announced, not paid."""
         assert self._profile is not None
+        if self._is_score_rise(game_event):
+            # A rise of the score pays past the go's best, as a jump does (T-1089); its
+            # own key, so that a jump and the rise it is are both judged.
+            rise = replace(game_event, variable_id=f"{SCORE_RISES_ID}:{game_event.variable_id}")
+            told = self._beats_best(self._story_best, rise)
+            if not self._beats_best(self._best, rise):
+                if not told:
+                    return
+                again = True
         if game_event.kind in PAST_BEST_KINDS:
             # Both counts see every event; the story's is never ahead of the go's.
             told = self._beats_best(self._story_best, game_event)
@@ -512,6 +542,40 @@ class RewardService:
                 RewardEarned(game_event.frame, amount, ids, game_event, names, shares)
             )
 
+    def _is_score_rise(self, game_event: GameEvent) -> bool:
+        if game_event.kind is not EventKind.UP or self._profile is None:
+            return False
+        row = self._profile.find(SCORE_RISES_ID)
+        return row is not None and row.trigger.variable_id == game_event.variable_id
+
+    def _score_by_rises(self) -> None:
+        """Pay every rise of the AI's best score guess (T-1089), once a whole go has
+        covered no ground: the row is added, or follows a new best guess."""
+        profile = self._profile
+        knowledge = self._discovery.knowledge
+        if not self._enabled or profile is None or knowledge is None:
+            return
+        offered = knowledge.offered()
+        scores = [v for v in offered if v.kind is VariableKind.SCORE]
+        if not scores:
+            return
+        score = scores[0]
+        if profile.find(SCORE_RISES_ID) is None:
+            rises, in_a_row = self._discovery.score_rises(score.id)
+            if not in_jumps(rises, in_a_row):
+                return
+            logger.info(
+                "%s rose %d times, %d of them straight after another, and no new ground "
+                "was found in a whole go: from now on each rise of it pays.",
+                score.display_name,
+                rises,
+                in_a_row,
+            )
+        if not ensure_score_rises_row(profile, score, plain_names(offered)[score.id]):
+            return
+        self._ask_for_own()
+        self._announce(RewardProfileChanged((SCORE_RISES_ID,), (), (), "suggestions"))
+
     def _on_buttons_held(self, event: ButtonsHeld) -> None:
         """Score the buttons a step held (T-874): a press each, a repeat for those held before."""
         profile = self._profile
@@ -535,6 +599,7 @@ class RewardService:
         profile = self._profile
         if not self._enabled or profile is None or (event.steps < 1 and event.again < 1):
             return
+        self._ground = True
         if ensure_ground_row(profile):
             self._announce(RewardProfileChanged((GROUND_ID,), (), (), "suggestions"))
         step = GameEvent(EventKind.NEW_GROUND, event.frame, None, "a step of new ground")
