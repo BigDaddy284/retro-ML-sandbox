@@ -719,6 +719,12 @@ the app takes an answer that arrived in time even if it got round to reading
 late. The new script says so when you connect, and the app asks you to load
 it if BizHawk still has the old one open.
 
+Every ten seconds or so the AI looks over its guesses again, and its play
+waits while it does. With hundreds of guesses that look used to take about a
+second on a home PC. It now does less of the same work twice, so the pause
+is shorter, and the log names each part of it ("review: ...") so that a pause
+still too long can be traced.
+
 ## Before the AI loses a life
 
 The AI's eyes learn which kinds of thing have cost it a life (see "What the

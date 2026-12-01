@@ -26,7 +26,7 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -535,6 +535,19 @@ class DiscoveryService:
             return tuple(self._questions.values())
 
     def doubt_bouncing(self, *, frame: int | None = None) -> tuple[Variable, ...]:
+        """See :meth:`_doubt_bouncing`; what changed is announced at once."""
+        with self._lock:
+            changed, questioned = self._doubt_bouncing(frame=frame)
+            if changed or questioned:
+                self._announce(DiscoveryUpdated((), (*changed, *questioned), (), ()))
+            return changed
+
+    def _doubt_bouncing(
+        self,
+        *,
+        frame: int | None = None,
+        stats_of: Mapping[tuple[str, int], ByteStats] | None = None,
+    ) -> tuple[tuple[Variable, ...], tuple[Variable, ...]]:
         """A lives or progress guess that changes like no such value does is dropped.
 
         Read off the change tracker's fresh statistics (T-864 to T-866, T-869): a byte
@@ -543,12 +556,14 @@ class DiscoveryService:
         AI the next; already rejected guesses are left alone. A confirmed guess
         is a person's word, so it is kept and questioned instead (T-895): the
         question stays in :attr:`questions` while the byte behaves that way.
-        Returns the variables doubted or dropped.
+        Returns the variables doubted or dropped, and those whose question came
+        or went. ``stats_of`` holds the tracker's statistics of every byte where
+        the caller has them already (the review, T-1088).
         """
         with self._lock:
             k = self._knowledge
             if k is None:
-                return ()
+                return (), ()
             tracker = self._observation.tracker
             doubted: list[Variable] = []
             dropped: list[Variable] = []
@@ -558,10 +573,13 @@ class DiscoveryService:
                 if v.rejected or v.kind not in KIND_DOUBTS:
                     continue
                 judge, words = KIND_DOUBTS[v.kind]
-                try:
-                    stats = tracker.stats(v.region, v.offset)
-                except ConfigurationError:
-                    stats = None  # never observed: only when it rises can still be judged
+                if stats_of is not None:
+                    stats = stats_of.get((v.region, v.offset))
+                else:
+                    try:
+                        stats = tracker.stats(v.region, v.offset)
+                    except ConfigurationError:
+                        stats = None  # never observed: only when it rises can still be judged
                 reason = judge(stats) if stats is not None else None
                 rises_at_loss = v.kind is VariableKind.PROGRESS and self._aftermath.verdict(v.id)
                 if reason is None and rises_at_loss:
@@ -640,9 +658,7 @@ class DiscoveryService:
                     len(dropped),
                     _names(dropped),
                 )
-            if changed or questioned:
-                self._announce(DiscoveryUpdated((), (*changed, *questioned), (), ()))
-            return changed
+            return changed, tuple(questioned)
 
     def begin_go(self) -> None:
         """A go starts: remember how often every byte had changed so far (T-870)."""
@@ -1177,9 +1193,17 @@ class DiscoveryService:
             self._set_stage(
                 "thinking", "Looking for values that behave like scores, lives or counters."
             )
-            candidates = find_candidates(self._observation.tracker)
-            added = propose_candidates(k, candidates)
-            rethought = list(rethink_candidates(k, candidates))
+            tracker = self._observation.tracker
+            # Every byte's statistics, built once for the candidates and the doubts
+            # (T-1088): the doubts asked the tracker byte by byte, a thousand times.
+            # Each part is timed for the "App work" line (T-1088), so a slow review
+            # in a person's log says which part was slow.
+            with app_work.timed("review: statistics"):
+                stats = tracker.all_stats()
+            with app_work.timed("review: guesses"):
+                candidates = find_candidates(tracker, stats=stats)
+                added = propose_candidates(k, candidates)
+                rethought = list(rethink_candidates(k, candidates))
             if rethought:
                 log.info(
                     "The AI changed its mind about %d of its own guesses now that it has seen "
@@ -1187,12 +1211,13 @@ class DiscoveryService:
                     len(rethought),
                     _names(rethought),
                 )
-            bounced = self.doubt_bouncing()
-            changed = (
-                *rethought,
-                *bounced,
-                *(self._look.review() if self._look is not None else ()),
-            )
+            # One announcement for the whole review (T-1088): the doubts made one of
+            # their own before it, and every listener rebuilt its suggestions twice.
+            with app_work.timed("review: doubts"):
+                bounced, questioned = self._doubt_bouncing(stats_of=stats)
+            with app_work.timed("review: long look"):
+                looked = self._look.review() if self._look is not None else ()
+            changed = (*rethought, *bounced, *questioned, *looked)
             self._reviews += 1
             self._since_review = 0
             if self._reviews % self._census_every == 0:
@@ -1200,7 +1225,8 @@ class DiscoveryService:
                     "Census of the busiest bytes after review %d:\n%s", self._reviews, self.census()
                 )
             update = DiscoveryUpdated(added, changed, (), ())
-            self._announce(update)
+            with app_work.timed("review: told"):
+                self._announce(update)
             self._set_stage("watching", self.summary())
             return update
 
