@@ -709,6 +709,16 @@ BizHawk still has the old one open, the app says so when you connect and
 names the script to open instead. On mGBA save states live only as long as
 its script runs, so there a way is not taken up again once mGBA was closed.
 
+The link to BizHawk no longer drops when the app's window is busy for a few
+seconds (a game with hundreds of guesses can do that). The bridge script used
+to send each answer once and lose the part that did not fit while the app was
+not reading; the answer never ended, the app said the emulator "did not
+answer", and the rest ran into the next answer ("not JSON"). The script now
+sends every answer whole, waiting up to 30 seconds for the app to take it, and
+the app takes an answer that arrived in time even if it got round to reading
+late. The new script says so when you connect, and the app asks you to load
+it if BizHawk still has the old one open.
+
 ## Before the AI loses a life
 
 The AI's eyes learn which kinds of thing have cost it a life (see "What the

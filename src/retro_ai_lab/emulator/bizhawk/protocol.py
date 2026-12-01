@@ -87,6 +87,52 @@ class LineChannel:
         self._sock = sock
         self._buffer = bytearray()
         self._open = True
+        self._heard = 0  # bytes received so far (T-1087)
+
+    @property
+    def heard(self) -> int:
+        """How many bytes have arrived over the channel so far (T-1087)."""
+        return self._heard
+
+    def _line(self) -> bytes | None:
+        """A whole line from the buffer, if one is there."""
+        cut = self._buffer.find(b"\n")
+        if cut < 0:
+            if len(self._buffer) > MAX_LINE:
+                self.close()
+                raise ProtocolError("The emulator sent a message that was far too long.")
+            return None
+        line = bytes(self._buffer[:cut])
+        del self._buffer[: cut + 1]
+        return line
+
+    def take_waiting(self) -> bytes | None:
+        """A whole line from what has already arrived, without waiting (T-1087).
+
+        Everything the socket holds now is read in first. A thread kept from
+        running (another thread holding Python's lock in a long call) can find its
+        answer here after its wait is up: it came in time, and was only not read.
+        """
+        line = self._line()
+        if line is not None:
+            return line
+        while True:
+            try:
+                readable, _, _ = select.select([self._sock], [], [], 0)
+                if not readable:
+                    return self._line()
+                chunk = self._sock.recv(_CHUNK)
+            except OSError as exc:
+                self.close()
+                raise EmulatorDisconnectedError("The emulator went away.") from exc
+            if not chunk:
+                self.close()
+                raise EmulatorDisconnectedError("The emulator closed the connection.")
+            self._heard += len(chunk)
+            self._buffer += chunk
+            line = self._line()
+            if line is not None:
+                return line
 
     @property
     def is_open(self) -> bool:
@@ -102,14 +148,9 @@ class LineChannel:
     def receive_line(self, timeout_s: float) -> bytes:
         """The next line without its newline; waits at most ``timeout_s``."""
         while True:
-            cut = self._buffer.find(b"\n")
-            if cut >= 0:
-                line = bytes(self._buffer[:cut])
-                del self._buffer[: cut + 1]
+            line = self._line()
+            if line is not None:
                 return line
-            if len(self._buffer) > MAX_LINE:
-                self.close()
-                raise ProtocolError("The emulator sent a message that was far too long.")
             self._sock.settimeout(timeout_s)
             try:
                 chunk = self._sock.recv(_CHUNK)
@@ -123,6 +164,7 @@ class LineChannel:
             if not chunk:
                 self.close()
                 raise EmulatorDisconnectedError("The emulator closed the connection.")
+            self._heard += len(chunk)
             self._buffer += chunk
 
     def peer_closed(self) -> bool:
@@ -218,20 +260,31 @@ class Link:
         self._next_id += 1
         started = self._clock()
         wait = self._timeout_s if timeout_s is None else timeout_s
+        channel = self._channel
         try:
-            self._channel.send_line(encode_request(request_id, cmd, **fields))
+            channel.send_line(encode_request(request_id, cmd, **fields))
+            # The wait is for the emulator falling silent, not for this thread
+            # getting round to reading (T-1087): when it is up, what has already
+            # arrived is looked at once more, and bytes that came meanwhile start
+            # it again. Only a whole wait with nothing heard is no answer.
+            quiet_since, heard = started, channel.heard
             while True:
-                remaining = wait - (self._clock() - started)
-                if remaining <= 0:
-                    raise EmulatorError(f"The emulator did not answer within {wait:g} seconds.")
-                try:
-                    line = self._channel.receive_line(remaining)
-                except (EmulatorDisconnectedError, ProtocolError):
-                    raise
-                except EmulatorError as exc:  # the remaining wait ran out: report the whole wait
-                    raise EmulatorError(
-                        f"The emulator did not answer within {wait:g} seconds."
-                    ) from exc
+                remaining = wait - (self._clock() - quiet_since)
+                line: bytes | None = None
+                if remaining > 0:
+                    try:
+                        line = channel.receive_line(remaining)
+                    except (EmulatorDisconnectedError, ProtocolError):
+                        raise
+                    except EmulatorError:
+                        line = None  # the wait ran out: look at what has come, below
+                if line is None:
+                    line = channel.take_waiting()
+                    if line is None:
+                        if channel.heard != heard:
+                            quiet_since, heard = self._clock(), channel.heard
+                            continue
+                        raise EmulatorError(f"The emulator did not answer within {wait:g} seconds.")
                 late = _late_answer(line, request_id)
                 if late is not None:
                     # The answer to a call that already gave up (T-854): one slow

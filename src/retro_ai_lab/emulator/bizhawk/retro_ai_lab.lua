@@ -540,6 +540,7 @@ function handlers.hello(req)
     domains = domains(),
     buttons = button_names(),
     commands = command_names(),
+    whole = true,  -- T-1087: every answer is sent whole, however long the app takes to read it
   }
 end
 
@@ -896,16 +897,6 @@ end
 
 --------------------------------------------------------------- connection
 
-local function send(body)
-  if app then
-    app:send(json.encode(body) .. "\n")
-  end
-end
-
-local function fail(id, message)
-  send({ id = id, ok = false, error = message })
-end
-
 local function drop_app()
   if app then
     app:close()
@@ -919,6 +910,47 @@ local function drop_app()
   speed_back(true)
   unpause()
   show_messages(true)
+end
+
+-- How long an answer may wait for the app to take it before the app is taken
+-- for gone (T-1087). The socket does not wait (settimeout(0)), so a send puts in
+-- what the socket's buffer has room for and says how far it got; while the app
+-- is busy and not reading, a large answer (a step with a picture) does not fit.
+-- The rest is sent as room comes, never dropped: a lost end left the answer
+-- unfinished (the app timed it out) and ran its first part into the next one.
+local SEND_WAIT_S = tonumber(RETRO_AI_LAB_SEND_WAIT_S) or 30
+
+local function send(body)
+  if not app then
+    return
+  end
+  local data = json.encode(body) .. "\n"
+  local from = 1
+  local started = now()
+  while app do
+    local last, err, sent = app:send(data, from)
+    if last then
+      return
+    end
+    if err ~= "timeout" then
+      print("Retro AI Lab disconnected (" .. tostring(err) .. ").")
+      drop_app()
+      return
+    end
+    from = (sent or from - 1) + 1
+    if now() - started > SEND_WAIT_S then
+      print("Retro AI Lab: the app did not take an answer for " .. SEND_WAIT_S .. " s; letting it go.")
+      drop_app()
+      return
+    end
+    if type(socket.select) == "function" then
+      pcall(socket.select, nil, { app }, 0.05)
+    end
+  end
+end
+
+local function fail(id, message)
+  send({ id = id, ok = false, error = message })
 end
 
 local function serve_line(line)

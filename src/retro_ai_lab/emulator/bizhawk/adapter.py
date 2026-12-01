@@ -125,6 +125,16 @@ def script_version_message(found: object, emulator: str, script: Path) -> str:
     )
 
 
+def whole_message(emulator: str, script: Path) -> str:
+    """What to do when the emulator runs a script that may drop part of an answer (T-1087)."""
+    return (
+        f"{emulator} is running an older bridge script (version {PROTOCOL_VERSION}, from "
+        "before answers were always sent whole: it lets the link drop when the app is "
+        "busy). In the emulator's Lua console remove that script and open the one that "
+        f"came with this app, {script}, then connect again."
+    )
+
+
 class BizHawkAdapter(EmulatorAdapter):
     name = "bizhawk"
     display_name = "BizHawk (EmuHawk)"
@@ -298,6 +308,12 @@ class BizHawkAdapter(EmulatorAdapter):
                 raise ProtocolError(
                     script_version_message(version, cls.emulator_name, cls.script_path)
                 )
+            # BizHawk's script must say it sends every answer whole (T-1087): a
+            # version 3 one from before sends what fits and drops the rest when
+            # the app is slow to read, which ends the link. mGBA's script does
+            # not answer with "bizhawk" and is not asked.
+            if "bizhawk" in answer and answer.get("whole") is not True:
+                raise ProtocolError(whole_message(cls.emulator_name, cls.script_path))
             description = Description.from_hello(answer)
         except BaseException:
             link.close()
@@ -585,4 +601,5 @@ __all__ = [
     "UNREADABLE_REGION",
     "BizHawkAdapter",
     "is_live_memory",
+    "whole_message",
 ]
