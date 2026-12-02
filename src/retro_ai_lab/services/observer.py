@@ -8,6 +8,7 @@ without touching the emulator themselves.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -23,6 +24,8 @@ from retro_ai_lab.services.connection import (
     EmulatorConnected,
     EmulatorDisconnected,
 )
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +98,7 @@ class ObservationService:
         self._tracker = ChangeTracker()
         self._went_back = False  # the next snapshot follows a jump back in a go (T-1004)
         self._loads = 0  # the adapter's count of saved states loaded, at the last snapshot
+        self._said_load = False  # the log told of the game loading (T-1090), once a connection
         self._screen = ScreenTracker()
         self._inputs = InputLog()
         self._frames_seen = 0
@@ -203,8 +207,18 @@ class ObservationService:
             self._errors += 1
             return None
         self._ring.append(captured)
+        game_loads = self._tracker.loads
         with app_work.timed("observe: track"):
             diff = self._tracker.observe(captured)
+        if self._tracker.loads > game_loads and not self._said_load:
+            self._said_load = True
+            assert diff is not None
+            log.info(
+                "The game changed %s bytes of its memory at once, far more than in a step "
+                "of play: it is loading something, and that is not counted as the game "
+                "changing them.",
+                f"{diff.changed_count:,}",
+            )
         loads = self._states_loaded()
         event = MemoryObserved(captured, diff, self._went_back, loads != self._loads)
         self._loads = loads
@@ -244,6 +258,7 @@ class ObservationService:
         self._tracker.reset()
         self._went_back = False
         self._loads = self._states_loaded()  # what was loaded before is not this game's
+        self._said_load = False
         self._screen.reset()
         self._inputs.clear()
         self._frames_seen = 0

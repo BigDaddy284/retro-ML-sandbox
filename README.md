@@ -875,7 +875,12 @@ address the AI is watching, its value now, how often it changes, what the AI
 thinks it is and how sure, and any name given to it. Filter by address
 ("ram[12]", "0x0c") or name, pick a row, type a name and press "Name it";
 every panel then uses that name. The AI still learns everything itself; the
-table only shows what it worked out and lets you name it. Its Learning
+table only shows what it worked out and lets you name it. When a game
+rewrites a large part of its memory at once (a new screen or level being
+loaded, or a saved state put back), the AI does not count that moment as
+the game changing those values: otherwise every one of them would look like
+a switch flipped once. The log says so the first time ("it is loading
+something"). Its Learning
 settings box has the learning numbers for researchers; "Exploring steps" is
 how many learned steps it takes the AI to go from trying random moves to
 mostly choosing (6,000, about ten 40-second goes). Exploring also follows

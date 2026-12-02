@@ -12,6 +12,7 @@ answers cheaply and exactly:
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -484,6 +485,17 @@ class _RegionStats:
         )
 
 
+# A snapshot in which at least LOAD_LEAST bytes, and LOAD_TIMES times as many as
+# usually change in one, changed is the game loading, not playing (T-1090): Boss's
+# Smash T.V. rewrote half its 128 KB at once and every byte of that became a guess.
+# "Usually" is the median of the last USUAL_OF snapshots' changes, once there are
+# USUAL_FROM of them.
+LOAD_LEAST = 256
+LOAD_TIMES = 16
+USUAL_OF = 32
+USUAL_FROM = 8
+
+
 class ChangeTracker:
     """Accumulates per-byte statistics from a stream of snapshots."""
 
@@ -493,6 +505,8 @@ class ChangeTracker:
         self._observed = 0
         self._jumps = 0  # snapshots moved past without counting (restores, T-935)
         self._jump_expected = False
+        self._loads = 0  # of those, the ones the game's own load made (T-1090)
+        self._changed: deque[int] = deque(maxlen=USUAL_OF)  # bytes changed, last snapshots
 
     @property
     def observed(self) -> int:
@@ -508,12 +522,26 @@ class ChangeTracker:
     def jump_expected(self) -> bool:
         return self._jump_expected
 
+    @property
+    def loads(self) -> int:
+        """Snapshots moved past without counting because the game changed far more of
+        its memory in them than it does in a step of play (T-1090)."""
+        return self._loads
+
+    def _is_load(self, changed: int) -> bool:
+        if changed < LOAD_LEAST or len(self._changed) < USUAL_FROM:
+            return False
+        usual = sorted(self._changed)[len(self._changed) // 2]
+        return changed >= LOAD_TIMES * usual
+
     def reset(self) -> None:
         self._regions.clear()
         self._previous = None
         self._observed = 0
         self._jumps = 0
         self._jump_expected = False
+        self._loads = 0
+        self._changed.clear()
 
     def expect_jump(self) -> None:
         """The next snapshot follows a restore (T-935): move on to it without counting.
@@ -536,7 +564,13 @@ class ChangeTracker:
             self._previous = snapshot
             return None
         diff = diff_snapshots(self._previous, snapshot)  # checks the regions and sizes
-        if self._jump_expected:
+        load = False
+        if not self._jump_expected:  # a restore's changes are nobody's play
+            changed = diff.changed_count
+            load = self._is_load(changed)
+            self._changed.append(changed)  # so a new way of playing becomes the usual
+            self._loads += load
+        if self._jump_expected or load:
             self._jump_expected = False
             self._jumps += 1
             for name, data in snapshot.regions.items():
