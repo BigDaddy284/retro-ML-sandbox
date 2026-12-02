@@ -863,8 +863,7 @@ since the game was connected, and the AI's best guess at the score goes up in
 separate jumps rather than step after step (a score that counts the way
 driven is left to the progress and ground rows), this row is added: every
 rise of the score pays, 5 points to start with, once it is past the best
-the go has reached. Where the AI's guess is one digit of the score, which
-goes from 9 back to 0, it pays again from 0. The log says when it comes ("from now on each rise of it
+the go has reached. The log says when it comes ("from now on each rise of it
 pays"). It follows the AI's best score guess; change its points, switch it
 off or remove it like any other.
 
