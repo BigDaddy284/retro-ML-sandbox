@@ -13,7 +13,7 @@ answers cheaply and exactly:
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import ItemsView, Iterable, Iterator, Mapping, ValuesView
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -384,35 +384,42 @@ class _RegionStats:
         self.carry_ins += changed & carry
         self._note(values)
 
-    def all_stats(self) -> list[ByteStats]:
-        """Every byte's statistics, built from the arrays in one pass (T-957).
+    def moved(self) -> NDArray[np.intp]:
+        """The offsets of the bytes that have changed in a counted transition."""
+        return np.flatnonzero(self.changes)
+
+    def stats_at(self, offsets: NDArray[np.intp]) -> list[ByteStats]:
+        """The statistics of the bytes at ``offsets``, built from the arrays in one
+        pass (T-957, T-1093).
 
         The same objects :meth:`stats` builds one at a time; the review asked
-        for all 2,048 at once and paid 20 ms in per-byte numpy calls.
+        for all 2,048 at once and paid 20 ms in per-byte numpy calls. On a 128 KB
+        memory every byte at once was 1.4 s on Boss's PC (T-1093), so the review
+        asks for the bytes that moved.
         """
-        rows, cols = np.nonzero(self.seen)
-        starts = np.searchsorted(rows, np.arange(self.size + 1))
+        rows, cols = np.nonzero(self.seen[offsets])
+        starts = np.searchsorted(rows, np.arange(len(offsets) + 1))
         values = cols.tolist()
-        distinct = [set(values[starts[i] : starts[i + 1]]) for i in range(self.size)]
+        distinct = [set(values[starts[i] : starts[i + 1]]) for i in range(len(offsets))]
         columns = zip(
-            self.samples.tolist(),
-            self.changes.tolist(),
-            self.ups.tolist(),
-            self.downs.tolist(),
-            self.minimum.tolist(),
-            self.maximum.tolist(),
-            self.last.tolist(),
-            self.wraps.tolist(),
-            self.carry_ins.tolist(),
-            self.unit_steps.tolist(),
-            self.max_step.tolist(),
-            self.max_hop.tolist(),
-            self.min_hop.tolist(),
-            self.small_hops.tolist(),
-            self.unit_hops.tolist(),
-            self.last_hop.tolist(),
-            self.same_hops.tolist(),
-            self.usual_hop.tolist(),
+            self.samples[offsets].tolist(),
+            self.changes[offsets].tolist(),
+            self.ups[offsets].tolist(),
+            self.downs[offsets].tolist(),
+            self.minimum[offsets].tolist(),
+            self.maximum[offsets].tolist(),
+            self.last[offsets].tolist(),
+            self.wraps[offsets].tolist(),
+            self.carry_ins[offsets].tolist(),
+            self.unit_steps[offsets].tolist(),
+            self.max_step[offsets].tolist(),
+            self.max_hop[offsets].tolist(),
+            self.min_hop[offsets].tolist(),
+            self.small_hops[offsets].tolist(),
+            self.unit_hops[offsets].tolist(),
+            self.last_hop[offsets].tolist(),
+            self.same_hops[offsets].tolist(),
+            self.usual_hop[offsets].tolist(),
             distinct,
             strict=True,
         )
@@ -507,6 +514,7 @@ class ChangeTracker:
         self._jump_expected = False
         self._loads = 0  # of those, the ones the game's own load made (T-1090)
         self._changed: deque[int] = deque(maxlen=USUAL_OF)  # bytes changed, last snapshots
+        self._generation = 0  # moves on at every snapshot and reset (T-1093)
 
     @property
     def observed(self) -> int:
@@ -535,6 +543,7 @@ class ChangeTracker:
         return changed >= LOAD_TIMES * usual
 
     def reset(self) -> None:
+        self._generation += 1
         self._regions.clear()
         self._previous = None
         self._observed = 0
@@ -559,6 +568,7 @@ class ChangeTracker:
         if not isinstance(snapshot, MemorySnapshot):
             raise ConfigurationError("ChangeTracker.observe needs a MemorySnapshot.")
         self._observed += 1
+        self._generation += 1
         if self._previous is None:
             self._regions = {name: _RegionStats(data) for name, data in snapshot.regions.items()}
             self._previous = snapshot
@@ -590,12 +600,11 @@ class ChangeTracker:
             raise ConfigurationError(f"No statistics for {region}[{offset}].")
         return found.stats(offset)
 
-    def all_stats(self) -> Mapping[tuple[str, int], ByteStats]:
-        return {
-            (name, offset): stats
-            for name, region in self._regions.items()
-            for offset, stats in enumerate(region.all_stats())
-        }
+    def all_stats(self) -> AllStats:
+        """Every watched byte's statistics as they are now, each built when it is
+        asked for (T-1093); :meth:`AllStats.moved` holds those of the bytes that
+        changed."""
+        return AllStats(self)
 
     def classify(
         self,
@@ -645,12 +654,120 @@ class ChangeTracker:
         return result or set()
 
 
+class AllStats(Mapping[tuple[str, int], ByteStats]):
+    """Every watched byte's statistics at one moment, built when asked for (T-1093).
+
+    Boss's Smash T.V. has 131,072 bytes of work memory. The review built the
+    statistics of every one of them, a set of distinct values each, and looked
+    through them all for guesses: 2.3 s of every review on his PC, though a
+    byte that never changed is never a guess. This mapping holds the same
+    keys in the same order as before, and builds a byte's statistics the first
+    time it is asked for; :meth:`moved` holds the bytes that changed, built
+    together at once.
+
+    The statistics are of the moment they were taken. Asked for a byte not built
+    yet once the tracker has seen another snapshot or been reset, they raise
+    :class:`~retro_ai_lab.core.ConfigurationError` rather than give the newer
+    numbers among the older: ask the tracker again. Going through all of them
+    (:meth:`items`, :meth:`values`) builds the rest in one pass, as before.
+    """
+
+    __slots__ = ("_built", "_generation", "_moved", "_regions", "_tracker")
+
+    def __init__(self, tracker: ChangeTracker) -> None:
+        self._tracker = tracker
+        self._generation = tracker._generation
+        self._regions = dict(tracker._regions)
+        self._built: dict[tuple[str, int], ByteStats] = {}
+        moved: dict[tuple[str, int], ByteStats] = {}
+        for name, region in self._regions.items():
+            offsets = region.moved()
+            for offset, stats in zip(offsets.tolist(), region.stats_at(offsets), strict=True):
+                moved[(name, offset)] = stats
+        self._built.update(moved)
+        self._moved = moved
+
+    def moved(self) -> Mapping[tuple[str, int], ByteStats]:
+        """The bytes that have changed in a counted transition, region by region and
+        lowest offset first."""
+        return self._moved
+
+    def _check(self) -> None:
+        if self._tracker._generation != self._generation:
+            raise ConfigurationError(
+                "These statistics were taken before the tracker's latest snapshot; "
+                "ask the tracker for them again."
+            )
+
+    def __getitem__(self, key: tuple[str, int]) -> ByteStats:
+        found = self._built.get(key)
+        if found is not None:
+            return found
+        try:
+            name, offset = key
+        except (TypeError, ValueError):
+            raise KeyError(key) from None
+        region = self._regions.get(name)
+        if region is None or not isinstance(offset, int) or not 0 <= offset < region.size:
+            raise KeyError(key)
+        self._check()
+        stats = region.stats(offset)
+        self._built[key] = stats
+        return stats
+
+    def _build_all(self) -> None:
+        if len(self._built) == len(self):
+            return
+        self._check()
+        for name, region in self._regions.items():
+            offsets = np.array(
+                [o for o in range(region.size) if (name, o) not in self._built], dtype=np.intp
+            )
+            for offset, stats in zip(offsets.tolist(), region.stats_at(offsets), strict=True):
+                self._built[(name, offset)] = stats
+
+    def items(self) -> ItemsView[tuple[str, int], ByteStats]:
+        self._build_all()
+        return super().items()
+
+    def values(self) -> ValuesView[ByteStats]:
+        self._build_all()
+        return super().values()
+
+    def __contains__(self, key: object) -> bool:
+        if not isinstance(key, tuple) or len(key) != 2:
+            return False
+        name, offset = key
+        region = self._regions.get(name) if isinstance(name, str) else None
+        return region is not None and isinstance(offset, int) and 0 <= offset < region.size
+
+    def __iter__(self) -> Iterator[tuple[str, int]]:
+        for name, region in self._regions.items():
+            for offset in range(region.size):
+                yield (name, offset)
+
+    def __len__(self) -> int:
+        return sum(region.size for region in self._regions.values())
+
+
+def moved_items(
+    stats: Mapping[tuple[str, int], ByteStats],
+) -> Iterable[tuple[tuple[str, int], ByteStats]]:
+    """The bytes of ``stats`` that have changed: from :meth:`AllStats.moved` without
+    building the rest, or picked out of any other mapping (T-1093)."""
+    if isinstance(stats, AllStats):
+        return stats.moved().items()
+    return [(key, st) for key, st in stats.items() if st.changes > 0]
+
+
 __all__ = [
     "SMALL_HOP",
     "SMOOTH_SHARE",
+    "AllStats",
     "ByteChange",
     "ByteStats",
     "ChangeTracker",
     "SnapshotDiff",
     "diff_snapshots",
+    "moved_items",
 ]

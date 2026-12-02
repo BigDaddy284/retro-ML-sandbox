@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from retro_ai_lab.core import ConfigurationError
-from retro_ai_lab.observation.diff import SMALL_HOP, ByteStats, ChangeTracker
+from retro_ai_lab.observation.diff import SMALL_HOP, AllStats, ByteStats, ChangeTracker
 from retro_ai_lab.understanding.knowledge import (
     INPUT_LINKED,
     MOVER,
@@ -326,12 +326,16 @@ def find_candidates(
         return ()
     if stats is None:
         stats = tracker.all_stats()
+    # A byte that never changed is no guess, alone or as the top of a pair (T-1093):
+    # from the tracker's own statistics only the bytes that moved are gone through,
+    # and the rest are never built.
+    looked = stats.moved() if isinstance(stats, AllStats) else stats
     out: list[Candidate] = []
     taken: set[tuple[str, int]] = set()
-    for (region, offset), st in sorted(stats.items()):
+    for (region, offset), st in sorted(looked.items()):
         if (region, offset) in taken:
             continue
-        upper = stats.get((region, offset + 1))
+        upper = looked.get((region, offset + 1))
         if upper is not None and (region, offset + 1) not in taken and _is_pair(st, upper):
             kind, evidence = _classify_pair(st, upper)
             out.append(Candidate(region, offset, Encoding.U16LE, kind, evidence, st.changes))
