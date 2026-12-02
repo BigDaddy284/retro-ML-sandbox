@@ -880,7 +880,10 @@ rewrites a large part of its memory at once (a new screen or level being
 loaded, or a saved state put back), the AI does not count that moment as
 the game changing those values: otherwise every one of them would look like
 a switch flipped once. The log says so the first time ("it is loading
-something"). Its Learning
+something"). A switch the AI guessed that has not moved once in 1,000 steps
+of play since the game was connected is dropped, unless you named it, said
+yes or no to it or made a reward on it, or the AI acts on it; it is guessed
+again if it ever moves. Its Learning
 settings box has the learning numbers for researchers; "Exploring steps" is
 how many learned steps it takes the AI to go from trying random moves to
 mostly choosing (6,000, about ten 40-second goes). Exploring also follows
