@@ -161,6 +161,10 @@ class DiscoveryUpdated:
         return not (self.added or self.changed or self.events or self.relationships)
 
 
+# After this many steps of play in a connection, a switch guess of the AI's own whose
+# bytes never moved in them is dropped (T-1091): Boss's Smash T.V. had 66,000 of
+# them from one load, and every review and save went through them all.
+STILL_AFTER = 1000
 RESTARTS_WEIGHT = 9.0  # the AI's own restart finding outranks a planted or classified guess (T-904)
 
 
@@ -1223,6 +1227,8 @@ class DiscoveryService:
                 bounced, questioned = self._doubt_bouncing(stats_of=stats)
             with app_work.timed("review: long look"):
                 looked = self._look.review() if self._look is not None else ()
+            with app_work.timed("review: still"):
+                self._drop_still(k, stats)
             changed = (*rethought, *bounced, *questioned, *looked)
             self._reviews += 1
             self._since_review = 0
@@ -1235,6 +1241,54 @@ class DiscoveryService:
                 self._announce(update)
             self._set_stage("watching", self.summary())
             return update
+
+    def _drop_still(
+        self, k: Knowledge, stats: Mapping[tuple[str, int], ByteStats]
+    ) -> tuple[Variable, ...]:
+        """Drop the AI's own switch guesses whose bytes have not moved once in
+        ``STILL_AFTER`` steps of play since the game was connected (T-1091).
+
+        A switch that matters moves in play, and one that is dropped is guessed
+        again when its byte moves. Nothing a person had a say in is touched (a
+        name, a "yes" or "no", a reward of their own on it), nor a guess the AI acts
+        on (``believed``), nor one whose bytes are not watched. Its relationships go
+        with it, but for those a person judged. Returns what was dropped.
+        """
+        if self._observation.tracker.transitions < STILL_AFTER:
+            return ()
+        seated = {v.id for v in k.believed()}
+        gone: list[Variable] = []
+        for v in k:
+            if (
+                v.kind is not VariableKind.FLAG
+                or v.confirmed
+                or v.rejected
+                or v.name
+                or v.id in seated
+                or v.id in self._asked
+            ):
+                continue
+            span = [stats.get((v.region, v.offset + i)) for i in range(v.width)]
+            if all(st is not None and st.changes == 0 for st in span):
+                gone.append(v)
+        if not gone:
+            return ()
+        ids = {v.id for v in gone}
+        for rel in k.relationships():
+            if rel.confirmed or rel.rejected:
+                continue
+            if any(key.split(":", 1)[-1] in ids for key in (rel.cause, rel.effect)):
+                k.remove_relationship(rel.id)
+        for v in gone:
+            k.remove(v.id)
+        log.info(
+            "%s of the AI's switch guesses never moved in %s steps of play and were dropped: %s.",
+            f"{len(gone):,}",
+            f"{self._observation.tracker.transitions:,}",
+            _names(gone),
+        )
+        self._save_soon()
+        return tuple(gone)
 
     def census(self, most: int = CENSUS_MOST) -> str:
         """The busiest, smoothest and widest-ranging rare bytes, with the numbers the
