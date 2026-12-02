@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from bisect import bisect_left
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -48,6 +50,13 @@ NO_SELECTION = "Pick a discovery to see why the AI thinks so."
 MAX_EVENTS = 8
 MAX_RELATIONSHIPS = 8
 FIND_PLACEHOLDER = "Find by name or address\u2026"
+# T-1095: the list shows the guesses the AI acts on; the rest are a tick away.
+EVERY_LABEL = "Show every guess"
+EVERY_TIP = (
+    "The AI watches every value that moves and acts on its best few of each kind. "
+    "The list shows those, and any you have named or answered. Tick this to see all the "
+    "rest as well; nobody needs to check them."
+)
 TELL_BUTTONS = (
     (Moment.LOST_LIFE, "I just lost a life", "lost_life"),
     (Moment.GOT_FURTHER, "I just got further", "got_further"),
@@ -135,6 +144,11 @@ class DiscoveryPanel(QWidget):
         for label, _ in SORTS:
             self._sort.addItem(label)
         self._sort.currentIndexChanged.connect(self._on_sort_changed)
+        self._every = QCheckBox(EVERY_LABEL, self)  # T-1095
+        self._every.setObjectName("discovery_every")
+        self._every.setToolTip(EVERY_TIP)
+        self._every.toggled.connect(self._apply_filter)
+        self._acted: frozenset[str] = frozenset()  # the guesses shown without the tick
 
         self._list = QListWidget(self)
         self._list.setObjectName("discovery_list")
@@ -204,6 +218,7 @@ class DiscoveryPanel(QWidget):
         find.addWidget(self._found)
         find.addWidget(self._sort)
         layout.addLayout(find)
+        layout.addWidget(self._every)
         # T-900: the explanation and the verdict buttons sit above the list, so they
         # stay in view in a short panel while the list scrolls on its own.
         layout.addWidget(self._evidence)
@@ -286,12 +301,25 @@ class DiscoveryPanel(QWidget):
         )
 
     def visible_ids(self) -> tuple[str, ...]:
-        """The rows the find box leaves showing, in order."""
+        """The rows showing, in order: what the AI acts on (or every guess, when
+        the box is ticked) that the find box leaves."""
         return tuple(
             str(self._list.item(i).data(Qt.ItemDataRole.UserRole))
             for i in range(self._list.count())
             if not self._list.item(i).isHidden()
         )
+
+    @property
+    def shows_every_guess(self) -> bool:
+        return self._every.isChecked()
+
+    def show_every_guess(self, on: bool) -> None:
+        """Tick or clear "Show every guess" (T-1095)."""
+        self._every.setChecked(on)
+
+    @property
+    def every_text(self) -> str:
+        return self._every.text()
 
     @property
     def find_text(self) -> str:
@@ -445,6 +473,8 @@ class DiscoveryPanel(QWidget):
         """
         k = self.knowledge
         key = self._sort_key
+        before = self._acted
+        self._note_acted()
         for v in variables:
             item = self._items.get(v.id)
             if k is None or v.id not in k:
@@ -472,6 +502,11 @@ class DiscoveryPanel(QWidget):
             item.setHidden(not self._matches(item))
             if current.id == self._selected:
                 self._show_evidence()
+        # A guess that took a seat pushed another out of one: those rows change too.
+        for var_id in before ^ self._acted:
+            other = self._items.get(var_id)
+            if other is not None:
+                other.setHidden(not self._matches(other))
         self._show_found()
         if k is not None and len(k) != len(self._items):  # a change nobody announced
             self.refresh(keep=self._selected)
@@ -497,11 +532,37 @@ class DiscoveryPanel(QWidget):
     def _on_sort_changed(self, _index: int) -> None:
         self.refresh(keep=self._selected)
 
+    def _listed(self, item: QListWidgetItem) -> bool:
+        """Whether the row is one the list shows before the find box has its say:
+        every row when the box is ticked, else what the AI acts on, what a person
+        had a say in, and the row picked (T-1095)."""
+        if self._every.isChecked():
+            return True
+        var_id = str(item.data(Qt.ItemDataRole.UserRole))
+        return var_id in self._acted or var_id == self._selected
+
     def _matches(self, item: QListWidgetItem) -> bool:
+        if not self._listed(item):
+            return False
         wanted = self._find.text().strip().lower()
         return not wanted or wanted in item.text().lower()
 
-    def _apply_filter(self) -> None:
+    def _note_acted(self) -> None:
+        """Work out which guesses are shown without the tick, and count the rest on
+        the box. The AI acts on :meth:`Knowledge.believed`; a guess a person said
+        yes or no to, or one with a name, is shown beside them."""
+        k = self.knowledge
+        if k is None:
+            self._acted = frozenset()
+            self._every.setText(EVERY_LABEL)
+            return
+        acted = {v.id for v in k.believed()}
+        acted.update(v.id for v in k if v.confirmed or v.rejected or v.name)
+        self._acted = frozenset(acted)
+        self._every.setText(f"{EVERY_LABEL} ({len(k):,})" if len(k) else EVERY_LABEL)
+
+    def _apply_filter(self, _on: object = None) -> None:
+        self._note_acted()
         for i in range(self._list.count()):
             item = self._list.item(i)
             item.setHidden(not self._matches(item))
@@ -511,8 +572,12 @@ class DiscoveryPanel(QWidget):
         if not self._find.text().strip():
             self._found.setText("")
             return
-        shown = sum(1 for i in range(self._list.count()) if not self._list.item(i).isHidden())
-        self._found.setText(f"{shown} of {self._list.count()}")
+        shown = listed = 0
+        for i in range(self._list.count()):
+            item = self._list.item(i)
+            shown += not item.isHidden()
+            listed += self._listed(item)
+        self._found.setText(f"{shown} of {listed}")
 
     def _selection(self) -> tuple[Knowledge | None, str | None]:
         k = self.knowledge
@@ -520,10 +585,19 @@ class DiscoveryPanel(QWidget):
             return None, None
         return k, self._selected
 
-    def _on_current_changed(self, current: QListWidgetItem | None, _previous: object) -> None:
+    def _on_current_changed(
+        self, current: QListWidgetItem | None, previous: QListWidgetItem | None
+    ) -> None:
         self._selected = (
             str(current.data(Qt.ItemDataRole.UserRole)) if current is not None else None
         )
+        # The row picked is shown whatever it is (another panel may pick one of the
+        # thousands); the row left goes back to being one of them (T-1095).
+        if current is not None:
+            current.setHidden(not self._matches(current))
+        if previous is not None:
+            with suppress(RuntimeError):  # the row left may be gone with a rebuild
+                previous.setHidden(not self._matches(previous))
         self._show_evidence()
         self.selection_changed.emit(self._selected)
 
@@ -664,6 +738,8 @@ class DiscoveryPanel(QWidget):
 
 __all__ = [
     "BADGES",
+    "EVERY_LABEL",
+    "EVERY_TIP",
     "IDLE_TEXT",
     "NO_SELECTION",
     "SORTS",

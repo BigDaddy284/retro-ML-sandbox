@@ -746,21 +746,16 @@ class DiscoveryService:
         key = (id(k), k.version, k.wake_button, k.player)
         if self._summary is not None and self._summary[0] == key:
             return self._summary[1]
-        beliefs = confident = asks = 0
-        for v in k:
-            if v.rejected:
-                continue
-            beliefs += 1
-            if v.confidence >= Confidence.MEDIUM:
-                confident += 1
-            if not v.confirmed and v.confidence in (Confidence.LOW, Confidence.MEDIUM):
-                asks += 1
-        parts = [f"Watching {beliefs} value{'s' if beliefs != 1 else ''}"]
-        if confident:
-            parts.append(f"{confident} fairly sure")
-        if asks:
-            parts.append(f"{asks} could use your help")
-        line = ", ".join(parts) + "."
+        # What the AI watches and what it acts on (T-1095). It acts on the best few
+        # of each kind; the rest it only watches, and nobody is asked to check them.
+        beliefs = sum(1 for v in k if not v.rejected)
+        acted = sum(1 for v in k.believed() if not v.rejected)
+        line = f"Watching {beliefs:,} value{'s' if beliefs != 1 else ''}"
+        if 0 < acted < beliefs:
+            line += f"; the AI acts on its best {acted:,}"
+        elif acted:
+            line += "; the AI acts on all of them" if beliefs > 1 else "; the AI acts on it"
+        line += "."
         if k.wake_button:
             line += f" {k.wake_button.capitalize()} gets the game going."
         if k.player is not None and k.player.confidence >= Confidence.MEDIUM:  # T-974

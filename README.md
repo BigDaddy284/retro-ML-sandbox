@@ -783,8 +783,12 @@ shows why the AI thinks so, and the "Yes, that's right", "No, that's wrong"
 and Rename controls, just above the list. A game has one life count, one
 health and one score, so confirming or naming one of those sets the AI's
 own other guesses of that kind aside: they leave the rewards, the steps,
-what the AI sees and the survival line together. That panel's
-list can run to hundreds of guesses: the find box above it keeps only the
+what the AI sees and the survival line together. The AI watches every
+value that moves (thousands, on a big game) and acts on its best few of
+each kind: the line at the top says how many of each ("Watching 12,239
+values; the AI acts on its best 31."), and the list shows the ones it acts
+on with any you named or answered. Nobody needs to check the rest; tick
+"Show every guess" to see them. The find box above the list keeps only the
 lines containing what you type (a name, an address such as `ram[12]`, or
 "Confirmed by you"), and the box next to it sorts by address, by name or
 "Most sure first", which puts what you confirmed at the top and what you

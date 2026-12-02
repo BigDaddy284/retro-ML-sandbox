@@ -4,6 +4,9 @@ All notable changes are recorded here, one entry per completed task. Format loos
 
 ## [Unreleased]
 
+### Changed
+- T-1095: the app shows the guesses the AI acts on, not all of them. Boss (2 Dec, Smash T.V.): "it had over 12000 addresses it was unsure of and suggesting i check". The summary line counted every guess the AI was not sure of as one that "could use your help"; it now reads "Watching 12,239 values; the AI acts on its best 31." and asks for nothing. The list of discoveries shows the guesses the AI acts on, any a person confirmed, rejected or named, and the row picked; a "Show every guess (N)" box shows the rest. What the AI believes and does is unchanged.
+
 ### Removed
 - T-1094: T-1092 is withdrawn. A fall of the score row's value no longer makes its rises pay again. Boss's log of 2 Dec (night, Smash T.V.) showed the value the row follows is not the score but something that jitters: the row paid 7,915 times in one go, so a go that lasts until the game is over was never paid nothing, never ended at a game over and ran its 30-minute cap through 74 lost lives. A rise pays past the go's best again, as in T-1089.
 
