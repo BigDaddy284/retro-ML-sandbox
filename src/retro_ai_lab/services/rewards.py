@@ -504,7 +504,14 @@ class RewardService:
         """Pay for ``game_event``. ``again``: the go has been paid for it before it was
         put back, and only its story has it coming (T-1028): announced, not paid."""
         assert self._profile is not None
-        if self._is_score_rise(game_event):
+        if self._is_score_move(game_event, EventKind.DOWN) and game_event.after is not None:
+            # A score falls in play only where it carries (the AI's guess is one digit
+            # or byte of it, going round) or the game starts it again (T-1092): it pays
+            # again from where it is. A going back raises no event, so a rise the go
+            # was paid for before it went back still is not paid twice.
+            key = f"{SCORE_RISES_ID}:{game_event.variable_id}"
+            self._best[key] = self._story_best[key] = game_event.after
+        if self._is_score_move(game_event, EventKind.UP):
             # A rise of the score pays past the go's best, as a jump does (T-1089); its
             # own key, so that a jump and the rise it is are both judged.
             rise = replace(game_event, variable_id=f"{SCORE_RISES_ID}:{game_event.variable_id}")
@@ -543,8 +550,9 @@ class RewardService:
                 RewardEarned(game_event.frame, amount, ids, game_event, names, shares)
             )
 
-    def _is_score_rise(self, game_event: GameEvent) -> bool:
-        if game_event.kind is not EventKind.UP or self._profile is None:
+    def _is_score_move(self, game_event: GameEvent, kind: EventKind) -> bool:
+        """Is ``game_event`` the score-rises row's score moving that way (T-1089)?"""
+        if game_event.kind is not kind or self._profile is None:
             return False
         row = self._profile.find(SCORE_RISES_ID)
         return row is not None and row.trigger.variable_id == game_event.variable_id
