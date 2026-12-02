@@ -6,8 +6,8 @@ step for about six seconds. One snapshot had half of the game's 128 KB changed
 at once (a screen being loaded); every byte of it had then changed once between
 two values, and each became a guess. The tracker now passes over a snapshot in
 which the game changed far more than it does in a step of play, as it does over
-a restore; and the observation service tells it of every saved state loaded
-since the last snapshot, whoever loaded it.
+a restore; and a saved state put back without a word is passed over the same way
+when it rewrites as much.
 """
 
 from __future__ import annotations
@@ -177,26 +177,24 @@ def test_a_restore_is_not_counted_twice_or_taken_for_the_usual() -> None:
 # ------------------------------------------------------- the observation service
 
 
-def test_a_saved_state_loaded_by_anyone_is_passed_over(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    bus = EventBus()
-    connection = ConnectionService(default_registry(), bus)
-    observer = ObservationService(connection, bus)
-    connection.connect("fake", seed=1)
-    observer.observe()
-    connection.call(lambda a: a.save_state("t1090"))
-    for _ in range(5):
-        observer.advance(4)
-    counted = observer.tracker.transitions
-    connection.call(lambda a: a.load_state("t1090"))  # nobody told the service
-    observer.observe()
-    assert observer.tracker.transitions == counted  # passed over
-    observer.advance(4)
-    assert observer.tracker.transitions == counted + 1
-    with caplog.at_level(logging.INFO, logger="retro_ai_lab.services.observer"):
-        observer.advance(4)
-    assert not caplog.records  # no load of the game's own yet
+def test_a_restore_nobody_announced_is_passed_over_when_it_rewrites_a_lot() -> None:
+    """The wake-up loads saved states without telling the tracker (T-844); where
+    the game it puts back differs in much of its memory, that is a load too."""
+    game = Game()
+    for _ in range(30):
+        game.step()
+    title = bytes(game.ram)
+    before = game.tracker.transitions
+    game.rewrite(BIG // 4)
+    game.step()  # the game starts: a load
+    playing = bytes(game.ram)
+    game.ram[:] = title  # put back to the title without a word
+    game.step()
+    game.ram[:] = playing  # and to the game again
+    game.step()
+    assert game.tracker.loads == 3 and game.tracker.transitions == before
+    game.step()
+    assert game.tracker.transitions == before + 1
 
 
 def test_the_log_tells_of_the_game_loading_once_a_connection(

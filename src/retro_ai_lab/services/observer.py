@@ -207,11 +207,6 @@ class ObservationService:
             self._errors += 1
             return None
         self._ring.append(captured)
-        loads = self._states_loaded()
-        if loads != self._loads:
-            # A saved state was loaded since the last snapshot, whoever loaded it
-            # (T-1090): what changed across it is no step the game played.
-            self._tracker.expect_jump()
         game_loads = self._tracker.loads
         with app_work.timed("observe: track"):
             diff = self._tracker.observe(captured)
@@ -224,6 +219,7 @@ class ObservationService:
                 "changing them.",
                 f"{diff.changed_count:,}",
             )
+        loads = self._states_loaded()
         event = MemoryObserved(captured, diff, self._went_back, loads != self._loads)
         self._loads = loads
         self._went_back = False
