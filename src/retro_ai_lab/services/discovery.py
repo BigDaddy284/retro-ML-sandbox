@@ -34,7 +34,7 @@ from typing import Any
 from retro_ai_lab.core import ConfigurationError, EmulatorError, UnsupportedCapabilityError
 from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.core.worklog import app_work
-from retro_ai_lab.observation.diff import ByteStats
+from retro_ai_lab.observation.diff import ByteStats, moved_items
 from retro_ai_lab.services.connection import (
     ConnectionService,
     EmulatorConnected,
@@ -669,7 +669,9 @@ class DiscoveryService:
         with self._lock:
             tracker = self._observation.tracker
             self._aftermath.begin()  # nothing is matched across the game being put back
-            self._go_changes = {loc: st.changes for loc, st in tracker.all_stats().items()}
+            # Only the bytes that moved (T-1093): one that has not has changed 0 times,
+            # which is what credit_played takes for a byte it is not given.
+            self._go_changes = {loc: st.changes for loc, st in moved_items(tracker.all_stats())}
             self._go_transitions = tracker.transitions
 
     def credit_played(self, *, frame: int | None = None) -> tuple[Variable, ...]:
@@ -1306,8 +1308,7 @@ class DiscoveryService:
             k = self._knowledge
             if k is None:
                 return ""
-            stats = self._observation.tracker.all_stats()
-            moved = [(loc, st) for loc, st in stats.items() if st.changes > 0]
+            moved = list(moved_items(self._observation.tracker.all_stats()))
             lists = (
                 ("Busiest", sorted(moved, key=lambda item: -item[1].changes)),
                 (

@@ -723,7 +723,9 @@ Every ten seconds or so the AI looks over its guesses again, and its play
 waits while it does. With hundreds of guesses that look used to take about a
 second on a home PC. It now does less of the same work twice, so the pause
 is shorter, and the log names each part of it ("review: ...") so that a pause
-still too long can be traced.
+still too long can be traced. In a game with a large memory (Smash T.V. has
+128 KB) it looks only at the values that have changed, not at every byte of
+the memory, so the pause is a fraction of what it was.
 
 ## Before the AI loses a life
 
