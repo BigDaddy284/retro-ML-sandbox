@@ -39,6 +39,12 @@ def main() -> int:
     ap.add_argument("--rom", type=Path)
     ap.add_argument("--bytes", required=True, help="region:offset,... e.g. ram:238,wram:7138")
     ap.add_argument("--steps", type=int, default=900)
+    ap.add_argument(
+        "--then",
+        default="",
+        help="after waking: button,frames,... pressed in turn, each followed by a wait "
+        "of that many frames (e.g. start,300 to leave a menu)",
+    )
     ap.add_argument("--random-runs", type=int, default=6)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
@@ -103,6 +109,12 @@ def main() -> int:
                 break
             conn.call(lambda a: a.step(300))
         say(f"Getting the game going: {found or 'no button worked; played from where it was'}")
+        parts = [p.strip() for p in args.then.split(",") if p.strip()]
+        for button, wait in zip(parts[::2], parts[1::2], strict=False):
+            conn.call(lambda a, b=buttons[button]: a.step(8, pressed=(b,)))
+            conn.call(lambda a, w=int(wait): a.step(w))
+            say(f"Then pressed {button} and waited {wait} frames.")
+        conn.call(lambda a: a.set_input(()))
         conn.call(lambda a: a.save_state("lives_probe_start"))
         shot("0_start")
         say(f"At the start: {values()}")

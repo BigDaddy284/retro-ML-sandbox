@@ -131,7 +131,7 @@ def main() -> int:
         wall = time.monotonic() - began
         try:
             training.stop()
-        except Exception:  # noqa: BLE001 - already stopped
+        except Exception:
             pass
 
         history = list(training.history)
@@ -227,7 +227,7 @@ def main() -> int:
     except SystemExit as exc:
         say(f"STOPPED: {exc}")
         return 2
-    except Exception:  # noqa: BLE001 - everything goes in the report
+    except Exception:
         say("FAILED with an error:")
         say(traceback.format_exc())
         return 1
@@ -235,7 +235,7 @@ def main() -> int:
         try:
             if ctx is not None and ctx.connection.is_connected:
                 ctx.connection.disconnect()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         if process is not None and process.poll() is None:
             process.terminate()
