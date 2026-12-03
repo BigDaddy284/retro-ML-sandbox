@@ -85,7 +85,7 @@ from retro_ai_lab.training.route import Route
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Confidence, Variable, VariableKind
 from retro_ai_lab.understanding.player import find_player_in_game
-from retro_ai_lab.understanding.wakeup import find_wake_button, probe_inputs
+from retro_ai_lab.understanding.wakeup import find_wake_button, inputs_matter, probe_inputs
 
 CHECKPOINT_SLOT = "training"
 # Two goes this long with the same states although the AI pressed different buttons
@@ -126,6 +126,7 @@ NOT_LISTENING = (
 )
 FAST_SPEED = 64.0  # EmuHawk's client.speedmode tops out at 6400% (T-836)
 PRACTISE_SLOT = "practise"  # the save-state slot of the spot the child pinned (T-508)
+ASKED_SLOT = "asked"  # where the game was when it was asked whether its start listens (T-1100)
 WAY_FORMAT = 1  # of the file a remembered way is written down in (T-1064)
 
 
@@ -254,12 +255,15 @@ class TrainingService:
         look_ahead: bool = False,
         ways: WayStore | None = None,
         keeps_per_go: int = 0,
+        ask_before_waking: bool = False,
     ) -> None:
         _check_algorithm(algorithm)
         if not isinstance(remember, bool):
             raise ConfigurationError("remember must be True or False.")
         if not isinstance(look_ahead, bool):
             raise ConfigurationError("look_ahead must be True or False.")
+        if not isinstance(ask_before_waking, bool):
+            raise ConfigurationError("ask_before_waking must be True or False.")
         if isinstance(ways_per_go, bool) or not isinstance(ways_per_go, int) or ways_per_go < 0:
             raise ConfigurationError("ways_per_go must be a whole number, 0 or more.")
         if isinstance(keeps_per_go, bool) or not isinstance(keeps_per_go, int) or keeps_per_go < 0:
@@ -304,6 +308,13 @@ class TrainingService:
         # screen (T-1099). The app asks for it too; without, a service trains as before.
         self._keeps_per_go = keeps_per_go
         self._can_save = False  # the console has save states
+        # Before anything is pressed to wake a game, it is asked whether it listens at
+        # the spot the goes start from (T-1100). The app asks for it; without, a service
+        # wakes the game as before, which tests of what its goes come to rely on.
+        self._ask_before_waking = ask_before_waking
+        # The game was asked there and its buttons matter; False again wherever the
+        # start is saved anew.
+        self._start_listens = False
         self._back_said = False  # the log has said the AI will go back, for this game
         # The best go played from the spot goes start from (T-1015): one for the
         # connected game, so it outlives a runner being rebuilt.
@@ -552,6 +563,12 @@ class TrainingService:
         """Whether a go that can go back looks ahead when a thing of a kind that has
         cost a life comes near (T-1052): what the service was made with."""
         return self._look_ahead
+
+    @property
+    def ask_before_waking(self) -> bool:
+        """Whether a game that looks as if it ignored the AI is first asked, at the spot
+        the goes start from, if it listens there (T-1100): what the service was made with."""
+        return self._ask_before_waking
 
     @property
     def keeps_per_go(self) -> int:
@@ -894,6 +911,9 @@ class TrainingService:
         """Save the checkpoint the goes start from, and keep the same state where it
         outlives the app (T-1064)."""
         harness.checkpoint()
+        self._start_listens = False  # another spot: the game has not been asked there
+        if self._runner is not None:
+            self._runner.set_start_listens(False)
         self._keep_start(harness)
 
     def _keep_start(self, harness: ExperimentHarness) -> None:
@@ -1491,6 +1511,7 @@ class TrainingService:
                 rise_answered=self._discovery.rise_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
             )
+            self._runner.set_start_listens(self._start_listens)
         self._busy = True
         try:
             # Between goes is the moment for a due button experiment (T-839): the
@@ -1713,6 +1734,8 @@ class TrainingService:
             return True
         names = tuple(b.name for b in self._connection.call(lambda a: a.buttons()))
         playing = self._playing_buttons()
+        if self._ask_before_waking and self._awake_at_start(harness, playing):
+            return True
         log.info("The game is not listening to the AI; trying each button to get it going.")
         found = find_wake_button(self._connection, names, playing, first=self._wake_button)
         if found is None:
@@ -1725,6 +1748,44 @@ class TrainingService:
         if self._runner is not None:
             self._runner.set_unstick_buttons((found,))
         self._checkpoint(harness)
+        return True
+
+    def _awake_at_start(self, harness: ExperimentHarness, playing: tuple[str, ...]) -> bool:
+        """Before anything is pressed to wake the game: does it listen at the spot the
+        goes start from (T-1100)?
+
+        That the game ignores the AI is worked out from the goes: one in which nothing
+        the AI sees changed from its first step, or two that ran alike. Both happen in
+        a game that is listening too. An AI that believes nothing yet sees nothing
+        change; two goes that lose a life at once run alike. Waking such a game pressed
+        buttons from wherever the go had left it and made that the start of every go
+        after: a spot a step from a crash, or the title screen behind a game over. So
+        the game is asked first, from the start itself. Where its buttons matter there,
+        nothing is pressed and the start stays; the game is left at the start. Where
+        they do not, the game is put back to where it was and the search runs as before.
+        """
+        if not harness.has_checkpoint:
+            return False
+        try:
+            self._connection.call(lambda a: a.save_state(ASKED_SLOT))
+            harness.restore()
+            listens = inputs_matter(self._connection, playing)
+            if not listens:
+                self._connection.call(lambda a: a.load_state(ASKED_SLOT))
+        except (ConfigurationError, UnsupportedCapabilityError) as exc:
+            log.info("Could not ask the game whether it listens where the goes start: %s", exc)
+            return False
+        if not listens:
+            return False
+        self._start_listens = True
+        if self._runner is not None:
+            self._runner.set_start_listens(True)
+        log.info(
+            "The last go looked as if the game were ignoring the AI. Asked at the spot the "
+            "goes start from, the game does listen there, so nothing is pressed to get it "
+            "going and the start stays where it is. Nothing the AI can see yet changes "
+            "there: that is the AI's to learn, not the game's to be woken from."
+        )
         return True
 
     def _prepare_checkpoint(self, *, opening: bool = False) -> None:
@@ -1861,6 +1922,11 @@ class TrainingService:
             self._last_go = None
             return
         this = (runner.fingerprint, runner.actions_varied)
+        if self._start_listens:
+            # The game has been asked at this very spot and listens (T-1100): what the
+            # goes look like says nothing against that.
+            self._last_go = this
+            return
         # A go stuck part-way (the lives ran out) just needs the checkpoint back, which
         # the next go does anyway. One stuck from its first step, or two goes that ran
         # identically, mean the place the goes start from is not listening.
