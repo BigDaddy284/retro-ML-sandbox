@@ -613,10 +613,8 @@ class DiscoveryService:
                     )
                 elif reason == FALLS_BY_MORE:  # T-1097
                     assert stats is not None
-                    what = (
-                        f"fell by more than one {stats.big_falls} times; {words} is lost "
-                        "one at a time"
-                    )
+                    deep = stats.big_falls - stats.look_falls  # T-1105: deeper than their look
+                    what = f"fell by more than one {deep} times; {words} is lost one at a time"
                 else:
                     assert stats is not None
                     what = (

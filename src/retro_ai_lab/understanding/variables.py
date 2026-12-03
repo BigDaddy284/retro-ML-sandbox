@@ -57,8 +57,15 @@ SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (
 
 def falls_by_more(st: ByteStats) -> bool:
     """Lives are lost one at a time (T-1097): a byte that has fallen by more than
-    one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count."""
-    return st.big_falls >= BIG_FALLS and st.big_falls * ONE_IN > st.downs
+    one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count.
+
+    One at a time is the game's time, not the app's (T-1105). The app looks once a
+    step, and a count lost one a frame can fall by as many as the look has frames:
+    the practice racer takes two lives two frames apart. Only the falls deeper than
+    their look are held against a byte.
+    """
+    deep = st.big_falls - st.look_falls
+    return deep >= BIG_FALLS and deep * ONE_IN > st.downs
 
 
 def next_to_each_other(st: ByteStats) -> bool:
@@ -80,12 +87,13 @@ def lost_and_put_back(st: ByteStats) -> bool:
     take falls out of the sums and leave every new game's rise in them. A byte of
     two values says nothing either way (each rise of a switch is to its top), so
     it takes three, and they lie next to each other (T-1101): from 0 "up" to 255
-    is no life count put back.
+    is no life count put back. Two lives gone between two looks were lost one at a
+    time too (T-1105): only a fall deeper than its look says otherwise.
     """
     return (
         st.ups > 0
         and st.top_rises == st.ups
-        and st.big_falls == 0
+        and st.big_falls == st.look_falls  # none deeper than its look (T-1105)
         and len(st.distinct) > 2
         and next_to_each_other(st)
     )

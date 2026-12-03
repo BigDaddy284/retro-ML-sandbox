@@ -176,7 +176,7 @@ class ObservationService:
         if frames < 0:
             raise ValueError("frames must be >= 0")
         self._frame += frames
-        return self.observe(snapshot=snapshot)
+        return self.observe(snapshot=snapshot, frames=frames)
 
     def expect_jump(self, *, back: bool = False) -> None:
         """The game was just put back to a saved state: the next snapshot's jump is
@@ -190,8 +190,14 @@ class ObservationService:
         self._tracker.expect_jump()
         self._went_back = back and self._tracker.jump_expected
 
-    def observe(self, *, snapshot: Sequence[bytes] | None = None) -> MemoryObserved | None:
-        """Take a snapshot now. Returns None if observation is off or failed."""
+    def observe(
+        self, *, snapshot: Sequence[bytes] | None = None, frames: int = 1
+    ) -> MemoryObserved | None:
+        """Take a snapshot now. Returns None if observation is off or failed.
+
+        ``frames`` is how long the game ran since the snapshot before (T-1105);
+        :meth:`advance` says it, and a look asked for by itself is one frame long.
+        """
         if not self._enabled or self._capture is None or not self._connection.is_connected:
             return None
         try:
@@ -209,7 +215,7 @@ class ObservationService:
         self._ring.append(captured)
         game_loads = self._tracker.loads
         with app_work.timed("observe: track"):
-            diff = self._tracker.observe(captured)
+            diff = self._tracker.observe(captured, frames=frames)
         if self._tracker.loads > game_loads and not self._said_load:
             self._said_load = True
             assert diff is not None
