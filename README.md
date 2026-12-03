@@ -289,6 +289,10 @@ Goes that end early hide lives lost, too, so the AI also looks at how a value
 moves: one only ever lost one at a time and put back to its top is kept as a
 life count however its ups and downs add up, and a "lives" guess that keeps
 falling by more than one at a time is dropped.
+The app looks at the game every few frames, and two lives can go between two
+looks where two dangers lie close together; a fall no deeper than the frames
+between two looks is not held against a life count while such falls are the
+odd ones, at most one fall in three (T-1105).
 A game that hands out extra lives makes a good player's life count go up as
 often as down. So a value that has only ever moved by one, either way, through
 values that lie next to each other, and changes at most once in a hundred
