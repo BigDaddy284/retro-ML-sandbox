@@ -269,7 +269,11 @@ class LongLook:
                 stepper.rounds[driver_id] += 1
 
     def review(self) -> tuple[Variable, ...]:
-        """Write what the long look found into the knowledge; returns the variables changed."""
+        """Write what the long look found into the knowledge; returns the variables changed.
+
+        A flag or a "position" found to count is made progress, unless a person has
+        confirmed it (T-1102): on that the finding is noted and the kind stays.
+        """
         changed: list[Variable] = []
         for var_id, stepper in list(self._steppers.items()):
             if var_id not in self._knowledge:
@@ -346,7 +350,9 @@ class LongLook:
             if not evidence:
                 continue
             changes: dict[str, object] = {"evidence": var.evidence + tuple(evidence)}
-            if counts and few and var.kind is not VariableKind.PROGRESS:
+            # What was seen is noted on the value. A guess a person has confirmed keeps
+            # the kind the person gave it (T-1102).
+            if counts and few and var.kind is not VariableKind.PROGRESS and not var.confirmed:
                 changes["kind"] = VariableKind.PROGRESS
             changed.append(self._knowledge.update(var_id, **changes))
         return tuple(changed)

@@ -1023,7 +1023,7 @@ itself whose behaviour now says otherwise, so an enemy slot that looked like
 rethinks a guess only once the value has changed twice as often as when it
 last judged it, so a value on the edge of a rule does not flip back and
 forth; those counts start again from zero each time a game connects, as
-the statistics do. Guesses you confirmed, named or rejected are never rethought. The "What the AI is doing" list shows what it has
+the statistics do. Guesses you confirmed, named or rejected are never rethought. The longer look at counters (a flag that turns out to count laps, say) keeps to that too since T-1102: on a guess you confirmed it notes what it saw and leaves the kind as it is. The "What the AI is doing" list shows what it has
 found, and the Research window's memory table lets you name a value for
 it.
 
