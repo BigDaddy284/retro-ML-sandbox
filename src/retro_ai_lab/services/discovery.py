@@ -112,7 +112,10 @@ AT_LOSS = "at-loss"  # evidence kind: a "progress" byte that goes up as lives ar
 # Evidence kind: a "progress" value that goes up whatever is pressed, by what the game
 # said when it was asked (T-1035).
 ON_ITS_OWN = "on-its-own"
-NOT_LIVES = frozenset({BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN, FALLS_BY_MORE})
+# Evidence kind: a "lives" value that falls at the same steps whatever is played, by
+# what the game said when it was asked (T-1108): a clock, as Batman's on Boss's PC.
+FALLS_ANYWAY = "falls-anyway"
+NOT_LIVES = frozenset({BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN, FALLS_BY_MORE, FALLS_ANYWAY})
 # Kinds a game has one of: confirming one sets the AI's other guesses of it aside (T-939).
 ONE_PER_GAME = frozenset({VariableKind.LIVES, VariableKind.HEALTH, VariableKind.SCORE})
 # Kinds re-checked at every review against the byte's fresh statistics (T-864 to T-866, T-869):
@@ -145,7 +148,7 @@ class Question:
 
     var_id: str
     name: str
-    reason: str  # BOUNCES, BUSY, AT_LOSS or ON_ITS_OWN
+    reason: str  # BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN, FALLS_BY_MORE or FALLS_ANYWAY
     text: str
 
 
@@ -262,6 +265,7 @@ class DiscoveryService:
         self._look: LongLook | None = None
         self._aftermath = Aftermath()  # T-997; a new one with each knowledge
         self._unearned = Unearned()  # T-1035; likewise
+        self._unlost = Unearned()  # T-1108: the answers about falls; likewise
         self._finder: RelationshipFinder | None = None
         self._events = EventLog()
         # Snapshots arrive from the play clock's worker and from the GUI thread
@@ -535,6 +539,37 @@ class DiscoveryService:
             self._unearned.note(var_id, anyway)
 
     @property
+    def unlost(self) -> Unearned:
+        """Which values fall whatever is played (T-1108); a new one with each game."""
+        return self._unlost
+
+    def fall_worth_asking(self, var_id: str) -> bool:
+        """Whether the game should be asked if a fall of this value was the play's
+        (T-1108).
+
+        Only of what the AI reads as lives and has not set aside, a person's
+        confirmed guess included (it is never dropped, but it is questioned), and
+        only while another answer would still tell something.
+        """
+        with self._lock:
+            k = self._knowledge
+            if k is None or not isinstance(var_id, str) or var_id not in k:
+                return False
+            v = k.get(var_id)
+            if v.rejected or v.kind is not VariableKind.LIVES:
+                return False
+            return self._unlost.wants(var_id)
+
+    def fall_answered(self, var_id: str, anyway: bool) -> None:
+        """What the game said of this value's falls: whether they came at the same
+        steps whatever was played. Counted; the next review doubts a guess that
+        mostly did."""
+        with self._lock:
+            k = self._require()
+            k.get(var_id)  # refuses a value that is not in the knowledge
+            self._unlost.note(var_id, anyway)
+
+    @property
     def questions(self) -> tuple[Question, ...]:
         """Confirmed guesses whose bytes behave unlike their kind, for the person (T-895)."""
         with self._lock:
@@ -593,9 +628,20 @@ class DiscoveryService:
                 rises_anyway = v.kind is VariableKind.PROGRESS and self._unearned.verdict(v.id)
                 if reason is None and rises_anyway:
                     reason = ON_ITS_OWN  # T-1035
-                if reason is None or (reason not in (AT_LOSS, ON_ITS_OWN) and stats is None):
+                falls_anyway = v.kind is VariableKind.LIVES and self._unlost.verdict(v.id)
+                if reason is None and falls_anyway:
+                    reason = FALLS_ANYWAY  # T-1108
+                asked_reasons = (AT_LOSS, ON_ITS_OWN, FALLS_ANYWAY)
+                if reason is None or (reason not in asked_reasons and stats is None):
                     continue
-                if reason == ON_ITS_OWN:
+                if reason == FALLS_ANYWAY:
+                    asked, anyway = self._unlost.counts(v.id)
+                    what = (
+                        f"fell at the same steps whatever was played {anyway} of the {asked} "
+                        "times the AI asked the game; what goes whatever is played is not "
+                        f"{words}"
+                    )
+                elif reason == ON_ITS_OWN:
                     asked, anyway = self._unearned.counts(v.id)
                     what = (
                         f"went up whatever was pressed {anyway} of the {asked} times the AI "
@@ -1200,6 +1246,7 @@ class DiscoveryService:
             self._look = LongLook(knowledge)
             self._aftermath = Aftermath()
             self._unearned = Unearned()
+            self._unlost = Unearned()
 
     def review(self) -> DiscoveryUpdated:
         """Turn the statistics gathered so far into proposals, right now."""
