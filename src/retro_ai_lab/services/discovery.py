@@ -75,6 +75,7 @@ from retro_ai_lab.understanding.player import PlayerFinding
 from retro_ai_lab.understanding.relationships import RelationshipFinder
 from retro_ai_lab.understanding.unearned import Unearned
 from retro_ai_lab.understanding.variables import (
+    FALLS_BY_MORE,
     RARE_RATE,
     clock_top,
     find_candidates,
@@ -110,7 +111,7 @@ AT_LOSS = "at-loss"  # evidence kind: a "progress" byte that goes up as lives ar
 # Evidence kind: a "progress" value that goes up whatever is pressed, by what the game
 # said when it was asked (T-1035).
 ON_ITS_OWN = "on-its-own"
-NOT_LIVES = frozenset({BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN})
+NOT_LIVES = frozenset({BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN, FALLS_BY_MORE})
 # Kinds a game has one of: confirming one sets the AI's other guesses of it aside (T-939).
 ONE_PER_GAME = frozenset({VariableKind.LIVES, VariableKind.HEALTH, VariableKind.SCORE})
 # Kinds re-checked at every review against the byte's fresh statistics (T-864 to T-866, T-869):
@@ -609,6 +610,12 @@ class DiscoveryService:
                     assert stats is not None
                     what = (
                         f"went up {stats.ups} times and down {stats.downs}; {words} does not bounce"
+                    )
+                elif reason == FALLS_BY_MORE:  # T-1097
+                    assert stats is not None
+                    what = (
+                        f"fell by more than one {stats.big_falls} times; {words} is lost "
+                        "one at a time"
                     )
                 else:
                     assert stats is not None

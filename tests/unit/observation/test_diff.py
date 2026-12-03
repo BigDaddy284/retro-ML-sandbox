@@ -379,6 +379,8 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
                         st.max_step = max(st.max_step, delta)
                         if delta == 1:
                             st.unit_steps += 1
+                        if value >= st.maximum:  # T-1097: on, or past, its top
+                            st.top_rises += 1
                     else:
                         st.downs += 1
                         if delta < -128:
@@ -386,6 +388,8 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
                             wrapped.add(offset)
                             if delta + 256 == 1:
                                 st.unit_steps += 1
+                        elif delta < -1:  # T-1097: by more than one, and no roll-over
+                            st.big_falls += 1
                     if offset - 1 in wrapped:
                         st.carry_ins += 1
             st.last = value

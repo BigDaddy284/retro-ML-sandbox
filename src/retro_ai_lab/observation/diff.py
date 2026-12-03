@@ -195,6 +195,8 @@ class ByteStats:
     last_hop: int = 0  # the hop of the latest change (T-924)
     same_hops: int = 0  # changes whose hop equalled the previous change's hop (T-924)
     usual_hop: int = 0  # the hop last seen in two changes running (T-924)
+    big_falls: int = 0  # falls by more than one, roll-overs apart (T-1097)
+    top_rises: int = 0  # rises that landed on, or above, the highest value seen before (T-1097)
 
     @property
     def change_rate(self) -> float:
@@ -250,6 +252,8 @@ class ByteStats:
             "min_hop": self.min_hop,
             "small_hops": self.small_hops,
             "unit_hops": self.unit_hops,
+            "big_falls": self.big_falls,
+            "top_rises": self.top_rises,
             "same_hops": self.same_hops,
             "usual_hop": self.usual_hop,
         }
@@ -273,6 +277,7 @@ class _RegionStats:
     """
 
     __slots__ = (
+        "big_falls",
         "carry_ins",
         "changes",
         "downs",
@@ -288,6 +293,7 @@ class _RegionStats:
         "seen",
         "size",
         "small_hops",
+        "top_rises",
         "unit_hops",
         "unit_steps",
         "ups",
@@ -311,6 +317,8 @@ class _RegionStats:
     min_hop: Counts
     small_hops: Counts
     unit_hops: Counts
+    big_falls: Counts
+    top_rises: Counts
     last_hop: Counts
     same_hops: Counts
     usual_hop: Counts
@@ -331,6 +339,8 @@ class _RegionStats:
         self.min_hop = zeros.copy()
         self.small_hops = zeros.copy()
         self.unit_hops = zeros.copy()
+        self.big_falls = zeros.copy()
+        self.top_rises = zeros.copy()
         self.last_hop = zeros.copy()
         self.same_hops = zeros.copy()
         self.usual_hop = zeros.copy()
@@ -378,6 +388,8 @@ class _RegionStats:
         self.downs += down
         wrapped = delta < -128  # 255 -> 0 style roll-over
         self.wraps += wrapped
+        self.big_falls += down & ~wrapped & (delta < -1)
+        self.top_rises += up & (values >= self.maximum)
         self.unit_steps += (delta == 1) | (delta == -255)  # +1, a roll-over counted as +1
         carry = np.zeros(self.size, dtype=bool)
         carry[1:] = wrapped[:-1]  # the byte below rolled over in the same transition
@@ -417,6 +429,8 @@ class _RegionStats:
             self.min_hop[offsets].tolist(),
             self.small_hops[offsets].tolist(),
             self.unit_hops[offsets].tolist(),
+            self.big_falls[offsets].tolist(),
+            self.top_rises[offsets].tolist(),
             self.last_hop[offsets].tolist(),
             self.same_hops[offsets].tolist(),
             self.usual_hop[offsets].tolist(),
@@ -441,6 +455,8 @@ class _RegionStats:
                 min_hop=min_hop,
                 small_hops=small_hops,
                 unit_hops=unit_hops,
+                big_falls=big_falls,
+                top_rises=top_rises,
                 last_hop=last_hop,
                 same_hops=same_hops,
                 usual_hop=usual_hop,
@@ -461,6 +477,8 @@ class _RegionStats:
                 min_hop,
                 small_hops,
                 unit_hops,
+                big_falls,
+                top_rises,
                 last_hop,
                 same_hops,
                 usual_hop,
@@ -486,6 +504,8 @@ class _RegionStats:
             min_hop=int(self.min_hop[offset]),
             small_hops=int(self.small_hops[offset]),
             unit_hops=int(self.unit_hops[offset]),
+            big_falls=int(self.big_falls[offset]),
+            top_rises=int(self.top_rises[offset]),
             last_hop=int(self.last_hop[offset]),
             same_hops=int(self.same_hops[offset]),
             usual_hop=int(self.usual_hop[offset]),

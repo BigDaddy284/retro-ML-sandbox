@@ -283,6 +283,10 @@ stood out and it may not see what kills it. Every go starts by putting the
 game back to its checkpoint, and that jump is the AI's doing, not the game's:
 the change statistics behind the "went up N times and down N" warnings skip
 it, so a life count that only ever drops in play is not told it bounces.
+Goes that end early hide lives lost, too, so the AI also looks at how a value
+moves: one only ever lost one at a time and put back to its top is kept as a
+life count however its ups and downs add up, and a "lives" guess that keeps
+falling by more than one at a time is dropped.
 If three goes running lose their first life at the same early step, the app
 checks whether the spot the goes start from loses it by itself (it runs the
 game from there holding nothing, then holding each of the AI's buttons in
