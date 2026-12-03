@@ -1509,6 +1509,8 @@ class TrainingService:
                 last_chance=goes_back,
                 rise_worth_asking=self._discovery.rise_worth_asking if goes_back else None,
                 rise_answered=self._discovery.rise_answered if goes_back else None,
+                fall_worth_asking=self._discovery.fall_worth_asking if goes_back else None,
+                fall_answered=self._discovery.fall_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
             )
             self._runner.set_start_listens(self._start_listens)

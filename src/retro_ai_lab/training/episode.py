@@ -49,7 +49,7 @@ from retro_ai_lab.services.rewards import (
 )
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
-from retro_ai_lab.training.earned import rose_anyway
+from retro_ai_lab.training.earned import fell_anyway, rose_anyway
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import Route
@@ -98,6 +98,10 @@ RISE_BACK = 8
 RISE_MOST = 40
 KEEP_ON = 20  # steps a try without a watch runs on past where the life went (T-1099)
 KEEP_BACK = 3  # saved moments such a search tries from, the newest first
+# Steps a question whether a life went whatever was played (T-1109) plays past the
+# step it was asked on: room for the value to fall twice, as a clock does and a life
+# count need not. Three seconds at four frames a step.
+FALL_ON = 45
 NOW_SLOT = "back_now"  # where the present is saved while a search plays its tries (T-1007)
 # Steps a search wants before the step a loss was settled at (T-1031): what going back
 # ``LEAD`` steps from the counter leaves on the practice game, where the fall and the
@@ -223,6 +227,7 @@ class EpisodeSignals:
         self._names: dict[str, str] = {}  # each row's name as it was last paid under
         self._gone: set[str] = set()  # rows removed from the rewards since last asked
         self._rose: dict[str, None] = {}  # values paid for going up since last asked (T-1036)
+        self._fell: dict[str, None] = {}  # values a life was counted on since (T-1109)
         # The game being over, read from the values lives lost are counted on (T-1050):
         # their names, what each read when the go began, those that have fallen by
         # one, and those that have jumped otherwise (no plain count of lives).
@@ -323,6 +328,7 @@ class EpisodeSignals:
         self._pending_again = {}
         self._again = ()
         self._rose = {}
+        self._fell = {}
         self._life_began = {}
         self._life_fell = set()
         self._life_out = set()
@@ -364,6 +370,13 @@ class EpisodeSignals:
         they first paid; clears them (T-1036)."""
         out = tuple(self._rose)
         self._rose = {}
+        return out
+
+    def take_falls(self) -> tuple[str, ...]:
+        """The values a life was counted on since the last call, each once, in the
+        order they first fell; clears them (T-1109)."""
+        out = tuple(self._fell)
+        self._fell = {}
         return out
 
     def take_setbacks(self) -> int:
@@ -458,6 +471,8 @@ class EpisodeSignals:
                 # the AI also takes it for a life count, as a SETBACK too: one death (T-967).
                 dropped.add(event.variable_id)
         self._setbacks += len(dropped)
+        for var_id in (*sorted(told), *sorted(dropped)):
+            self._fell[var_id] = None
         restarted = any(event.kind is EventKind.RESET for event in update.events)
         read: set[str] = set()  # a change may come as two events: read once
         for event in update.events:
@@ -710,6 +725,8 @@ class EpisodeRunner:
         rise_worth_asking: Callable[[str], bool] | None = None,
         rise_answered: Callable[[str, bool], None] | None = None,
         look_ahead: bool = False,
+        fall_worth_asking: Callable[[str], bool] | None = None,
+        fall_answered: Callable[[str, bool], None] | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -717,6 +734,12 @@ class EpisodeRunner:
             callable(rise_worth_asking) and callable(rise_answered)
         ):
             raise ConfigurationError("rise_worth_asking and rise_answered must be callable.")
+        if (fall_worth_asking is None) != (fall_answered is None):
+            raise ConfigurationError("fall_worth_asking and fall_answered go together.")
+        if fall_worth_asking is not None and not (
+            callable(fall_worth_asking) and callable(fall_answered)
+        ):
+            raise ConfigurationError("fall_worth_asking and fall_answered must be callable.")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(look_ahead, bool):
@@ -823,6 +846,9 @@ class EpisodeRunner:
         # worth asking the game about, and who is told the answer (T-1036).
         self._rise_worth_asking = rise_worth_asking
         self._rise_answered = rise_answered
+        # Whether a value a life was counted on fell whatever was played (T-1109).
+        self._fall_worth_asking = fall_worth_asking
+        self._fall_answered = fall_answered
         # Searches in a row that found nothing, across goes; at give_up_after the
         # runner stops going back for good: in this game it only costs time (T-1009).
         self._give_up_after = give_up_after
@@ -1591,6 +1617,7 @@ class EpisodeRunner:
         if not settled:
             return False
         rose = self._signals.take_rises()
+        fell = self._signals.take_falls()
         if self._setbacks > lost_before:  # (what rose as the life went is not asked about)
             self._going_until = None  # the life that was seen going has gone
             self._forced.clear()  # whatever way was being played did not get past
@@ -1598,6 +1625,8 @@ class EpisodeRunner:
             self._pressing = False  # a press that cost a life is not one that got nothing
             waiting, self._held_reset = self._held_reset, False
             back = self._times_back
+            if not self._ask_falls(fell):
+                return False
             if not self._seek():
                 return False
             if self._times_back == back:
@@ -1675,6 +1704,81 @@ class EpisodeRunner:
                             "%s went up at step %d and was paid. The AI asked the game: "
                             "played again from %s before with another move held, it "
                             "stayed lower (%s), so that rise was earned.",
+                            value.display_name,
+                            self._steps,
+                            steps,
+                            plays,
+                        )
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        return True
+
+    def _ask_falls(self, fell: tuple[str, ...]) -> bool:
+        """A life was counted on ``fell`` (the values' ids) this step: ask the game
+        whether they fell whatever was played (T-1109). False if the link dropped.
+
+        A clock the AI takes for lives falls at the same steps whatever is played; a
+        life count does not. From the newest saved moment, each move is held in turn
+        for the steps since it and ``FALL_ON`` more (:func:`fell_anyway`), off the
+        record; each answer is told to whoever keeps count, and the game is put back
+        to where it was before the search for a way past begins. Any moment will do:
+        the question is how the value goes from there whatever is played, not whether
+        this life could have been kept. (A clock that ticks every 24 steps, as
+        Batman's on Boss's PC, never leaves a moment as far back as a search wants:
+        each tick is a loss that stands, and the moments before it are forgotten.)
+        """
+        moments = self._moments
+        worth, answered = self._fall_worth_asking, self._fall_answered
+        if moments is None or worth is None or answered is None or not fell:
+            return True
+        knowledge = self._encoder.knowledge
+        values = [knowledge.get(i) for i in fell if i in knowledge and worth(i)]
+        if not values:
+            return True
+        found = moments.since(moments.steps)
+        if found is None:
+            return True
+        moment, trace = found
+        steps = f"{len(trace)} steps"
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                for value in values:
+                    fall = fell_anyway(
+                        self._connection,
+                        moment.slot,
+                        len(trace) + FALL_ON,
+                        self._agent.space,
+                        frames_per_step=self._frames_per_step,
+                        value=value,
+                        seconds=self._way_seconds,
+                        **self._clocked,
+                    )
+                    if fall is None:
+                        continue
+                    answered(value.id, fall.anyway)
+                    plays = f"{fall.plays} plays"
+                    if fall.anyway:
+                        log.info(
+                            "%s fell at step %d and a life was counted. The AI asked the "
+                            "game: played again from %s before with each move held, it fell "
+                            "at the same steps every time (%s). What goes whatever is played "
+                            "is not a life count, so that counts against it.",
+                            value.display_name,
+                            self._steps,
+                            steps,
+                            plays,
+                        )
+                    else:
+                        log.info(
+                            "%s fell at step %d and a life was counted. The AI asked the "
+                            "game: played again from %s before with another move held, it "
+                            "fell at other steps or not at all (%s), so that life was the "
+                            "play's.",
                             value.display_name,
                             self._steps,
                             steps,
@@ -3201,6 +3305,7 @@ __all__ = [
     "DEFAULT_MAX_STEPS",
     "DEFAULT_SETTLE_FRAMES",
     "ELSEWHERE",
+    "FALL_ON",
     "LOOKAHEAD_STEPS",
     "MOST_REST",
     "MOST_SOUGHT",
