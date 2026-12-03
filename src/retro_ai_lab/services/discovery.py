@@ -81,6 +81,7 @@ from retro_ai_lab.understanding.variables import (
     find_candidates,
     flag_doubt,
     lives_doubt,
+    odd_falls_fit_their_look,
     progress_doubt,
     propose_candidates,
     rethink_candidates,
@@ -613,7 +614,9 @@ class DiscoveryService:
                     )
                 elif reason == FALLS_BY_MORE:  # T-1097
                     assert stats is not None
-                    deep = stats.big_falls - stats.look_falls  # T-1105: deeper than their look
+                    deep = stats.big_falls  # T-1105: less the odd ones that fit their look
+                    if odd_falls_fit_their_look(stats):
+                        deep -= stats.look_falls
                     what = f"fell by more than one {deep} times; {words} is lost one at a time"
                 else:
                     assert stats is not None

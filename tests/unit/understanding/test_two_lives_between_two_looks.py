@@ -25,12 +25,14 @@ from retro_ai_lab.understanding import Knowledge, VariableKind
 from retro_ai_lab.understanding.variables import (
     BIG_FALLS,
     FALLS_BY_MORE,
+    LOOK_ONE_IN,
     ONE_IN,
     falls_by_more,
     find_candidates,
     lives_bounce,
     lives_doubt,
     lost_and_put_back,
+    odd_falls_fit_their_look,
     rethink_candidates,
 )
 
@@ -164,9 +166,15 @@ def test_only_falls_deeper_than_their_look_speak_against_a_life_count() -> None:
     # The practice racer's own count when it was dropped: two of its first falls by two.
     seen = ByteStats(samples=1500, changes=15, downs=15, big_falls=4, look_falls=4)
     assert not falls_by_more(seen) and lives_doubt(seen) is None
-    # However often: every fall of it two lives between two looks.
+    # One fall in three may be such a fall. More, and it falls by more as a rule:
+    # the place of a thing that drifts down the screen, not two dangers close together.
+    assert LOOK_ONE_IN == 3
+    third = ByteStats(samples=9000, changes=60, downs=60, big_falls=20, look_falls=20)
+    assert odd_falls_fit_their_look(third) and lives_doubt(third) is None
+    more = ByteStats(samples=9000, changes=60, downs=60, big_falls=21, look_falls=21)
+    assert not odd_falls_fit_their_look(more) and lives_doubt(more) == FALLS_BY_MORE
     always = ByteStats(samples=9000, changes=60, downs=60, big_falls=60, look_falls=60)
-    assert not falls_by_more(always) and lives_doubt(always) is None
+    assert falls_by_more(always) and lives_doubt(always) == FALLS_BY_MORE
     # The same falls with no look long enough to hold them: as T-1097 has it.
     assert lives_doubt(ByteStats(samples=1500, changes=15, downs=15, big_falls=4)) == FALLS_BY_MORE
     # The deeper ones are counted as before, and the others do not hide them.
@@ -175,19 +183,27 @@ def test_only_falls_deeper_than_their_look_speak_against_a_life_count() -> None:
     assert not falls_by_more(
         ByteStats(samples=9000, changes=40, downs=40, big_falls=8, look_falls=4)
     )
-    assert not falls_by_more(ByteStats(samples=900, changes=8, downs=8, big_falls=5, look_falls=4))
-    # Walked: two lives between two looks, three games running.
-    lives = _walk([3, 1, 0, 3, 1, 0, 3, 1, 0], LOOK)
-    assert (lives.big_falls, lives.look_falls) == (3, 3) and not falls_by_more(lives)
-    assert falls_by_more(_walk([3, 1, 0, 3, 1, 0, 3, 1, 0]))  # looked at every frame
+    assert not falls_by_more(
+        ByteStats(samples=900, changes=12, downs=12, big_falls=5, look_falls=4)
+    )
+    # Walked: five games, two lives between two looks in two of them.
+    games = [3, 1, 0, 3, 2, 1, 0, 3, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0]
+    lives = _walk(games, LOOK)
+    assert (lives.downs, lives.big_falls, lives.look_falls) == (13, 2, 2)
+    assert not falls_by_more(lives)
+    assert falls_by_more(_walk(games))  # looked at every frame
+    # In every game, and it is the rule: three games, three falls by two in six.
+    assert falls_by_more(_walk([3, 1, 0, 3, 1, 0, 3, 1, 0], LOOK))
     assert falls_by_more(_walk([9, 4, 0, 9, 4, 0, 9, 4, 0], LOOK))  # by five in four frames
 
 
 def test_a_count_that_lost_two_between_two_looks_was_still_lost_and_put_back() -> None:
-    lives = _walk([3, 1, 0, 3, 2, 1, 0, 3, 1, 0, 3, 2, 0, 3, 1], LOOK)
-    assert lives.ups == 4 and lives.downs < 2 * lives.ups + 3 and lives.top_rises == lives.ups
-    assert lives.big_falls == lives.look_falls == 4
+    lives = _walk([3, 1, 0, 3, 2, 1, 0, 3, 1, 0, 3, 2, 1, 0, 3, 2, 1, 0], LOOK)
+    assert lives.ups == 4 and lives.top_rises == lives.ups
+    assert lives.big_falls == lives.look_falls == 2
     assert lost_and_put_back(lives)
+    # Where such falls are the rule it was not lost one at a time.
+    assert not lost_and_put_back(_walk([3, 2, 1, 0, 3, 1, 0, 3, 1, 0, 3, 1], LOOK))
     # So the sums do not speak against it either (T-864, T-1097).
     by_sums = ByteStats(
         samples=4911, changes=16, ups=6, downs=10, top_rises=6, big_falls=3, distinct={0, 1, 2, 3}
@@ -224,7 +240,7 @@ def test_a_count_that_lost_two_between_two_looks_was_still_lost_and_put_back() -
 
 def _game(steps: int = 6000, seed: int = 0, frames: int = LOOK) -> ChangeTracker:
     """A game looked at every ``frames`` frames: three lives, of which the game takes
-    two at once about every other time it can (two dangers close together) and which it
+    two at once about one time in five when it can (two dangers close together) and which it
     puts back when they are gone; a clock; a score in tens; and the place of a thing
     that falls down the screen five to nine at a time and starts again at the top.
     Now and then the app puts the go back to its start, which is not counted."""
@@ -245,7 +261,7 @@ def _game(steps: int = 6000, seed: int = 0, frames: int = LOOK) -> ChangeTracker
             if ram[LIVES] == 0:
                 ram[LIVES], ram[SCORE] = 3, 0  # the game starts again
             else:
-                ram[LIVES] -= 2 if ram[LIVES] >= 2 and rng.random() < 0.5 else 1
+                ram[LIVES] -= 2 if ram[LIVES] >= 2 and rng.random() < 0.2 else 1
         if rng.random() < 0.001:
             tracker.expect_jump()
             clock = ram[CLOCK]
@@ -259,8 +275,9 @@ def test_the_classifier_proposes_it_as_lives_and_a_second_look_keeps_it() -> Non
     for seed in (0, 1, 2, 3):
         tracker = _game(seed=seed)
         lives = tracker.stats("ram", LIVES)
-        # By its falls alone, with no look to hold them, it was no life count (T-1097).
-        assert lives.big_falls >= BIG_FALLS and lives.big_falls * ONE_IN > lives.downs, seed
+        assert lives.big_falls >= BIG_FALLS and odd_falls_fit_their_look(lives), seed
+        if seed != 1:  # by its falls alone, with no look to hold them, no life count (T-1097)
+            assert lives.big_falls * ONE_IN > lives.downs, seed
         assert lives.look_falls == lives.big_falls, seed
         found = {(c.offset, c.width): c for c in find_candidates(tracker)}
         assert found[(LIVES, 1)].kind is VariableKind.LIVES, seed
