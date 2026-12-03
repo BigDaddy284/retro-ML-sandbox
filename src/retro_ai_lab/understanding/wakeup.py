@@ -22,6 +22,9 @@ Two questions, both answered by experiment from a save state:
   while the game stays deaf is the most promising kind (Start during a
   title demo only brings the title screen back; the next press starts the
   game), so such a button is pressed again, a few times at most (T-851).
+  Before each press again the game is let run as long again with nothing
+  pressed and asked once more: a press may take longer than the wait to take
+  hold, as a level's banner that ignores every button does (T-1106).
 """
 
 from __future__ import annotations
@@ -165,10 +168,12 @@ def find_wake_button(
     the AI plays with. A candidate counts when its press changes something
     lasting (the memory after pressing it and waiting differs from just
     waiting) and the playing buttons matter afterwards. When the press changed
-    something lasting but the playing buttons still do not matter, the same
-    button is pressed again from where it left the game, up to ``presses``
-    times in all. Returns the button's name with the game left running after
-    its press, or None with the game back where it was.
+    something lasting but the playing buttons still do not matter, the game is
+    first let run as long again and asked once more (T-1106: a banner after the
+    press may outlast the wait); then the same button is pressed again from
+    where the press left the game, up to ``presses`` times in all. Returns the
+    button's name with the game left running after its press (and any wait),
+    or None with the game back where it was.
     """
     names = tuple(dict.fromkeys(candidates))
     plays = tuple(dict.fromkeys(playing))
@@ -204,6 +209,16 @@ def find_wake_button(
             connection.call(lambda a: a.save_state(PRESS_SLOT))
             slot = PRESS_SLOT
             before = _play(connection, capture, PRESS_SLOT, [((), hold + wait)])
+            # A press can take longer than the wait to take hold: a level's banner
+            # that ignores the pad, Start too (T-1106). Waited as long again, with
+            # nothing pressed, the game may be listening; if so it is left there.
+            if inputs_matter(connection, plays, per_button=per_button, settle=settle):
+                label = known[name].label
+                times = "" if pressed == 1 else f" {pressed} times"
+                log.info(
+                    "Pressing %s%s, and then waiting a while, gets the game going.", label, times
+                )
+                return name
     connection.call(lambda a: a.load_state(START_SLOT))
     log.info("No button got the game going: tried %s.", ", ".join(names))
     return None
