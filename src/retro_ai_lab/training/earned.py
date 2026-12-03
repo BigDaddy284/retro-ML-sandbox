@@ -16,6 +16,18 @@ game, no value and no button is named here, and a play is a try like any other
 Another move can also get the player killed, or a level restarted, and a clock
 with it: then a rise that was no doing of the player's looks earned. So one
 answer is one piece of evidence, and what follows from several is the caller's.
+
+:func:`fell_anyway` asks the same of a life count (T-1107). Standing still is a fine
+way to lose a life, so a fall while nothing is pressed tells nothing; but a clock
+the AI takes for lives (Batman's, on Boss's PC, one every 24 steps) falls at the
+same steps whatever is played, and a life count does not. From a save, each move
+of the controls is held in turn for as many steps, and the steps the value falls
+at are compared. The same steps every time, at least ``FALLS`` of them, and it fell
+whatever was played; other steps, or fewer falls, with any one move, and the falls
+were the play's. Twice, because a game already taking a life when the moment was
+saved takes it at the same step whatever is held: the life after it is the
+player's again. Where every play ends on the same screen the game was not
+listening, and that tells nothing.
 """
 
 from __future__ import annotations
@@ -152,4 +164,131 @@ def rose_anyway(
         return None
 
 
-__all__ = ["Rise", "ends", "rose_anyway"]
+FALLS = 2  # falls a play must show, at the same steps in every play, to be no play's
+
+
+@dataclass(frozen=True, slots=True)
+class Fall:
+    """What the game said of a value's falls (T-1107)."""
+
+    anyway: bool  # it fell at the same steps whatever was held: no play's doing
+    plays: int  # plays it took to find out
+
+
+def falls(
+    connection: ConnectionService,
+    slot: str,
+    moves: Sequence[int],
+    space: ActionSpace,
+    *,
+    frames_per_step: int,
+    value: Variable,
+) -> tuple[tuple[int, ...], bytes | None]:
+    """Load the save in ``slot`` and play ``moves``, one step of ``frames_per_step``
+    frames each: the steps, counted from 1, after which ``value`` read lower than it
+    did the step before, and the screen after the last move (None where the
+    emulator gives none).
+
+    The pad is let go at the end. The game is left where the moves ended: putting it
+    back is the caller's, and so is an emulator error.
+    """
+    known = {b.name: b for b in connection.call(lambda a: a.buttons())}
+    held = []
+    for move in moves:
+        names = space.buttons_for(move)  # refuses a move these controls don't have
+        unknown = sorted(names - known.keys())
+        if unknown:
+            raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
+        held.append(tuple(known[n] for n in sorted(names)))
+    reads = ((value.region, value.offset, value.width),)
+    last = len(held)
+
+    def step(pressed: tuple[Button, ...], look: bool) -> StepResult:
+        return connection.call(
+            lambda a: a.step(frames_per_step, pressed=pressed, reads=reads, screenshot=look)
+        )
+
+    fell: list[int] = []
+    screen: bytes | None = None
+    try:
+        connection.call(lambda a: a.load_state(slot))
+        was = decode(connection.call(lambda a: a.read_many(reads))[0], value.encoding)
+        for at, pressed in enumerate(held, start=1):
+            result = step(pressed, at == last)
+            now = decode(result.reads[0], value.encoding)
+            if now < was:
+                fell.append(at)
+            was = now
+            if at == last and result.frame is not None:
+                screen = result.frame.pixels
+    finally:
+        with contextlib.suppress(EmulatorError):
+            connection.call(lambda a: a.set_input(()))
+    return tuple(fell), screen
+
+
+def fell_anyway(
+    connection: ConnectionService,
+    slot: str,
+    length: int,
+    space: ActionSpace,
+    *,
+    frames_per_step: int,
+    value: Variable,
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Fall | None:
+    """Whether ``value`` falls at the same steps whatever is played, from the save in
+    ``slot``, over ``length`` steps.
+
+    Each move of the controls is held from the save for ``length`` steps, in turn.
+    ``Fall(False, plays)`` at the first play that makes it fall fewer than
+    ``FALLS`` times, or at other steps than the first play did; ``Fall(True,
+    plays)`` where every play makes it fall at the same steps. None where every
+    play ends on the same screen (the game was not listening, and nothing is
+    told), or where the time was up.
+
+    With ``seconds``, no play is started once that long has passed on ``clock``; a
+    play in flight is finished. The game is left wherever the last play ended.
+    """
+    if not slot or not isinstance(slot, str):
+        raise ConfigurationError("Asking about a fall needs the name of the save to start from.")
+    if isinstance(length, bool) or not isinstance(length, int) or length < 1:
+        raise ConfigurationError("length must be a whole number, 1 or more.")
+    if not isinstance(value, Variable):
+        raise ConfigurationError("value must be a value of the game's memory the AI reads.")
+    if isinstance(frames_per_step, bool) or not isinstance(frames_per_step, int):
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if frames_per_step < 1:
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if seconds is not None and (
+        isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0
+    ):
+        raise ConfigurationError("The time asking about a fall may take must be above 0.")
+    if not callable(clock):
+        raise ConfigurationError("clock must give the time when called.")
+    began = clock()
+    first: tuple[int, ...] | None = None
+    screens: set[bytes | None] = set()
+    for plays, move in enumerate(range(len(space)), start=1):
+        if seconds is not None and clock() - began >= seconds:
+            return None
+        fell, screen = falls(
+            connection,
+            slot,
+            [move] * length,
+            space,
+            frames_per_step=frames_per_step,
+            value=value,
+        )
+        screens.add(screen)
+        if first is None:
+            first = fell
+        if len(fell) < FALLS or fell != first:
+            return Fall(False, plays)
+    if len(screens) == 1 and None not in screens:
+        return None  # every play ended on the same screen: the game was not listening
+    return Fall(True, len(space))
+
+
+__all__ = ["FALLS", "Fall", "Rise", "ends", "falls", "fell_anyway", "rose_anyway"]
