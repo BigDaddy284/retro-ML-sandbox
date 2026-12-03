@@ -1,0 +1,261 @@
+"""T-1096: the real-game bench counts by the game, along the timeline played.
+
+These run everywhere, with a stub in place of the console (no ROM, no
+stable-retro). The stub is not a game and not a practice game: it is a counter
+the tests can drive, here only so the bench's own sums can be checked.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.core.types import Button
+from retro_ai_lab.understanding import Encoding, VariableKind
+from tests.real_games import bench
+from tests.real_games.bench import (
+    CoreAdapter,
+    Noisy,
+    Played,
+    Report,
+    Told,
+    TruthCount,
+    goes_from,
+    total,
+)
+
+WIDTH, HEIGHT = 32, 24
+
+
+class StubCore:
+    """Holding ``a`` scores 10 every 8th frame; a frame with ``b`` held costs a life,
+    and the third one starts the count again (score 0, lives 3)."""
+
+    system = "Stub"
+    buttons = ("a", "b", "left", "right", "start")
+
+    def __init__(self) -> None:
+        self.frame = 0
+        self.score = 0
+        self.lives = 3
+        self.x = WIDTH // 2
+        self.closed = False
+
+    def step(self, held: frozenset[str]) -> None:
+        self.frame += 1
+        if "a" in held and self.frame % 8 == 0:
+            self.score += 10
+        if "b" in held:
+            self.lives -= 1
+            if self.lives == 0:
+                self.score, self.lives = 0, 3
+        self.x = max(0, min(WIDTH - 1, self.x + ("right" in held) - ("left" in held)))
+
+    def ram(self) -> bytes:
+        out = bytearray(64)
+        out[0] = self.frame & 0xFF
+        out[2] = self.score & 0xFF
+        out[3] = (self.score >> 8) & 0xFF
+        out[4] = self.lives
+        out[5] = self.x
+        return bytes(out)
+
+    def screen(self) -> tuple[int, int, int, bytes]:
+        pixels = bytearray(WIDTH * HEIGHT * 3)
+        at = (HEIGHT // 2 * WIDTH + self.x) * 3
+        pixels[at : at + 3] = b"\xff\xff\xff"
+        return WIDTH, HEIGHT, 3, bytes(pixels)
+
+    def save(self) -> bytes:
+        return bytes((self.frame & 0xFF, self.frame >> 8 & 0xFF, self.lives, self.x)) + (
+            self.score.to_bytes(4, "little")
+        )
+
+    def load(self, state: bytes) -> None:
+        self.frame = state[0] | state[1] << 8
+        self.lives, self.x = state[2], state[3]
+        self.score = int.from_bytes(state[4:8], "little")
+
+    def truth(self, name: str) -> int | None:
+        return {"score": self.score, "lives": self.lives}.get(name)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _adapter() -> tuple[CoreAdapter, StubCore]:
+    made: list[StubCore] = []
+
+    def make() -> StubCore:
+        made.append(StubCore())
+        return made[-1]
+
+    adapter = CoreAdapter(core=make, game="stub")
+    adapter.connect()
+    return adapter, made[0]
+
+
+def _hold(adapter: CoreAdapter, name: str | None, frames: int) -> None:
+    adapter.set_input([Button(name, name.capitalize())] if name else [])
+    adapter.advance_frames(frames)
+
+
+def test_points_lives_and_games_are_counted_by_the_game() -> None:
+    count = TruthCount()
+    count.look(0, 3, 4)  # the first look only notes where the game is
+    count.look(20, 3, 4)
+    count.look(20, 2, 4)
+    count.look(50, 2, 4)
+    count.look(0, 3, 4)  # the score started again: a game, not minus fifty points
+    count.look(10, 3, 4)
+    assert count.played == Played(points=60, lost=1, frames=24, games=1)
+    # Lives going up are not lives lost, and a jump of two is not one life.
+    count.look(10, 1, 4)
+    assert count.played.lost == 1
+    # A title screen's rubbish above 16 bits is not points; lives out of range are not read.
+    fresh = TruthCount()
+    fresh.look(0x20000, 3, 1)
+    fresh.look(0x20014, 200, 1)
+    fresh.look(0x20014, 2, 1)
+    assert fresh.played == Played(points=20, lost=0, frames=3, games=0)
+    # No score to read: only the clock runs.
+    blind = TruthCount()
+    blind.look(None, None, 7)
+    assert blind.played == Played(frames=7)
+
+
+def test_a_load_puts_the_count_back_with_the_game() -> None:
+    adapter, core = _adapter()
+    _hold(adapter, "a", 16)
+    assert adapter.count.played == Played(points=20, frames=16)
+    adapter.save_state("spot")
+    _hold(adapter, "a", 80)  # a look ahead: 100 more points
+    _hold(adapter, "b", 1)  # and a life
+    assert adapter.count.played == Played(points=120, lost=1, frames=97)
+    adapter.load_state("spot")
+    assert adapter.count.played == Played(points=20, frames=16)  # none of it happened
+    assert (core.score, core.lives) == (20, 3)
+    _hold(adapter, "a", 8)
+    assert adapter.count.played == Played(points=30, frames=24)  # and it goes on from there
+    assert adapter.frames == 16 + 81 + 8 and adapter.loads == 1  # the console's clock ran on
+    with pytest.raises(ConfigurationError, match="No save state"):
+        adapter.load_state("nowhere")
+    adapter.disconnect()
+    assert core.closed
+
+
+def test_the_app_gets_memory_screen_and_buttons_and_no_truth() -> None:
+    adapter, _core = _adapter()
+    assert [b.name for b in adapter.buttons()] == ["a", "b", "left", "right", "start"]
+    regions = adapter.memory_regions()
+    assert [(r.name, r.size) for r in regions] == [("ram", 64)]
+    _hold(adapter, "a", 8)
+    assert adapter.read_memory("ram", 2, 2) == b"\x0a\x00"
+    frame = adapter.capture_frame()
+    assert (frame.width, frame.height, len(frame.pixels)) == (WIDTH, HEIGHT, WIDTH * HEIGHT * 3)
+    # The app's side of an adapter has no count and no truth: those are the bench's.
+    assert not hasattr(bench.EmulatorAdapter, "count")
+    assert not hasattr(bench.EmulatorAdapter, "truth")
+    adapter.disconnect()
+
+
+def test_goes_are_told_apart_by_loads_of_the_start_spot() -> None:
+    def p(points: int, frames: int) -> Played:
+        return Played(points=points, frames=frames)
+
+    capture = [
+        ("training", p(999, 9999), p(0, 100)),  # a go begins at the start spot
+        ("back0", p(40, 500), p(20, 300)),  # a look ahead put back: not a go's end
+        ("training", p(60, 700), p(0, 100)),  # the go came to 60 points in 600 frames
+        ("training", p(0, 100), p(0, 100)),  # a load with no play after it: no go
+        ("training", p(10, 350), p(0, 100)),
+    ]
+    assert goes_from(capture, "training") == (p(60, 600), p(10, 250))
+    assert goes_from(capture, "elsewhere") == ()
+    assert total(goes_from(capture, "training")) == p(70, 850)
+
+
+class _Space:
+    def __len__(self) -> int:
+        return 5
+
+
+class _Learner:
+    space = _Space()
+    known = 7
+
+    def greedy(self, state: object) -> int:
+        return 3
+
+
+def test_noisy_is_the_learner_with_a_share_of_random_moves() -> None:
+    learner = _Learner()
+    assert [Noisy(learner, 0.0, 1).greedy(None) for _ in range(20)] == [3] * 20  # type: ignore[arg-type]
+    one = Noisy(learner, 1.0, 1)  # type: ignore[arg-type]
+    moves = [one.greedy(None) for _ in range(200)]
+    assert set(moves) == {0, 1, 2, 3, 4}
+    some = Noisy(learner, 0.05, 2)  # type: ignore[arg-type]
+    others = sum(some.greedy(None) != 3 for _ in range(2000))
+    assert 40 <= others <= 140  # one in twenty, less the one in five that is 3 by chance
+    assert some.known == 7  # everything else is the learner's own
+    with pytest.raises(ConfigurationError):
+        Noisy(learner, 1.5, 0)  # type: ignore[arg-type]
+
+
+def test_the_report_puts_goes_in_thirds_and_says_both_measures() -> None:
+    report = Report("stub", 1.0, 4)
+    assert report.limit == 3600
+    report.goes = [
+        (1000, Played(points=20, lost=1, frames=900)),
+        (1300, Played(points=40, lost=2, frames=300)),
+        (3599, Played(points=100, lost=1, frames=1000)),
+        (3700, Played(points=10, lost=0, frames=100)),  # ended past the limit: the last third
+    ]
+    first, second, third = report.thirds()
+    assert (len(first), len(second), len(third)) == (1, 1, 2)
+    assert total(third) == Played(points=110, lost=1, frames=1100)
+    report.ai = (Played(points=60, lost=3, frames=3000), Played(points=0, lost=1, frames=1000))
+    report.random = (Played(points=20, lost=4, frames=2000),)
+    text = report.text()
+    assert "third 3: 2 goes, 110 points, 1 lives lost, 1100 frames" in text
+    assert "the AI: 2 goes, 60 points, 4 lives lost, 4000 frames: 15.0 points a life" in text
+    assert "random: 1 goes, 20 points, 4 lives lost, 2000 frames: 5.0 points a life" in text
+    assert "points a go: median 60, best 60" in text
+    assert Played(points=3, frames=1000).describe().endswith("3.00 points per 1000 frames")
+
+
+def test_tell_reads_a_place_and_says_what_it_wants() -> None:
+    assert Told.parse("score=ram:592:u16le") == Told(VariableKind.SCORE, "ram", 592, Encoding.U16LE)
+    assert Told.parse("lives=ram:602:u8") == Told(VariableKind.LIVES, "ram", 602, Encoding.U8)
+    for wrong in ("score", "coins=ram:1:u8", "score=ram:x:u8", "score=ram:1:u64"):
+        with pytest.raises(ConfigurationError, match="--tell wants"):
+            Told.parse(wrong)
+
+
+def test_the_whole_bench_runs_the_app_on_a_core() -> None:
+    report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=3, eval_steps=60)
+    assert report.steps > 0 and report.summary.startswith("Watching")
+    assert sum(len(part) for part in report.thirds()) == len(report.goes)
+    assert len(report.ai) == 3 and len(report.random) == 3
+    assert all(0 < p.frames <= 60 * 4 for p in (*report.ai, *report.random))
+    assert total(report.random).points > 0  # random buttons hold "a" some of the time
+    assert report.text().count("\n") >= 6
+    with pytest.raises(ConfigurationError, match="minutes"):
+        bench.run(StubCore, game="stub", minutes=0)
+
+
+def test_without_stable_retro_it_says_how_to_get_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_retro(name: str, *args: object, **kwargs: object) -> object:
+        if name == "stable_retro":
+            raise ImportError("No module named 'stable_retro'")
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", no_retro)
+    assert bench.main(["Airstriker-Genesis-v0", "--minutes", "1"]) == 2
+    assert 'pip install -e ".[realgames]"' in capsys.readouterr().err

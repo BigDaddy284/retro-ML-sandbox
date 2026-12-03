@@ -193,6 +193,29 @@ a game going), each such go counts that life as lost, and a line says how
 many goes that was. How far such a go got is counted from where it began:
 the ground it was put past is not ground it got.
 
+### The real-game bench
+
+The practice games are the app's own, and a change can be right for them and
+wrong for a real game. The real-game bench is the developer's check against
+that. It is not part of the app: it lives with the tests, and needs the
+console cores of stable-retro (Linux and macOS):
+
+```
+pip install -e ".[realgames]"
+python -m tests.real_games.bench Airstriker-Genesis-v0 --minutes 90 --seed 0
+```
+
+It connects the app's own services to the game from power on, trains on its
+own for that long by the console's clock, and scores the AI by the game's
+real score and lives, which the app never reads. It prints what the goes
+came to as they were played (play that a search put back is not counted),
+and then what the AI learned: its best move with no learning and no
+rewinds, beside random buttons through the same controls. `--tell
+score=ram:592:u16le` tells the AI a value as a person who knew it would,
+and `--value setback=-1` changes what a kind of reward row is worth, to ask
+"what if?" without changing the app. Airstriker is a free homebrew game
+that comes with stable-retro; no ROM is kept in this repository.
+
 ### The screen network
 
 "How the AI learns" has a fourth choice, **Screen network**. The simple

@@ -27,6 +27,11 @@ dev = [
     "mypy>=1.10",
     "lupa>=2.0",  # runs the BizHawk bridge script (Lua) in tests
 ]
+# The real-game bench (tests/real_games/bench.py, T-1096): the developer's, not the app's.
+# Not part of "dev": its console cores are built for Linux and macOS only.
+realgames = [
+    "stable-retro>=1.0",
+]
 
 [project.scripts]
 retro-ai-lab = "retro_ai_lab.cli:main"
