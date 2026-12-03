@@ -97,10 +97,20 @@ class Core(Protocol):
     def close(self) -> None: ...
 
 
-class RetroCore:
-    """A stable-retro game from power on (as on a person's PC: no ready-made start)."""
+# Where the console is when the app first sees it (T-1098). "game": inside the game,
+# from the save stable-retro keeps with it, as a person has the game going before the
+# AI is started. "power-on": from the title screen, menus and all.
+STARTS = ("game", "power-on")
+DEFAULT_START = "game"
+START_WORDS = {"game": ", started inside the game", "power-on": ", started from power on"}
 
-    def __init__(self, game: str) -> None:
+
+class RetroCore:
+    """A stable-retro game, started inside the game or from power on (``start``)."""
+
+    def __init__(self, game: str, start: str = DEFAULT_START) -> None:
+        if start not in STARTS:
+            raise ConfigurationError(f"start is one of {', '.join(STARTS)}; not {start!r}.")
         try:
             import stable_retro as retro
         except ImportError as exc:
@@ -108,7 +118,7 @@ class RetroCore:
         try:
             self._env = retro.make(
                 game,
-                state=retro.State.NONE,
+                state=retro.State.DEFAULT if start == "game" else retro.State.NONE,
                 use_restricted_actions=retro.Actions.ALL,
                 render_mode=None,
             )
@@ -116,6 +126,13 @@ class RetroCore:
             raise ConfigurationError(f"stable-retro has no ROM for {game!r}: {exc}") from exc
         self._env.reset()
         raw = self._env.unwrapped
+        if start == "game" and not getattr(raw, "initial_state", None):
+            self._env.close()
+            raise ConfigurationError(
+                f"stable-retro keeps no start inside the game for {game!r}; "
+                "run it with --start power-on."
+            )
+        self.start = start
         self._raw = raw
         self._names = [str(b).lower() if b else "" for b in raw.buttons]
         self.buttons = tuple(n for n in self._names if n)
@@ -399,6 +416,7 @@ class Report:
     summary: str = ""
     ai: tuple[Played, ...] = ()
     random: tuple[Played, ...] = ()
+    start: str = ""  # where the console was when the app first saw it (T-1098)
 
     @property
     def limit(self) -> int:
@@ -413,7 +431,8 @@ class Report:
 
     def text(self) -> str:
         lines = [
-            f"{self.game}, {self.minutes:g} minutes of the console's clock, seed {self.seed}: "
+            f"{self.game}, {self.minutes:g} minutes of the console's clock, seed {self.seed}"
+            f"{START_WORDS.get(self.start, '')}: "
             f"{len(self.goes)} goes, {self.steps} steps, {self.loads} loads.",
             "The goes as played (what a rewind undid is not counted):",
         ]
@@ -445,13 +464,15 @@ def run(
     eval_steps: int = DEFAULT_EVAL_STEPS,
     tell: Sequence[Told] = (),
     values: Mapping[str, float] | None = None,
+    start: str = "",
 ) -> Report:
     """Train on ``core`` for ``minutes`` of its clock, then evaluate. ``values`` sets
     what reward rows are worth by the kind of their trigger (``{"setback": -1}``),
-    for asking "what if a life cost less?" without changing the app."""
+    for asking "what if a life cost less?" without changing the app. ``start`` is
+    where ``core`` starts the console, for the report to say."""
     if minutes <= 0:
         raise ConfigurationError("minutes must be more than nought.")
-    report = Report(game, minutes, seed)
+    report = Report(game, minutes, seed, start=start)
     registry = AdapterRegistry()
     registry.register(CoreAdapter)
     with tempfile.TemporaryDirectory() as scratch:
@@ -567,6 +588,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=_value,
         help="what rows of a trigger kind (or one row's id) are worth: setback=-1",
     )
+    parser.add_argument(
+        "--start",
+        choices=STARTS,
+        default=DEFAULT_START,
+        help="where the console is when the app first sees it: inside the game, as when a "
+        "person has it going (the default), or from power on, title screen and menus first",
+    )
     parser.add_argument("--log", type=Path, help="write the app's log to this file")
     return parser
 
@@ -581,9 +609,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
     try:
-        RetroCore(args.game).close()  # say what is missing before anything is built
+        RetroCore(args.game, args.start).close()  # say what is missing before anything is built
         report = run(
-            lambda: RetroCore(args.game),
+            lambda: RetroCore(args.game, args.start),
             game=args.game,
             minutes=args.minutes,
             seed=args.seed,
@@ -591,6 +619,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             eval_steps=args.eval_steps,
             tell=args.tell,
             values=dict(args.value),
+            start=args.start,
         )
     except ConfigurationError as exc:
         print(exc, file=sys.stderr)
