@@ -205,8 +205,10 @@ pip install -e ".[realgames]"
 python -m tests.real_games.bench Airstriker-Genesis-v0 --minutes 90 --seed 0
 ```
 
-It connects the app's own services to the game from power on, trains on its
-own for that long by the console's clock, and scores the AI by the game's
+It connects the app's own services to the game with the game already going,
+as when a person starts the AI (`--start power-on` starts at the title
+screen instead, menus and all), trains on its own for that long by the
+console's clock, and scores the AI by the game's
 real score and lives, which the app never reads. It prints what the goes
 came to as they were played (play that a search put back is not counted),
 and then what the AI learned: its best move with no learning and no

@@ -259,3 +259,106 @@ def test_without_stable_retro_it_says_how_to_get_it(
     monkeypatch.setattr(builtins, "__import__", no_retro)
     assert bench.main(["Airstriker-Genesis-v0", "--minutes", "1"]) == 2
     assert 'pip install -e ".[realgames]"' in capsys.readouterr().err
+
+
+# ------------------------------------------------- where the console starts (T-1098)
+
+
+class _FakeRetro:
+    """stable-retro as far as ``RetroCore`` asks of it: which start it was made with."""
+
+    class State:
+        DEFAULT = "default"
+        NONE = "none"
+
+    class Actions:
+        ALL = "all"
+
+    def __init__(self, with_start: set[str]) -> None:
+        self.with_start = with_start
+        self.made: list[tuple[str, str]] = []
+        self.closed = 0
+
+    def make(self, game: str, *, state: str, use_restricted_actions: str, render_mode: None):
+        self.made.append((game, state))
+        outer = self
+        inside = state == self.State.DEFAULT and game in self.with_start
+
+        class _Raw:
+            buttons = ("B", None, "LEFT", "RIGHT", "START")
+            system = "Fake"
+            initial_state = b"a save inside the game" if inside else None
+
+        class _Env:
+            unwrapped = _Raw()
+
+            def reset(self) -> None:
+                pass
+
+            def close(self) -> None:
+                outer.closed += 1
+
+        return _Env()
+
+
+def test_the_console_starts_inside_the_game_unless_told_power_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    fake = _FakeRetro(with_start={"Shooter"})
+    monkeypatch.setitem(sys.modules, "stable_retro", fake)
+    core = bench.RetroCore("Shooter")  # as a person has it: the game going
+    assert core.start == "game" and fake.made == [("Shooter", "default")]
+    assert core.buttons == ("b", "left", "right", "start") and core.system == "Fake"
+    cold = bench.RetroCore("Shooter", "power-on")
+    assert cold.start == "power-on" and fake.made[-1] == ("Shooter", "none")
+    # A game stable-retro keeps no in-game save for is not quietly started from power on.
+    with pytest.raises(ConfigurationError, match="--start power-on"):
+        bench.RetroCore("Homebrew")
+    assert fake.closed == 1 and fake.made[-1] == ("Homebrew", "default")
+    assert bench.RetroCore("Homebrew", "power-on").start == "power-on"
+    with pytest.raises(ConfigurationError, match="start is one of game, power-on"):
+        bench.RetroCore("Shooter", "level 2")
+    assert fake.made[-1] == ("Homebrew", "none")  # refused before anything was made
+
+
+def test_the_command_takes_the_start_and_the_report_says_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = bench.build_parser()
+    assert parser.parse_args(["G"]).start == "game" == bench.DEFAULT_START
+    assert parser.parse_args(["G", "--start", "power-on"]).start == "power-on"
+    with pytest.raises(SystemExit):
+        parser.parse_args(["G", "--start", "level-2"])
+    capsys.readouterr()
+    assert (
+        Report("stub", 1.0, 4, start="game")
+        .text()
+        .startswith(
+            "stub, 1 minutes of the console's clock, seed 4, started inside the game: 0 goes"
+        )
+    )
+    assert ", seed 4, started from power on: " in Report("stub", 1.0, 4, start="power-on").text()
+    assert ", seed 4: 0 goes" in Report("stub", 1.0, 4).text()  # a core that does not say
+    # The whole command: the core is made with the start asked for, and the run told of it.
+    made: list[tuple[str, str]] = []
+    told: list[str] = []
+
+    class _Core(StubCore):
+        def __init__(self, game: str, start: str = bench.DEFAULT_START) -> None:
+            super().__init__()
+            made.append((game, start))
+
+    def run(core: object, **kwargs: object) -> Report:
+        told.append(str(kwargs["start"]))
+        core()  # type: ignore[operator]
+        return Report("stub", 1.0, 0, start=str(kwargs["start"]))
+
+    monkeypatch.setattr(bench, "RetroCore", _Core)
+    monkeypatch.setattr(bench, "run", run)
+    assert bench.main(["stub", "--minutes", "1", "--start", "power-on"]) == 0
+    assert told == ["power-on"] and set(made) == {("stub", "power-on")}
+    assert "started from power on" in capsys.readouterr().out
+    assert bench.main(["stub", "--minutes", "1"]) == 0
+    assert told[-1] == "game" and made[-1] == ("stub", "game")
