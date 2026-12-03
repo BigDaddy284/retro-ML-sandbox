@@ -603,6 +603,24 @@ game and the AI goes back for lost lives. On the practice game with a long
 dying pause, the four levels where the clock was paid as progress and none
 was ever finished are now finished 9, 9, 3 and 3 times in 12 goes.
 
+Lives can be mistaken the same way. A timer that counts down one every so often
+looks like a count of lives: it falls by one, now and then, and starts again at
+the top. In Batman (NES) the AI took one for its lives and counted 16 or 17 lives
+lost a go. So when a life is lost, the AI asks the game: from its newest saved
+moment it plays on with each move held in turn, about three seconds each, and
+looks at the steps the value falls at. A timer falls at the same steps whatever
+is held; a real life count does not (one move or another loses the life at
+another time, or not at all), and that is usually told by the first play. After
+two answers that it fell whatever was played, where they are at least half of
+the answers about that value, the AI doubts the guess and then drops it, as
+above, and counts lives lost on its next best guess from the next go. The log
+says what it asked ("Lives at ram[602] fell at step 21 and a life was counted.
+The AI asked the game: played again from 1 steps before with another move held,
+it fell at other steps or not at all (1 plays), so that life was the play's.").
+It asks about one value six times at most; while the game ignores every button
+(a dying pause, a game-over screen) the plays tell nothing and nothing is
+counted.
+
 A brain that has lost lives at a spot can turn timid: it stops short and
 waits, loses nothing, and so never finds the way past. Where the AI can go
 back, it does not let that stand. When a go has been paid nothing for 24
