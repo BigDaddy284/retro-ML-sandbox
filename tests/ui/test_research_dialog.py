@@ -124,7 +124,13 @@ def test_memory_view_lists_names_and_filters(dialog: ResearchDialog, context: Ap
 
     assert dialog.memory_summary == NO_MEMORY_TEXT and dialog.memory_rows() == ()
     assert len(MEMORY_COLUMNS) == 5
-    connect(context)
+    taught = connect(context)
+    # The lane is the person's own word here, as naming or confirming it in the app
+    # makes it (T-1104). Training in the app is unseeded, and about one run in twenty
+    # the AI made something else of an unconfirmed lane in these few steps: what it
+    # makes of its own guesses is not this test's matter. A confirmed one it leaves
+    # as it is (T-1102).
+    context.discovery.confirm(taught.at("ram", LAYOUT.lane).id)  # type: ignore[union-attr]
     context.training.train(2)  # a few steps: the tracker has seen the bytes move
     dialog.refresh()
     rows = {r[0]: r for r in dialog.memory_rows()}
@@ -172,6 +178,31 @@ def test_memory_view_lists_names_and_filters(dialog: ResearchDialog, context: Ap
     context.connection.disconnect()
     dialog.refresh()
     assert dialog.memory_summary == NO_MEMORY_TEXT and dialog.memory_rows() == ()
+
+
+def test_naming_a_guess_that_was_not_confirmed_confirms_it(
+    dialog: ResearchDialog, context: AppContext
+) -> None:
+    """T-1104: what the memory view's own test showed on the lane before the lane was
+    confirmed in it. Nothing trains here, so nothing is left to chance."""
+    from retro_ai_lab.emulator.fake.toy_racer import LAYOUT
+
+    taught = connect(context)
+    guess = taught.at("ram", LAYOUT.lane)
+    assert guess is not None and not guess.confirmed and guess.name == "Lane"
+    context.observation.observe()  # one look at the game: the table shows what is there now
+    dialog.refresh()
+    lane = f"ram[{LAYOUT.lane}]"
+    rows = {r[0]: r for r in dialog.memory_rows()}
+    assert rows[lane][3].startswith("Position (") and "(confirmed)" not in rows[lane][3]
+    assert rows[lane][4] == "Lane"
+    dialog.select_memory(lane)
+    assert dialog.name_memory("Track position")
+    assert dialog.note_text.startswith("Track position:")
+    rows = {r[0]: r for r in dialog.memory_rows()}
+    assert rows[lane][4] == "Track position" and rows[lane][3] == "Position (confirmed)"
+    named = taught.at("ram", LAYOUT.lane)
+    assert named is not None and named.confirmed and named.id == guess.id
 
 
 def test_log_count_rows_csv_and_clear(
