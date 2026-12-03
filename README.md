@@ -791,6 +791,11 @@ of that go. The log says each time what came of it:
 Lost a life at step 439. Went back 46 steps and kept the life on try 6, after 0.4 s: other moves from 31 steps before the life went.
 ```
 
+What such a go wins is kept from go to go as well (T-1103). The best go
+played is remembered and the next go begins by playing it again, by the
+same rules as above; before, a go on a game where the AI had not found
+itself began from nothing every time.
+
 Once the AI is sure which thing on the screen is itself, the searches
 described above take over.
 
