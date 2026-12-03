@@ -273,3 +273,36 @@ def test_a_long_story_against_a_plain_record() -> None:
             moments.forget()
             saves.clear()
     assert went_back > 20 and found > went_back
+
+
+def test_every_moment_before_a_loss_newest_first() -> None:
+    # T-1099: a search without a watch tries from older moments where the newest is
+    # already too late.
+    moments = Moments(("a", "b", "c", "d"), every=10, lead=12)
+    assert moments.all_before_loss() == ()
+    for step in range(36):
+        if moments.due():
+            moments.saved()
+        moments.did(step)
+    assert [m.step for m in moments.kept] == [0, 10, 20, 30]
+    found = moments.all_before_loss()
+    # Not the one of step 30: it lies 6 steps back, and 12 is the least.
+    assert [(m.step, since) for m, since in found] == [
+        (20, tuple(range(20, 36))),
+        (10, tuple(range(10, 36))),
+        (0, tuple(range(36))),
+    ]
+    assert found[0] == moments.before_loss()
+    # After the oldest has been forgotten for a newer one, the moves are still each one's own.
+    for step in range(36, 46):
+        if moments.due():
+            moments.saved()
+        moments.did(step)
+    assert [m.step for m in moments.kept] == [10, 20, 30, 40]
+    assert [(m.step, since) for m, since in moments.all_before_loss()] == [
+        (30, tuple(range(30, 46))),
+        (20, tuple(range(20, 46))),
+        (10, tuple(range(10, 46))),
+    ]
+    moments.forget()
+    assert moments.all_before_loss() == ()

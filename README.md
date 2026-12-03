@@ -756,6 +756,32 @@ still too long can be traced. In a game with a large memory (Smash T.V. has
 128 KB) it looks only at the values that have changed, not at every byte of
 the memory, so the pause is a fraction of what it was.
 
+### On a game where the AI has not found itself
+
+All of the above is told how a try went by the screen: the AI has to be
+sure which thing on it is itself, and a try has to reach ground the life
+had not been on. That suits a platform game. On a shooter, a game of one
+room or anything the AI cannot pick itself out of, it used to mean that
+nothing went back at all, and every go lost every life.
+
+Since T-1099 such a go still goes back. When a life goes it loads a moment
+from a little before (one to two seconds of play) and plays other moves
+from there: what it did up to some step, then buttons picked by chance,
+each held for a moment. A try that reaches a little past where the life
+went with no life gone is the way, and the AI plays on from it. It needs
+only the life count, and it asks the game nothing else. It makes up to 24
+tries a search, from up to three moments (a game may take longer over a
+life than the newest moment lies back), and goes back up to 30 times a go.
+After eight searches in a row that kept nothing it leaves it for the rest
+of that go. The log says each time what came of it:
+
+```
+Lost a life at step 439. Went back 46 steps and kept the life on try 6, after 0.4 s: other moves from 31 steps before the life went.
+```
+
+Once the AI is sure which thing on the screen is itself, the searches
+described above take over.
+
 ## Before the AI loses a life
 
 The AI's eyes learn which kinds of thing have cost it a life (see "What the

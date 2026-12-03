@@ -50,6 +50,7 @@ from retro_ai_lab.services.rewards import (
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.earned import rose_anyway
+from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
@@ -95,6 +96,8 @@ DEFAULT_SETTLE_FRAMES = 5  # the understanding engine's event window
 # further back than RISE_MOST.
 RISE_BACK = 8
 RISE_MOST = 40
+KEEP_ON = 20  # steps a try without a watch runs on past where the life went (T-1099)
+KEEP_BACK = 3  # saved moments such a search tries from, the newest first
 NOW_SLOT = "back_now"  # where the present is saved while a search plays its tries (T-1007)
 # Steps a search wants before the step a loss was settled at (T-1031): what going back
 # ``LEAD`` steps from the counter leaves on the practice game, where the fall and the
@@ -693,6 +696,7 @@ class EpisodeRunner:
         deaths: DeathWatch | None = None,
         moments: Moments | None = None,
         ways_per_go: int = 0,
+        keeps_per_go: int = 0,
         way_tries: int = BUDGET,
         way_seconds: float | None = None,
         way_clock: Callable[[], float] | None = None,
@@ -721,6 +725,7 @@ class EpisodeRunner:
             raise ConfigurationError("route must be a Route (or None).")
         for value, what, least in (
             (ways_per_go, "ways_per_go", 0),
+            (keeps_per_go, "keeps_per_go", 0),
             (way_tries, "way_tries", 1),
             (press_after, "press_after", 0),
             (stand_after, "stand_after", 0),
@@ -804,6 +809,9 @@ class EpisodeRunner:
         self._cannot_save = False
         # At a life lost, go back and look for a way past (T-1007).
         self._ways_per_go = ways_per_go
+        # Going back by the life count alone, where the go has no watch of the screen
+        # (T-1099): as often a go as this, and never with 0.
+        self._keeps_per_go = keeps_per_go
         self._way_tries = way_tries
         self._way_seconds = way_seconds
         # What going back is timed on (T-1084): real time (None), or a clock at
@@ -837,6 +845,10 @@ class EpisodeRunner:
         self._elsewhere: list[tuple[Known, ...]] = []
         self._flat_out = flat_out
         self._ways_left = 0
+        self._keeps_left = 0  # searches without a watch of the screen left to this go (T-1099)
+        self._keeps_missed = 0  # of them, in a row, that kept no life
+        self._keeps = 0  # such searches made by this runner: each makes tries of its own
+        self._keeping = False  # the way being played is one such a search found
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
@@ -1048,6 +1060,12 @@ class EpisodeRunner:
         return self._dying
 
     @property
+    def keeps_per_go(self) -> int:
+        """Times a go may go back by the life count alone, with no watch of the screen
+        (T-1099); 0 never."""
+        return self._keeps_per_go
+
+    @property
     def ways_sought(self) -> int:
         """Times this go went back to look for a way past a life lost (T-1007)."""
         return self._ways_sought
@@ -1213,6 +1231,9 @@ class EpisodeRunner:
                     "finding nothing. From this go on it goes back after a life lost again."
                 )
         self._ways_left = 0 if self._gave_up else self._ways_per_go
+        self._keeps_left = self._keeps_per_go
+        self._keeps_missed = 0
+        self._keeping = False
         self._stood_left = self._ways_per_go
         looks = self._looks_ahead and not self._ahead_gave_up
         self._ahead_left = self._ways_per_go if looks else 0
@@ -1500,6 +1521,11 @@ class EpisodeRunner:
                 action = self._forced.popleft()  # a way worked out for it (T-1004)
                 if self._way_left:
                     self._way_left -= 1
+                    if self._keeping and not self._way_left:
+                        # Moves picked by chance may have stood about (T-1099): that
+                        # was the search's doing, and is no dead screen of the game's.
+                        self._keeping = False
+                        self._same_state = 0
                 if self._route_left:
                     self._route_left -= 1
                     self._from_memory += 1
@@ -1897,7 +1923,8 @@ class EpisodeRunner:
             return True
         if not self._signals.watched:
             return True
-        if self._ways_per_go and not self._ways_left and not self._ahead_left:
+        blind = self._watch is None and self._keeps_left > 0
+        if self._ways_per_go and not self._ways_left and not self._ahead_left and not blind:
             return True  # no search is left to go back for (T-1007, T-1052)
         if self._unseen_lost:
             # A life has gone since the watch last looked (T-1075): its mark is of the
@@ -2093,6 +2120,10 @@ class EpisodeRunner:
         many again.
         """
         moments = self._moments
+        if moments is not None and self._keeps_per_go and self._watch is None:
+            # No watch of the screen: by the life count alone (T-1099). (A standstill
+            # and a look ahead are the watch's own, and never come without it.)
+            return True if stood or coming else self._keep()
         if moments is None or not self._ways_per_go:
             return True  # nothing here searches: the moments are the caller's (T-1005)
         if stood:
@@ -2425,6 +2456,113 @@ class EpisodeRunner:
         if search.borrowed:
             how += " That is a way that got past another place, tried first."
         log.info("%s%s", lead, how)
+        return True
+
+    def _keep(self) -> bool:
+        """A life just went and the go has no watch of the screen (T-1099): go back and
+        try other moves until the life is kept. False if the link dropped.
+
+        The search for a way past (:meth:`_seek`) is told a try got past by the
+        screen, which takes an AI that is sure which thing on it is itself. Without
+        that the game is asked the one thing it can always answer: from a saved
+        moment before, with other moves, is the life still there a little past where
+        it went (:func:`keep_life`)? The first try that keeps it is played from that
+        moment through the ordinary step. With none the game is put back to where it
+        was and the go carries on a life down. The loss stands for the learner and
+        the count, as it does in every search.
+
+        The newest moment far enough back is tried from first. A game may take
+        longer over a life than that moment lies back, and then the life was lost
+        before it: where no try from it keeps the life, the one before it is tried
+        from, ``KEEP_BACK`` moments in all. The time a search may take is for all of
+        them together.
+        """
+        moments = self._moments
+        assert moments is not None
+        starts = moments.all_before_loss()[:KEEP_BACK] if self._keeps_left > 0 else ()
+        knowledge = self._encoder.knowledge
+        lives = [knowledge.get(i) for i in sorted(self._signals.watched or ()) if i in knowledge]
+        if not starts or not lives:
+            moments.forget()
+            return True
+        self._keeps_left -= 1
+        self._keeps += 1
+        self._ways_sought += 1
+        at = self._steps
+        tries, seconds, out_of_time = 0, 0.0, False
+        kept, moment, trace = None, starts[0][0], starts[0][1]
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                for back, start in enumerate(starts):
+                    left = None if self._way_seconds is None else self._way_seconds - seconds
+                    if left is not None and left <= 0:
+                        out_of_time = True
+                        break
+                    moment, trace = start
+                    kept = keep_life(
+                        self._connection,
+                        moment.slot,
+                        trace,
+                        self._agent.space,
+                        frames_per_step=self._frames_per_step,
+                        lives=lives,
+                        carry_on=KEEP_ON,
+                        seed=self._keeps * KEEP_BACK + back,
+                        seconds=left,
+                        **self._clocked,
+                    )
+                    tries += kept.tries
+                    seconds += kept.seconds
+                    out_of_time = kept.out_of_time
+                    if kept.way is not None or out_of_time:
+                        break
+                if kept is None or kept.way is None:
+                    self._connection.call(lambda a: a.load_state(NOW_SLOT))
+                else:
+                    self.go_back(moment, then=kept.way)
+                    self._way_left = len(kept.way)
+                    self._keeping = True
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        gone = len(trace)
+        back_by = f"{gone} step{'' if gone == 1 else 's'}"
+        if kept is None or kept.way is None:
+            moments.forget()
+            self._keeps_missed += 1
+            if self._give_up_after is not None and self._keeps_missed >= self._give_up_after:
+                self._keeps_left = 0
+                log.info(
+                    "Going back found no way to keep the life %d times in a row, so the AI "
+                    "leaves it for the rest of this go.",
+                    self._keeps_missed,
+                )
+            log.info(
+                "Lost a life at step %d. Went back up to %s and made %d tries with other "
+                "moves in %.1f s%s: none kept the life.",
+                at,
+                back_by,
+                tries,
+                seconds,
+                ", all the time a search may take" if out_of_time else "",
+            )
+            return True
+        self._keeps_missed = 0
+        self._ways_found += 1
+        before = len(trace) - kept.at
+        log.info(
+            "Lost a life at step %d. Went back %s and kept the life on try %d, after "
+            "%.1f s: other moves from %d step%s before the life went.",
+            at,
+            back_by,
+            tries,
+            seconds,
+            before,
+            "" if before == 1 else "s",
+        )
         return True
 
     def _note_movers(self, now: int) -> None:

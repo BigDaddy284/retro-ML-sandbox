@@ -58,6 +58,7 @@ from retro_ai_lab.services import (
 )
 from retro_ai_lab.storage import BrainStore, GoalStore, KnowledgeStore, RewardStore, WayStore
 from retro_ai_lab.training import Mode, TrainingService
+from retro_ai_lab.training.service import KEEPS_PER_GO
 from retro_ai_lab.understanding import Encoding, Evidence, VariableKind
 
 PROG = "python -m tests.real_games.bench"
@@ -495,6 +496,7 @@ def run(
             rewards=rewards,
             look_ahead=True,
             ways=WayStore(data / "ways"),
+            keeps_per_go=KEEPS_PER_GO,  # as the app (T-1099)
             seed=seed,
         )
         connection.connect(CoreAdapter.name, core=core, game=game)

@@ -37,7 +37,7 @@ from retro_ai_lab.services import (
 from retro_ai_lab.storage import GoalStore, KnowledgeStore, RewardStore
 from retro_ai_lab.training import Mode, TrainingService
 from retro_ai_lab.training.episode import STAND_AFTER
-from retro_ai_lab.training.service import WAY_SECONDS
+from retro_ai_lab.training.service import KEEPS_PER_GO, WAY_SECONDS
 from retro_ai_lab.understanding import VariableKind
 
 PROG = "python -m retro_ai_lab.tools.practice_bench"
@@ -387,8 +387,10 @@ def run(
     dice, so a build is measured on several.
     ``look_ahead=True`` trains as the app does since T-1052: when a thing of a kind that
     has cost a life comes near, the go plays ahead off the record, and a life seen
-    going is searched for before it goes. Off unless asked: the bench's older
-    measures were made without it.
+    going is searched for before it goes. And as the app does since T-1099: while the AI
+    is not sure which thing on the screen is itself, a life lost is gone back for by
+    the life count alone. Off unless asked: the bench's older measures were made
+    without it.
     ``pc_time=True`` gives going back the time limits the app has (T-1084), timed on a
     ``PcClock``: a search stops where Boss's PC would have run out of time. Off, it
     may make all its tries, as before.
@@ -459,6 +461,9 @@ def run(
             remember=remember,
             stand_after=STAND_AFTER if stand else 0,
             look_ahead=look_ahead,  # T-1052: the app asks for it
+            # And with it, since T-1099, for going back by the life count alone while
+            # the AI has not found itself on the screen.
+            keeps_per_go=KEEPS_PER_GO if look_ahead else 0,
         )
         training.set_algorithm(algorithm)
         connection.connect("fake", game="hopper", seed=seed)

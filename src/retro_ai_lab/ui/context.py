@@ -25,6 +25,7 @@ from retro_ai_lab.storage import (
     WayStore,
 )
 from retro_ai_lab.training import StepLog, TrainingService
+from retro_ai_lab.training.service import KEEPS_PER_GO
 from retro_ai_lab.ui.bridge import EventBridge
 
 # Where an emulator that keeps save states as files is told to keep them, beside the
@@ -82,6 +83,7 @@ class AppContext:
             rewards=self.rewards,
             look_ahead=True,  # T-1052: a life seen going is saved before it goes
             ways=self.way_store,  # T-1064: the way it remembers is written down
+            keeps_per_go=KEEPS_PER_GO,  # T-1099: a life is gone back for on any game
         )
         self.saved_ai_store = SavedAiStore(self.data_dir / "saved_ais")
         self.saved_ais = SavedAiService(
