@@ -51,14 +51,34 @@ BOUNCE_UPS = 4  # a "lives" byte restored this often is judged on its ups agains
 LIVES_SAMPLES = 100  # a "lives" byte is judged on how often it changes after this many steps
 BIG_FALLS = 2  # falls by more than one before a byte is no life count (T-1097)
 ONE_IN = 10  # and more than one such fall in this many: fewer are the game's own doing
+LOOK_ONE_IN = 3  # falls that fit their look: at most one in this many falls (T-1105)
 FALLS_BY_MORE = "falls-by-more"  # the reason, and the evidence kind
 SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (T-1101)
 
 
 def falls_by_more(st: ByteStats) -> bool:
     """Lives are lost one at a time (T-1097): a byte that has fallen by more than
-    one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count."""
-    return st.big_falls >= BIG_FALLS and st.big_falls * ONE_IN > st.downs
+    one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count.
+
+    One at a time is the game's time, not the app's (T-1105). The app looks once a
+    step, and a count lost one a frame can fall by as many as the look has frames:
+    the practice racer takes two lives two frames apart. Falls no deeper than
+    their look are not held against a byte while they are the odd ones
+    (:func:`odd_falls_fit_their_look`).
+    """
+    deep = st.big_falls - (st.look_falls if odd_falls_fit_their_look(st) else 0)
+    return deep >= BIG_FALLS and deep * ONE_IN > st.downs
+
+
+def odd_falls_fit_their_look(st: ByteStats) -> bool:
+    """Are this byte's falls by more than one that fit their look the exception?
+
+    Two dangers close together take two lives between two looks now and then. A
+    byte that falls so more than once in ``LOOK_ONE_IN`` falls does it as a rule:
+    on a real game the places of things that drift down the screen two to four at
+    a look were taken for life counts when every such fall was let pass (T-1105).
+    """
+    return st.look_falls * LOOK_ONE_IN <= st.downs
 
 
 def next_to_each_other(st: ByteStats) -> bool:
@@ -80,12 +100,15 @@ def lost_and_put_back(st: ByteStats) -> bool:
     take falls out of the sums and leave every new game's rise in them. A byte of
     two values says nothing either way (each rise of a switch is to its top), so
     it takes three, and they lie next to each other (T-1101): from 0 "up" to 255
-    is no life count put back.
+    is no life count put back. Two lives gone between two looks were lost one at a
+    time too (T-1105): only a fall deeper than its look says otherwise.
     """
     return (
         st.ups > 0
         and st.top_rises == st.ups
-        and st.big_falls == 0
+        # none deeper than its look, and those the odd ones (T-1105)
+        and st.big_falls == st.look_falls
+        and odd_falls_fit_their_look(st)
         and len(st.distinct) > 2
         and next_to_each_other(st)
     )
@@ -581,6 +604,7 @@ __all__ = [
     "FEW_VALUES",
     "HELD_KINDS",
     "LIVES_SAMPLES",
+    "LOOK_ONE_IN",
     "MIN_TRANSITIONS",
     "MOVER",
     "NOISE_RATE",
@@ -595,6 +619,7 @@ __all__ = [
     "lives_busy",
     "lives_doubt",
     "next_to_each_other",
+    "odd_falls_fit_their_look",
     "one_at_a_time",
     "progress_doubt",
     "propose_candidates",

@@ -196,6 +196,7 @@ class ByteStats:
     same_hops: int = 0  # changes whose hop equalled the previous change's hop (T-924)
     usual_hop: int = 0  # the hop last seen in two changes running (T-924)
     big_falls: int = 0  # falls by more than one, roll-overs apart (T-1097)
+    look_falls: int = 0  # those of them no deeper than the frames of their look (T-1105)
     top_rises: int = 0  # rises that landed on, or above, the highest value seen before (T-1097)
 
     @property
@@ -253,6 +254,7 @@ class ByteStats:
             "small_hops": self.small_hops,
             "unit_hops": self.unit_hops,
             "big_falls": self.big_falls,
+            "look_falls": self.look_falls,
             "top_rises": self.top_rises,
             "same_hops": self.same_hops,
             "usual_hop": self.usual_hop,
@@ -283,6 +285,7 @@ class _RegionStats:
         "downs",
         "last",
         "last_hop",
+        "look_falls",
         "max_hop",
         "max_step",
         "maximum",
@@ -318,6 +321,7 @@ class _RegionStats:
     small_hops: Counts
     unit_hops: Counts
     big_falls: Counts
+    look_falls: Counts
     top_rises: Counts
     last_hop: Counts
     same_hops: Counts
@@ -340,6 +344,7 @@ class _RegionStats:
         self.small_hops = zeros.copy()
         self.unit_hops = zeros.copy()
         self.big_falls = zeros.copy()
+        self.look_falls = zeros.copy()
         self.top_rises = zeros.copy()
         self.last_hop = zeros.copy()
         self.same_hops = zeros.copy()
@@ -360,8 +365,8 @@ class _RegionStats:
         """Take the values without counting a transition (a restore, T-935)."""
         self._note(_values(data))
 
-    def count(self, data: bytes) -> None:
-        """Count the transition from the last values to ``data``."""
+    def count(self, data: bytes, frames: int = 1) -> None:
+        """Count the transition from the last values to ``data``, ``frames`` frames on."""
         values = _values(data)
         delta = values - self.last
         changed = delta != 0
@@ -388,7 +393,11 @@ class _RegionStats:
         self.downs += down
         wrapped = delta < -128  # 255 -> 0 style roll-over
         self.wraps += wrapped
-        self.big_falls += down & ~wrapped & (delta < -1)
+        big_fall = down & ~wrapped & (delta < -1)
+        self.big_falls += big_fall
+        # A count lost one at a time, at most one a frame, can have fallen this far
+        # between the two looks (T-1105).
+        self.look_falls += big_fall & (delta >= -frames)
         self.top_rises += up & (values >= self.maximum)
         self.unit_steps += (delta == 1) | (delta == -255)  # +1, a roll-over counted as +1
         carry = np.zeros(self.size, dtype=bool)
@@ -430,6 +439,7 @@ class _RegionStats:
             self.small_hops[offsets].tolist(),
             self.unit_hops[offsets].tolist(),
             self.big_falls[offsets].tolist(),
+            self.look_falls[offsets].tolist(),
             self.top_rises[offsets].tolist(),
             self.last_hop[offsets].tolist(),
             self.same_hops[offsets].tolist(),
@@ -456,6 +466,7 @@ class _RegionStats:
                 small_hops=small_hops,
                 unit_hops=unit_hops,
                 big_falls=big_falls,
+                look_falls=look_falls,
                 top_rises=top_rises,
                 last_hop=last_hop,
                 same_hops=same_hops,
@@ -478,6 +489,7 @@ class _RegionStats:
                 small_hops,
                 unit_hops,
                 big_falls,
+                look_falls,
                 top_rises,
                 last_hop,
                 same_hops,
@@ -505,6 +517,7 @@ class _RegionStats:
             small_hops=int(self.small_hops[offset]),
             unit_hops=int(self.unit_hops[offset]),
             big_falls=int(self.big_falls[offset]),
+            look_falls=int(self.look_falls[offset]),
             top_rises=int(self.top_rises[offset]),
             last_hop=int(self.last_hop[offset]),
             same_hops=int(self.same_hops[offset]),
@@ -583,8 +596,13 @@ class ChangeTracker:
         """
         self._jump_expected = self._previous is not None
 
-    def observe(self, snapshot: MemorySnapshot) -> SnapshotDiff | None:
-        """Feed the next snapshot; returns the diff from the previous one, if any."""
+    def observe(self, snapshot: MemorySnapshot, *, frames: int = 1) -> SnapshotDiff | None:
+        """Feed the next snapshot; returns the diff from the previous one, if any.
+
+        ``frames`` says how many frames the game ran since the snapshot before
+        (T-1105): a look is as long as the caller says, one frame where it says
+        nothing. The frame a snapshot carries is its label and is not read here.
+        """
         if not isinstance(snapshot, MemorySnapshot):
             raise ConfigurationError("ChangeTracker.observe needs a MemorySnapshot.")
         self._observed += 1
@@ -607,7 +625,7 @@ class ChangeTracker:
                 self._regions[name].move_on(data)
         else:
             for name, data in snapshot.regions.items():
-                self._regions[name].count(data)
+                self._regions[name].count(data, frames)
         self._previous = snapshot
         return diff
 
