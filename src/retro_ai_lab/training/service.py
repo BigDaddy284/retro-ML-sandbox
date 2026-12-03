@@ -164,6 +164,11 @@ def way_slot(game_id: str) -> str:
 BACK_SLOTS = ("back0", "back1", "back2", "back3", "back4", "back5")
 WAYS_PER_GO = 3  # searches a go may make
 WAY_SECONDS = 15.0  # the longest a search may hold a step up, on any machine
+# Times a go may go back by the life count alone, where the AI is not sure which
+# thing on the screen is itself (T-1099). Such a search is two dozen short plays at
+# the most, so a go may make many: on the real game it was tried on, a go lost a
+# life twenty times and kept eighteen of them.
+KEEPS_PER_GO = 30
 GIVE_UP_AFTER = 8  # searches in a row for nothing before it stops going back in a game
 # Steps a go may be paid nothing before it presses on with its best-paid button, where
 # it goes back (T-1011): one short of the unchanged steps that end a go as stuck.
@@ -248,6 +253,7 @@ class TrainingService:
         stand_after: int = STAND_AFTER,
         look_ahead: bool = False,
         ways: WayStore | None = None,
+        keeps_per_go: int = 0,
     ) -> None:
         _check_algorithm(algorithm)
         if not isinstance(remember, bool):
@@ -256,6 +262,8 @@ class TrainingService:
             raise ConfigurationError("look_ahead must be True or False.")
         if isinstance(ways_per_go, bool) or not isinstance(ways_per_go, int) or ways_per_go < 0:
             raise ConfigurationError("ways_per_go must be a whole number, 0 or more.")
+        if isinstance(keeps_per_go, bool) or not isinstance(keeps_per_go, int) or keeps_per_go < 0:
+            raise ConfigurationError("keeps_per_go must be a whole number, 0 or more.")
         if isinstance(stand_after, bool) or not isinstance(stand_after, int) or stand_after < 0:
             raise ConfigurationError("stand_after must be a whole number, 0 or more.")
         if way_seconds is not None and (
@@ -292,6 +300,9 @@ class TrainingService:
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052).
         # The app asks for it; a service made without saying so trains as before.
         self._look_ahead = look_ahead
+        # Going back by the life count alone where the AI has not found itself on the
+        # screen (T-1099). The app asks for it too; without, a service trains as before.
+        self._keeps_per_go = keeps_per_go
         self._can_save = False  # the console has save states
         self._back_said = False  # the log has said the AI will go back, for this game
         # The best go played from the spot goes start from (T-1015): one for the
@@ -541,6 +552,12 @@ class TrainingService:
         """Whether a go that can go back looks ahead when a thing of a kind that has
         cost a life comes near (T-1052): what the service was made with."""
         return self._look_ahead
+
+    @property
+    def keeps_per_go(self) -> int:
+        """Times a go that can go back may do so by the life count alone, while it has
+        no watch of the screen (T-1099): what the service was made with; 0 never."""
+        return self._keeps_per_go
 
     @property
     def remembered(self) -> int:
@@ -1434,6 +1451,15 @@ class TrainingService:
                         "where that would cost a life it goes back and looks for the way "
                         "past before the life is lost."
                     )
+                if self._keeps_per_go:
+                    log.info(
+                        "All of that takes an AI that is sure which thing on the screen is "
+                        "itself. Until it is, it still goes back after a life lost, up to "
+                        "%d time%s a go: it plays other moves from a little before until "
+                        "the life is kept, which needs only the life count.",
+                        self._keeps_per_go,
+                        "" if self._keeps_per_go == 1 else "s",
+                    )
             self._runner = EpisodeRunner(
                 self._connection,
                 self._observation,
@@ -1453,6 +1479,7 @@ class TrainingService:
                 moments=Moments(BACK_SLOTS) if goes_back else None,
                 route=self._route if goes_back and self._remember else None,
                 ways_per_go=self._ways_per_go if goes_back else 0,
+                keeps_per_go=self._keeps_per_go if goes_back else 0,
                 way_seconds=self._way_seconds,
                 way_clock=self._way_clock,
                 give_up_after=GIVE_UP_AFTER,
@@ -2066,6 +2093,7 @@ __all__ = [
     "CHECKPOINT_SLOT",
     "GIVE_UP_AFTER",
     "IDENTICAL_GO_STEPS",
+    "KEEPS_PER_GO",
     "PRESS_AFTER",
     "RESET_SUSPECT_GOES",
     "RESET_SUSPECT_STEPS",

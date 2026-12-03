@@ -143,6 +143,20 @@ class Moments:
                 return moment, tuple(self._moves[moment.step - self._kept[0].step :])
         return None
 
+    def all_before_loss(self) -> tuple[tuple[Moment, tuple[int, ...]], ...]:
+        """Every moment a life lost now could be gone back to, each with the moves made
+        since it, the newest first (T-1099): :meth:`before_loss` is the first of them.
+
+        A game may take longer over a life than the newest of them lies back, and
+        then nothing done from it can keep the life: an older one may still.
+        """
+        first = self._kept[0].step if self._kept else 0
+        return tuple(
+            (moment, tuple(self._moves[moment.step - first :]))
+            for moment in reversed(self._kept)
+            if self._steps - moment.step >= self._lead
+        )
+
     def since(self, step: int) -> tuple[Moment, tuple[int, ...]] | None:
         """The moment to go back to for something that began at ``step`` of the story,
         and the moves made since it (T-1018).
