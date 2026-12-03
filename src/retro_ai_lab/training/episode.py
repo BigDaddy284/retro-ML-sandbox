@@ -1438,9 +1438,11 @@ class EpisodeRunner:
         """Queue the way remembered from this go's start, if there is one (T-1014).
 
         Only a go put back to the checkpoint starts where the way starts, and a way is
-        remembered where the AI can go back, which takes its look at the screen: any
-        other go plays and remembers nothing. The moves are played through the ordinary
-        step, like a way found by going back, without asking the learner.
+        remembered where the AI can go back: by its look at the screen, or by the life
+        count alone where it has none (T-1103; such a go went back since T-1099 and
+        began from nothing every time). Any other go plays and remembers nothing. The
+        moves are played through the ordinary step, like a way found by going back,
+        without asking the learner.
         """
         self._route_left = self._remembered = self._from_memory = 0
         self._way_left = 0
@@ -1449,7 +1451,8 @@ class EpisodeRunner:
             return
         self._rows_gone()  # a row that went between goes: before the way is played
         start = None
-        if self._restored and self._watch is not None and self._harness is not None:
+        can_go_back = self._watch is not None or self._keeps_per_go > 0
+        if self._restored and can_go_back and self._harness is not None:
             start = (self._harness.slot, self._harness.taken)
         had = len(route.moves)
         moves = route.begin(start)
