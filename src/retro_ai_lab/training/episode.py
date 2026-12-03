@@ -849,6 +849,7 @@ class EpisodeRunner:
         self._keeps_missed = 0  # of them, in a row, that kept no life
         self._keeps = 0  # such searches made by this runner: each makes tries of its own
         self._keeping = False  # the way being played is one such a search found
+        self._start_listens = False  # the game listens where the goes start (T-1100)
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
@@ -975,6 +976,13 @@ class EpisodeRunner:
     @property
     def unstick_buttons(self) -> tuple[str, ...]:
         return self._unstick_buttons
+
+    def set_start_listens(self, listens: bool) -> None:
+        """Whether the game has been asked at the spot the goes start from and its
+        buttons matter there (T-1100). Then a go in which nothing the AI sees has
+        changed since its first step is not on a dead screen: the AI sees too little
+        yet, and the go plays on."""
+        self._start_listens = bool(listens)
 
     def set_unstick_buttons(self, buttons: tuple[str, ...]) -> None:
         """The button(s) to press when a screen stops changing (found by experiment)."""
@@ -1473,6 +1481,8 @@ class EpisodeRunner:
         # no way out. Press the wake button the service found, if it has one; with
         # none known the go ends "stuck" and the service goes looking for it (T-844).
         stuck = self._unstick_after is not None and self._same_state >= self._unstick_after
+        if stuck and self._start_listens and self._same_state >= self._steps:
+            stuck = False  # nothing seen has changed yet, at a start that listens (T-1100)
         if stuck and not self._forced and self._life_going(self._same_state):
             # The game's pause over a life already lost (T-1066): no dead screen and no
             # standstill. The go carries on, and the search follows the loss.

@@ -304,6 +304,13 @@ screen. The AI first checks whether its buttons change anything in the game.
 It holds them one after another and looks at where the game ends up; where
 that changes nothing (left then right can put a player back exactly where it
 stood), it asks each button by itself before it decides.
+A go can also look as if the game were ignoring the AI when it is not: early
+on the AI knows nothing of the game and so sees nothing change, and two goes
+that lose a life at once look alike. So before it presses anything to wake the
+game, it goes back to the spot the goes start from and asks the game there
+(T-1100). If its buttons do something there, nothing is pressed and the goes
+keep starting where you had the game. The log says so: "Asked at the spot the
+goes start from, the game does listen there".
 If the game ignores it (a demo is playing, or the game is over), it tries
 every button on the controller, one at a time, until it finds the one that
 gets the game going (pressing a button again, a few times at most, when a press

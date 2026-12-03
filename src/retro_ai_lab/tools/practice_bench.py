@@ -464,6 +464,7 @@ def run(
             # And with it, since T-1099, for going back by the life count alone while
             # the AI has not found itself on the screen.
             keeps_per_go=KEEPS_PER_GO if look_ahead else 0,
+            ask_before_waking=look_ahead,  # and, since T-1100, not to wake a start that listens
         )
         training.set_algorithm(algorithm)
         connection.connect("fake", game="hopper", seed=seed)

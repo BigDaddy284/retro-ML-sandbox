@@ -497,6 +497,7 @@ def run(
             look_ahead=True,
             ways=WayStore(data / "ways"),
             keeps_per_go=KEEPS_PER_GO,  # as the app (T-1099)
+            ask_before_waking=True,  # as the app (T-1100)
             seed=seed,
         )
         connection.connect(CoreAdapter.name, core=core, game=game)
