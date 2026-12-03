@@ -52,12 +52,24 @@ LIVES_SAMPLES = 100  # a "lives" byte is judged on how often it changes after th
 BIG_FALLS = 2  # falls by more than one before a byte is no life count (T-1097)
 ONE_IN = 10  # and more than one such fall in this many: fewer are the game's own doing
 FALLS_BY_MORE = "falls-by-more"  # the reason, and the evidence kind
+SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (T-1101)
 
 
 def falls_by_more(st: ByteStats) -> bool:
     """Lives are lost one at a time (T-1097): a byte that has fallen by more than
     one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count."""
     return st.big_falls >= BIG_FALLS and st.big_falls * ONE_IN > st.downs
+
+
+def next_to_each_other(st: ByteStats) -> bool:
+    """Do the values this byte has shown lie next to each other, none left out?
+
+    A count lost and gained one at a time has been at every value between its
+    lowest and its highest (T-1101). A byte that reads 0, 1 and 255 has not: it is
+    a small number with a sign (a direction), and its step from 0 to 255 is one
+    below nothing, not a count put back to its top.
+    """
+    return bool(st.distinct) and max(st.distinct) - min(st.distinct) == len(st.distinct) - 1
 
 
 def lost_and_put_back(st: ByteStats) -> bool:
@@ -67,9 +79,38 @@ def lost_and_put_back(st: ByteStats) -> bool:
     that ends before the lives are gone, and a go put back to before a life went,
     take falls out of the sums and leave every new game's rise in them. A byte of
     two values says nothing either way (each rise of a switch is to its top), so
-    it takes three.
+    it takes three, and they lie next to each other (T-1101): from 0 "up" to 255
+    is no life count put back.
     """
-    return st.ups > 0 and st.top_rises == st.ups and st.big_falls == 0 and len(st.distinct) > 2
+    return (
+        st.ups > 0
+        and st.top_rises == st.ups
+        and st.big_falls == 0
+        and len(st.distinct) > 2
+        and next_to_each_other(st)
+    )
+
+
+def one_at_a_time(st: ByteStats) -> bool:
+    """Has this byte only ever moved by one, either way, and seldom?
+
+    That is a life count in a game that hands lives out (T-1101). An extra life is
+    one life, and a player who keeps their lives gains about as many as they lose,
+    so the sums of its ups and downs say nothing: the better the AI plays, the
+    more they speak against the count. What weaves about a middle (a lane, a
+    cursor, a gauge) moves by one as well, and every few steps; nobody gains or
+    loses a life oftener than once in a hundred steps and goes on gaining. A byte
+    of two values says nothing either way, so it takes three: two changes, and
+    with them two hundred steps at the least before anything is said. And the
+    values lie next to each other: a byte that reads 0, 1 and 255 has moved by one
+    each time as well, and is a small number with a sign (a direction), not a count.
+    """
+    return (
+        st.unit_hops == st.changes
+        and len(st.distinct) > 2
+        and next_to_each_other(st)
+        and st.changes <= SELDOM * st.samples
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +121,7 @@ class Candidate:
     kind: VariableKind
     evidence: tuple[Evidence, ...]
     changes: int = 0  # how many changes of the byte the verdict rests on (T-917)
+    by_one: bool = False  # the byte has fallen and is one_at_a_time: a count as lives are (T-1101)
 
     @property
     def weight(self) -> float:
@@ -171,11 +213,14 @@ def lives_bounce(st: ByteStats) -> bool:
 
     True when the byte has gone up at least ``BOUNCE_UPS`` times and down fewer
     than twice that often (T-864); such a byte is not a life count whatever it
-    looked like when first proposed.
+    looked like when first proposed. Two kinds of byte are spared the sums:
+    :func:`lost_and_put_back` and :func:`one_at_a_time`.
     """
     if st.ups < BOUNCE_UPS or st.downs >= 2 * st.ups:
         return False
-    return not lost_and_put_back(st)  # T-1097: the sums alone had the real one dropped
+    # The sums alone had the real one dropped: where goes ended early (T-1097), and
+    # where the game hands out lives to an AI that has stopped losing them (T-1101).
+    return not lost_and_put_back(st) and not one_at_a_time(st)
 
 
 def lives_busy(st: ByteStats) -> bool:
@@ -378,7 +423,8 @@ def find_candidates(
         if single is None:
             continue
         kind, evidence = single
-        out.append(Candidate(region, offset, Encoding.U8, kind, evidence, st.changes))
+        by_one = st.downs > 0 and one_at_a_time(st)
+        out.append(Candidate(region, offset, Encoding.U8, kind, evidence, st.changes, by_one))
         taken.add((region, offset))
     return tuple(out)
 
@@ -453,10 +499,12 @@ def rethink_candidates(
     review a guess the AI made itself takes the classifier's current kind when
     that differs, with the classifier's fresh evidence; evidence other findings
     attached (the input link, "played", the long look's) is kept and the old
-    kind's zero-weight doubts go. A person's word is never argued with: a
-    confirmed, named or person-rejected guess holds, as does one placed by a
-    person's "I just …" or by the restart finding, and a position the input
-    link found. A guess the AI dropped stays dropped while the classifier
+    kind's zero-weight doubts go. A life count that moves only by one, and
+    seldom, is not rethought when it stops being mostly down (T-1101): a game
+    that hands lives out to a player who keeps them. A person's word is never
+    argued with: a confirmed, named or person-rejected guess holds, as does one
+    placed by a person's "I just …" or by the restart finding, and a position
+    the input link found. A guess the AI dropped stays dropped while the classifier
     repeats the kind it dropped, and comes back as the other kind. The same
     kind for other reasons counts as another verdict (T-922): a position by
     the climbing rule and one by the mover rule share a kind, but only the
@@ -479,6 +527,16 @@ def rethink_candidates(
             continue
         if v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
             continue  # the same verdict for the same reasons: nothing to rethink
+        if (
+            v.kind is VariableKind.LIVES
+            and c.kind is not VariableKind.LIVES
+            and not v.rejected
+            and c.by_one
+        ):
+            # A life count the AI has stopped losing, in a game that hands lives out
+            # (T-1101): the classifier wants a life count mostly down, and a good
+            # player's is not. It stays what it was found as.
+            continue
         kept = tuple(e for e in v.evidence if e.kind not in CLASSIFIER_KINDS and e.weight > 0)
         changed.append(
             knowledge.update(
@@ -527,6 +585,7 @@ __all__ = [
     "MOVER",
     "NOISE_RATE",
     "RARE_RATE",
+    "SELDOM",
     "SMALL_HOP",
     "Candidate",
     "clock_top",
@@ -535,6 +594,8 @@ __all__ = [
     "lives_bounce",
     "lives_busy",
     "lives_doubt",
+    "next_to_each_other",
+    "one_at_a_time",
     "progress_doubt",
     "propose_candidates",
     "rethink_candidates",

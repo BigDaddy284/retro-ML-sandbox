@@ -289,6 +289,11 @@ Goes that end early hide lives lost, too, so the AI also looks at how a value
 moves: one only ever lost one at a time and put back to its top is kept as a
 life count however its ups and downs add up, and a "lives" guess that keeps
 falling by more than one at a time is dropped.
+A game that hands out extra lives makes a good player's life count go up as
+often as down. So a value that has only ever moved by one, either way, through
+values that lie next to each other, and changes at most once in a hundred
+steps is kept as a life count as well (T-1101); one that weaves up and down
+every few steps is not, and neither is one that reads 0, 1 and 255.
 If three goes running lose their first life at the same early step, the app
 checks whether the spot the goes start from loses it by itself (it runs the
 game from there holding nothing, then holding each of the AI's buttons in
