@@ -49,6 +49,27 @@ RARE_RATE = 0.1
 FEW_VALUES = 16
 BOUNCE_UPS = 4  # a "lives" byte restored this often is judged on its ups against its downs
 LIVES_SAMPLES = 100  # a "lives" byte is judged on how often it changes after this many steps
+BIG_FALLS = 2  # falls by more than one before a byte is no life count (T-1097)
+ONE_IN = 10  # and more than one such fall in this many: fewer are the game's own doing
+FALLS_BY_MORE = "falls-by-more"  # the reason, and the evidence kind
+
+
+def falls_by_more(st: ByteStats) -> bool:
+    """Lives are lost one at a time (T-1097): a byte that has fallen by more than
+    one ``BIG_FALLS`` times, and more than once in ``ONE_IN`` falls, is no life count."""
+    return st.big_falls >= BIG_FALLS and st.big_falls * ONE_IN > st.downs
+
+
+def lost_and_put_back(st: ByteStats) -> bool:
+    """Has this byte only ever been lost one at a time and put back to its top?
+
+    That is a life count whatever its ups come to against its downs (T-1097): a go
+    that ends before the lives are gone, and a go put back to before a life went,
+    take falls out of the sums and leave every new game's rise in them. A byte of
+    two values says nothing either way (each rise of a switch is to its top), so
+    it takes three.
+    """
+    return st.ups > 0 and st.top_rises == st.ups and st.big_falls == 0 and len(st.distinct) > 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +173,9 @@ def lives_bounce(st: ByteStats) -> bool:
     than twice that often (T-864); such a byte is not a life count whatever it
     looked like when first proposed.
     """
-    return st.ups >= BOUNCE_UPS and st.downs < 2 * st.ups
+    if st.ups < BOUNCE_UPS or st.downs >= 2 * st.ups:
+        return False
+    return not lost_and_put_back(st)  # T-1097: the sums alone had the real one dropped
 
 
 def lives_busy(st: ByteStats) -> bool:
@@ -180,6 +203,8 @@ def lives_doubt(st: ByteStats) -> str | None:
         return "busy"
     if lives_bounce(st):
         return "bounces"
+    if falls_by_more(st):
+        return FALLS_BY_MORE
     return None
 
 
@@ -251,7 +276,15 @@ def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]
             Evidence("two-values", "Only ever two different values.", 1.5),
             Evidence("rare", "Switches now and then.", 0.5),
         )
-    if st.downs > 0 and st.downs >= 2 * st.ups and values <= FEW_VALUES and rare:
+    if (
+        st.downs > 0
+        # Twice as often down as up, or (T-1097) only ever lost one at a time and put
+        # back to its top: goes that end early take falls out of the sums.
+        and (st.downs >= 2 * st.ups or (lost_and_put_back(st) and st.downs >= st.ups))
+        and values <= FEW_VALUES
+        and rare
+        and not falls_by_more(st)
+    ):
         return VariableKind.LIVES, (
             Evidence("mostly-down", "Nearly always goes down.", 1.5),
             Evidence("few-values", f"Only {values} different values seen.", 1.0),
@@ -483,8 +516,10 @@ def _covered_bytes(knowledge: Knowledge) -> set[tuple[str, int]]:
 
 
 __all__ = [
+    "BIG_FALLS",
     "BOUNCE_UPS",
     "CLASSIFIER_KINDS",
+    "FALLS_BY_MORE",
     "FEW_VALUES",
     "HELD_KINDS",
     "LIVES_SAMPLES",
