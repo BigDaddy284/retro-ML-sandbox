@@ -75,3 +75,5 @@ Skipping or disabling failing tests · `xfail` on a real failure · weakening as
 ## 7. Flaky tests
 
 A flaky test is a failing test. Fix the cause (usually timing, ordering or unseeded randomness). Use fixed seeds and injected clocks; never add retries to hide flakiness.
+
+A failure by chance is traced to what the chance decides before anything is rerun. T-1102: a UI test that trains unseeded, as the app does, failed about one run in twenty after T-1099 made goes longer; a tracing copy run 141 times showed the long look changing the kind of a taught, unconfirmed value in the runs with long goes. The trace found a real fault beside it (the long look changed confirmed guesses too), which was fixed. The test itself is not changed without the user's word.
