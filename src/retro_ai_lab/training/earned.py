@@ -28,6 +28,18 @@ were the play's. Twice, because a game already taking a life when the moment was
 saved takes it at the same step whatever is held: the life after it is the
 player's again. Where every play ends on the same screen the game was not
 listening, and that tells nothing.
+
+:func:`control_at_fall` asks whether the player could still play just before a value
+fell (T-1116). When a life is lost the game takes the controls away for a moment (the
+player falls, explodes, the screen fades) and gives them back when the next life
+starts; a clock, ammunition or an enemy's energy falls while the player still plays.
+From a save before the fall the AI's own moves are played again to ``CONTROL_BEFORE``
+steps before it, and the game is asked there the wake-up's own question: do the
+buttons change anything from here? Then on to the fall, and from there, holding
+nothing, the same question at each of ``CONTROL_AFTER`` steps after it, until the
+buttons work again. A game that takes the life sooner than ``CONTROL_BEFORE`` steps
+after the fatal touch was still listening when asked, and reads as one where the
+player still played: the question cannot tell that game's lives from its clocks.
 """
 
 from __future__ import annotations
@@ -41,6 +53,7 @@ from retro_ai_lab.core import Button, ConfigurationError, EmulatorError, StepRes
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.services.connection import ConnectionService
 from retro_ai_lab.understanding.knowledge import Variable, decode
+from retro_ai_lab.understanding.wakeup import inputs_matter
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,4 +306,131 @@ def fell_anyway(
     return Fall(True, len(space))
 
 
-__all__ = ["FALLS", "Fall", "Rise", "ends", "falls", "fell_anyway", "rose_anyway"]
+CONTROL_BEFORE = 8  # steps before a fall at which the game is asked
+CONTROL_AFTER = (8, 16, 32, 64, 128, 192)  # steps after it, until the buttons work again
+PLAYING = "playing"  # the buttons worked just before the fall
+DIED = "died"  # they did not, and came back after it: a life lost
+GAME_OVER_ANSWER = "game over"  # they did not, and did not come back
+
+
+@dataclass(frozen=True, slots=True)
+class Control:
+    """What the game said of the controls about a fall (T-1116)."""
+
+    before: bool  # the buttons changed something ``CONTROL_BEFORE`` steps before it
+    back_after: int | None  # where they did not: the steps after it they worked again
+
+    @property
+    def answer(self) -> str:
+        if self.before:
+            return PLAYING
+        return GAME_OVER_ANSWER if self.back_after is None else DIED
+
+
+def control_at_fall(
+    connection: ConnectionService,
+    slot: str,
+    moves: Sequence[int],
+    space: ActionSpace,
+    *,
+    frames_per_step: int,
+    buttons: Sequence[str],
+    seconds: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Control | None:
+    """Whether the player could still play just before a value fell (T-1116).
+
+    ``moves`` are the moves played from the save in ``slot`` up to and with the step
+    the value fell on. They are played again but the last ``CONTROL_BEFORE``, and
+    the game is asked there whether holding ``buttons`` changes anything
+    (:func:`retro_ai_lab.understanding.wakeup.inputs_matter`, which leaves the game
+    where it was); where it does, the player was still playing. Where it does not,
+    the rest of the moves are played, and then, holding nothing, the game is asked
+    again at each of ``CONTROL_AFTER`` steps after the fall, until it does.
+
+    None where the moves are fewer than ``CONTROL_BEFORE``, or where with
+    ``seconds`` that long has passed on ``clock`` before the answer is known (each
+    question is begun only within the time). The game is left wherever the last
+    question left it: putting it back is the caller's, and so is an emulator error.
+    """
+    if not slot or not isinstance(slot, str):
+        raise ConfigurationError("Asking about the controls needs the name of a save.")
+    if isinstance(moves, (str, bytes)) or not isinstance(moves, Sequence):
+        raise ConfigurationError("moves must be a list of the AI's moves.")
+    for move in moves:
+        if isinstance(move, bool) or not isinstance(move, int) or not 0 <= move < len(space):
+            raise ConfigurationError("Each move must be one of the action space's.")
+    if isinstance(frames_per_step, bool) or not isinstance(frames_per_step, int):
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if frames_per_step < 1:
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if isinstance(buttons, str) or not isinstance(buttons, Sequence) or not buttons:
+        raise ConfigurationError("Asking about the controls needs the buttons to try.")
+    if not all(isinstance(b, str) and b for b in buttons):
+        raise ConfigurationError("Buttons are named by their names.")
+    if seconds is not None and (
+        isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0
+    ):
+        raise ConfigurationError("The time asking about the controls may take must be above 0.")
+    if not callable(clock):
+        raise ConfigurationError("clock must give the time when called.")
+    known = {b.name: b for b in connection.call(lambda a: a.buttons())}
+    unknown = sorted(set(buttons) - known.keys())
+    if unknown:
+        raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
+    if len(moves) < CONTROL_BEFORE:
+        return None
+    began = clock()
+
+    def in_time() -> bool:
+        return seconds is None or clock() - began < seconds
+
+    held = [tuple(known[n] for n in sorted(names)) for names in space.presses(moves)]
+
+    def step(pressed: tuple[Button, ...]) -> StepResult:
+        return connection.call(lambda a: a.step(frames_per_step, pressed=pressed))
+
+    def play(pressed: Sequence[tuple[Button, ...]]) -> None:
+        for each in pressed:
+            step(each)
+
+    try:
+        if not in_time():
+            return None
+        connection.call(lambda a: a.load_state(slot))
+        play(held[: len(held) - CONTROL_BEFORE])
+        connection.call(lambda a: a.set_input(()))
+        if inputs_matter(connection, buttons):
+            return Control(True, None)
+        play(held[len(held) - CONTROL_BEFORE :])
+        connection.call(lambda a: a.set_input(()))
+        played = 0
+        for after in CONTROL_AFTER:
+            if not in_time():
+                return None
+            play([()] * (after - played))
+            played = after
+            if inputs_matter(connection, buttons):
+                return Control(False, after)
+        return Control(False, None)
+    finally:
+        with contextlib.suppress(EmulatorError):
+            connection.call(lambda a: a.set_input(()))
+
+
+__all__ = [
+    "CONTROL_AFTER",
+    "CONTROL_BEFORE",
+    "DIED",
+    "FALLS",
+    "GAME_OVER_ANSWER",
+    "PLAYING",
+    "Control",
+    "Fall",
+    "Rise",
+    "control_at_fall",
+    "ends",
+    "falls",
+    "fell_anyway",
+    "rose_anyway",
+]
