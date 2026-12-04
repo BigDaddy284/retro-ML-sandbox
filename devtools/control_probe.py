@@ -36,7 +36,7 @@ from pc_test import launch
 
 FRAMES = 4  # a step, as the app plays
 EVERY = 4  # steps between saves
-OFFSETS = (-16, -8, 8, 16, 32)  # steps from a fall at which control is asked about
+OFFSETS = (-16, -8, 8, 16, 32, 64, 128, 192)  # steps from a fall at which control is asked about
 FEW = 10  # at most this many values seen, for a byte that looks like a life count
 LIKELY = 15  # how many of the bytes that look most like a life count are asked about
 FALLS = 6  # falls asked about for each byte, at most
@@ -203,7 +203,7 @@ def main() -> int:
                     tally.setdefault(key, {})
                     tally[key][kind(got)] = tally[key].get(kind(got), 0) + 1
                     shown.setdefault(key, []).append(pattern(got))
-            for t in range(40, steps - 40, 53):
+            for t in range(40, steps - 200, 53):
                 got = [control(t + o) for o in OFFSETS]
                 ordinary[kind(got)] = ordinary.get(kind(got), 0) + 1
 
