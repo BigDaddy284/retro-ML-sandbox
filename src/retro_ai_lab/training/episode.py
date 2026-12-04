@@ -820,6 +820,7 @@ class EpisodeRunner:
         self._watched_setbacks = watched_setbacks  # the values a person penalises (T-964)
         self._deaths = deaths  # what the AI saw before it died (T-968)
         self._watched_last: frozenset[str] | None = None
+        self._deaths_from: tuple[int, frozenset[str]] | None = None  # T-1114
         self._watch = watch  # looks at the screen every few steps (T-976)
         self._look_every = look_every
         self._seen: Frame | None = None  # the screenshot of the step being settled
@@ -1515,6 +1516,7 @@ class EpisodeRunner:
             raise ConfigurationError("Call begin() before step().")
         if self._ended_by is not None:
             return False
+        self._follow_deaths()
         state = self._state
         from_route = False  # this step's move is one of the way it remembers
         # On a screen where nothing changes (game over, a menu) the learner's menu has
@@ -3233,10 +3235,27 @@ class EpisodeRunner:
         of lives running out was all that said so (T-1050), else "reset"."""
         return "game_over" if self._signals.over else "reset"
 
+    def _penalised(self) -> frozenset[str]:
+        return self._watched_setbacks() if self._watched_setbacks is not None else frozenset()
+
+    def _follow_deaths(self) -> None:
+        """Choose again what lives lost are counted on when the knowledge or the
+        person's penalties changed since the last choice (T-1114).
+
+        The rewards' "Losing a life" follows the AI's best guess the moment it
+        changes; a go that kept what it chose at its start was charged 16 lives
+        while it counted 2 (Batman on Boss's PC), and went on counting on a guess
+        dropped as a timer. Lives already counted stay counted.
+        """
+        knowledge = self._encoder.knowledge
+        if self._deaths_from != (knowledge.version, self._penalised()):
+            self._watch_deaths(knowledge)
+
     def _watch_deaths(self, knowledge: Knowledge) -> None:
         """Count this go's deaths on the values the person penalises, else the AI's best
         life and health guesses (T-940, T-964); the log names them when they change."""
-        asked = self._watched_setbacks() if self._watched_setbacks is not None else frozenset()
+        asked = self._penalised()
+        self._deaths_from = (knowledge.version, asked)
         yours = frozenset(i for i in asked if i in knowledge)
         if yours:
             ids = yours
