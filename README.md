@@ -621,6 +621,21 @@ It asks about one value six times at most; while the game ignores every button
 (a dying pause, a game-over screen) the plays tell nothing and nothing is
 counted.
 
+Some games act once a press. In Airstriker a shot is fired when fire goes down,
+so holding fire fires once and scores nothing; Kung Fu's punches and kicks are
+the same. Others want a button held: a jump that goes higher the longer it is
+held, a run button, an accelerator. So early in each go (after 60 steps) the AI
+asks the game, button by button: from where the game is, it holds the button
+for a few steps and, again, presses it once, standing still and walking each
+way, and compares what the game went through once both had let go. One press
+doing all that holding did, three times, makes that a button the AI presses
+again and again: down on one step, up on the next, for as long as it holds it.
+Holding doing more twice (a higher jump) keeps it held. A moment where one
+press does nothing at all (in the air, a pause) is not counted. The log says
+what the game answered ("a, holding does more; b, one press does it all") and
+when a button starts being pressed again and again. It needs save states and
+going back, and each button is asked about eight times at most.
+
 A brain that has lost lives at a spot can turn timid: it stops short and
 waits, loses nothing, and so never finds the way past. Where the AI can go
 back, it does not let that stand. When a go has been paid nothing for 24

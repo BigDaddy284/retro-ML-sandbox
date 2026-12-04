@@ -28,7 +28,7 @@ from retro_ai_lab.core import (
 )
 from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.core.worklog import app_work
-from retro_ai_lab.learning.actions import ActionSpace
+from retro_ai_lab.learning.actions import DIRECTIONS, ActionSpace
 from retro_ai_lab.learning.learner import Learner
 from retro_ai_lab.learning.picture import NO_MOVE, Sight, shrink
 from retro_ai_lab.learning.qlearning import Settings
@@ -50,6 +50,7 @@ from retro_ai_lab.services.rewards import (
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.earned import fell_anyway, rose_anyway
+from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import Route
@@ -102,6 +103,9 @@ KEEP_BACK = 3  # saved moments such a search tries from, the newest first
 # step it was asked on: room for the value to fall twice, as a clock does and a life
 # count need not. Three seconds at four frames a step.
 FALL_ON = 45
+# The step of a go on which it asks the game which buttons want pressing again and
+# again (T-1112): far enough in for the game to be in play, early in every go.
+HELD_AT = 60
 NOW_SLOT = "back_now"  # where the present is saved while a search plays its tries (T-1007)
 # Steps a search wants before the step a loss was settled at (T-1031): what going back
 # ``LEAD`` steps from the counter leaves on the practice game, where the fall and the
@@ -727,6 +731,7 @@ class EpisodeRunner:
         look_ahead: bool = False,
         fall_worth_asking: Callable[[str], bool] | None = None,
         fall_answered: Callable[[str, bool], None] | None = None,
+        holding: Holding | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -740,6 +745,8 @@ class EpisodeRunner:
             callable(fall_worth_asking) and callable(fall_answered)
         ):
             raise ConfigurationError("fall_worth_asking and fall_answered must be callable.")
+        if holding is not None and not isinstance(holding, Holding):
+            raise ConfigurationError("holding must be a Holding (or None).")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(look_ahead, bool):
@@ -849,6 +856,8 @@ class EpisodeRunner:
         # Whether a value a life was counted on fell whatever was played (T-1109).
         self._fall_worth_asking = fall_worth_asking
         self._fall_answered = fall_answered
+        # The game's answers about holding each button, counted (T-1112).
+        self._holding = holding
         # Searches in a row that found nothing, across goes; at give_up_after the
         # runner stops going back for good: in this game it only costs time (T-1009).
         self._give_up_after = give_up_after
@@ -1303,6 +1312,8 @@ class EpisodeRunner:
             self._harness.restore()
         self._encoder.refresh()
         self._watch_deaths(self._encoder.knowledge)
+        if self._holding is not None:
+            self._agent.space.tap(self._holding.tapped)  # what the game has said (T-1112)
         score = self._encoder.knowledge.best(VariableKind.SCORE)
         self._signals.watch_scores(frozenset({score.id}) if score is not None else frozenset())
         self._seen = None
@@ -1545,6 +1556,8 @@ class EpisodeRunner:
         else:
             if not self._keep_moment():
                 return False
+            if self._steps == HELD_AT and not self._ask_held():
+                return False
             back = self._times_back
             if not self._look_ahead():
                 return False
@@ -1572,7 +1585,9 @@ class EpisodeRunner:
             else:
                 with app_work.timed("step: choose"):
                     action = self._agent.choose(state)
-            names = self._agent.space.buttons_for(action)
+            # A button the game wants pressed again and again is let go on every
+            # other step of a move held on (T-1110).
+            names = self._agent.space.pressed(action, self._last_buttons)
         held = [self._buttons[n] for n in names]
         self._last_buttons = frozenset(names)
         self._last_action = action
@@ -1714,6 +1729,69 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
+        return True
+
+    def _ask_held(self) -> bool:
+        """Ask the game which buttons want pressing again and again (T-1112). False if
+        the link dropped.
+
+        Each of the controls' buttons (not the directions) still worth asking about
+        is asked about from where the game is (:func:`held`, T-1111), off the record,
+        and the game put back; the answers are counted, and the buttons the count
+        says are pressed again and again from now on (T-1110).
+        """
+        holding = self._holding
+        if holding is None:
+            return True
+        space = self._agent.space
+        held_by_moves = {n for action in space for n in action.buttons}
+        directions = [d for d in DIRECTIONS if d in held_by_moves]
+        asked = [b for b in sorted(held_by_moves - set(DIRECTIONS)) if holding.worth_asking(b)]
+        if not asked:
+            return True
+        said: dict[str, Held] = {}
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                for button in asked:
+                    answer = held(
+                        self._connection,
+                        NOW_SLOT,
+                        button,
+                        directions,
+                        frames_per_step=self._frames_per_step,
+                        reads=self._observation.snapshot_reads(),
+                        seconds=self._way_seconds,
+                        **self._clocked,
+                    )
+                    if answer is None:
+                        break
+                    holding.told(button, answer)
+                    said[button] = answer
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        if said:
+            log.info(
+                "The AI asked the game whether holding a button does more than pressing it "
+                "once: %s.",
+                "; ".join(f"{b}, {a.value}" for b, a in said.items()),
+            )
+        now = holding.tapped
+        if now != space.tapped:
+            space.tap(now)
+            if now:
+                log.info(
+                    "One press of %s did all that holding it did, time after time: from now "
+                    "on the AI presses %s again and again while it holds %s, as a game that "
+                    "fires once a press wants.",
+                    " and ".join(sorted(now)),
+                    "it" if len(now) == 1 else "them",
+                    "it" if len(now) == 1 else "them",
+                )
         return True
 
     def _ask_falls(self, fell: tuple[str, ...]) -> bool:
@@ -2948,6 +3026,8 @@ class EpisodeRunner:
             if isinstance(move, bool) or not isinstance(move, int) or not 0 <= move < size:
                 raise ConfigurationError(f"The controls have no move {move!r}.")
         self._connection.call(lambda a: a.load_state(moment.slot))
+        # From the moment as a try from it plays: nothing held before (T-1110).
+        self._last_buttons = frozenset()
         self._observation.expect_jump(back=True)  # nobody's event (T-1004)
         latest = self._observation.observe()
         snapshot = latest.snapshot if latest is not None else self._observation.latest
@@ -3306,6 +3386,7 @@ __all__ = [
     "DEFAULT_SETTLE_FRAMES",
     "ELSEWHERE",
     "FALL_ON",
+    "HELD_AT",
     "LOOKAHEAD_STEPS",
     "MOST_REST",
     "MOST_SOUGHT",

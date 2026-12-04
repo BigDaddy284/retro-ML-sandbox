@@ -5,6 +5,12 @@ every single button, and every direction + one other button combo (so a
 racer can steer while accelerating and a platformer can run and jump).
 Opposite directions are never pressed together, and pause/menu buttons
 are left out by default so the AI can't pause the game on itself.
+
+Some buttons a game wants pressed again and again: a shot is fired once a press,
+so holding fire fires once. The space can be told which (T-1110); a move that
+holds one of them then presses it on a step after one that did not and lets it
+go on the next. Which buttons is the game's to say, not the menu's: no move is
+added or taken away, and a brain saved with the space still fits it.
 """
 
 from __future__ import annotations
@@ -58,6 +64,8 @@ class ActionSpace:
         self._actions = tuple(items)
         self._by_buttons = {a.buttons: a for a in items}
         self._near: dict[int, tuple[int, ...]] = {}  # the moves one button away, as asked
+        self._buttons = frozenset(b for a in items for b in a.buttons)
+        self._tapped: frozenset[str] = frozenset()  # pressed again and again (T-1110)
 
     @classmethod
     def from_buttons(
@@ -99,6 +107,54 @@ class ActionSpace:
 
     def buttons_for(self, index: int) -> frozenset[str]:
         return self[index].buttons
+
+    # ------------------------------------------------- pressed again and again
+
+    @property
+    def tapped(self) -> frozenset[str]:
+        """The buttons pressed again and again rather than held (T-1110)."""
+        return self._tapped
+
+    def tap(self, buttons: Iterable[str]) -> None:
+        """From now on press these buttons again and again rather than hold them.
+
+        Replaces what was told before; buttons the moves never hold are refused.
+        It is not part of what makes two spaces the same, and is not written down:
+        it is the game's, found out afresh.
+        """
+        if isinstance(buttons, str):
+            raise ConfigurationError("Name the buttons one by one, not as one string.")
+        told = frozenset(buttons)
+        if not all(isinstance(b, str) for b in told):
+            raise ConfigurationError("Buttons are named by their names.")
+        unknown = sorted(told - self._buttons)
+        if unknown:
+            raise ConfigurationError(f"No move holds {unknown}.")
+        self._tapped = told
+
+    def pressed(self, index: int, before: Iterable[str] = ()) -> frozenset[str]:
+        """What move ``index`` holds on a step after one that held ``before``.
+
+        Its buttons, less those pressed again and again that ``before`` held: one of
+        them is pressed on a step after one that did not hold it and let go on the
+        next, for as long as the move is made.
+        """
+        buttons = self[index].buttons
+        if not self._tapped:
+            return buttons
+        if isinstance(before, str):
+            raise ConfigurationError("Name the buttons held before one by one.")
+        return buttons - (self._tapped & frozenset(before))
+
+    def presses(self, moves: Iterable[int]) -> list[frozenset[str]]:
+        """What each of ``moves`` holds, played one a step with nothing held before
+        the first: the same list presses the same wherever it is played from."""
+        out: list[frozenset[str]] = []
+        before: frozenset[str] = frozenset()
+        for move in moves:
+            before = self.pressed(move, before)
+            out.append(before)
+        return out
 
     def index_of(self, buttons: Iterable[str]) -> int:
         key = frozenset(buttons)

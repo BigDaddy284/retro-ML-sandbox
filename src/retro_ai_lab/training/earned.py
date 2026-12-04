@@ -72,8 +72,9 @@ def ends(
     """
     known = {b.name: b for b in connection.call(lambda a: a.buttons())}
     held = []
-    for move in moves:
-        names = space.buttons_for(move)  # refuses a move these controls don't have
+    # Pressed again and again where the game wants it so (T-1110); refuses a move
+    # these controls don't have.
+    for names in space.presses(moves):
         unknown = sorted(names - known.keys())
         if unknown:
             raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
@@ -194,8 +195,9 @@ def falls(
     """
     known = {b.name: b for b in connection.call(lambda a: a.buttons())}
     held = []
-    for move in moves:
-        names = space.buttons_for(move)  # refuses a move these controls don't have
+    # Pressed again and again where the game wants it so (T-1110); refuses a move
+    # these controls don't have.
+    for names in space.presses(moves):
         unknown = sorted(names - known.keys())
         if unknown:
             raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")

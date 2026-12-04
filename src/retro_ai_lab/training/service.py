@@ -72,6 +72,7 @@ from retro_ai_lab.training.episode import (
     EpisodeRunner,
     describe_earned,
 )
+from retro_ai_lab.training.held import Holding
 from retro_ai_lab.training.insights import (
     BehaviourChange,
     Experiment,
@@ -308,6 +309,7 @@ class TrainingService:
         # screen (T-1099). The app asks for it too; without, a service trains as before.
         self._keeps_per_go = keeps_per_go
         self._can_save = False  # the console has save states
+        self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         # Before anything is pressed to wake a game, it is asked whether it listens at
         # the spot the goes start from (T-1100). The app asks for it; without, a service
         # wakes the game as before, which tests of what its goes come to rely on.
@@ -1293,6 +1295,7 @@ class TrainingService:
         self._game_id = game_id_for(info.system, info.title, info.rom_hash)
         self._saves = 0
         space = ActionSpace.from_buttons(event.buttons)
+        self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._agent = self._new_agent(space)
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
@@ -1512,6 +1515,7 @@ class TrainingService:
                 fall_worth_asking=self._discovery.fall_worth_asking if goes_back else None,
                 fall_answered=self._discovery.fall_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
+                holding=self._holding if goes_back else None,
             )
             self._runner.set_start_listens(self._start_listens)
         self._busy = True
