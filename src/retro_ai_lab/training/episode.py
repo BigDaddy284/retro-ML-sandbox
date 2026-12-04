@@ -66,6 +66,20 @@ log = logging.getLogger(__name__)
 _Kept = TypeVar("_Kept", "_Sought", "_Past")
 
 
+def control_buttons(space: ActionSpace) -> tuple[str, ...]:
+    """The buttons the controls are asked about at a fall (T-1118): the directions
+    the moves hold, where there are two or more, else every button they hold.
+
+    The directions move the player in nearly every game and do nothing while a
+    life is being lost. A pad's other buttons may be read into memory whatever
+    the game is doing: on the real-game bench (Airstriker) the mode button changed
+    memory in every dying pause, and every fall read "still playing".
+    """
+    held = {n for action in space for n in action.buttons}
+    directions = tuple(d for d in DIRECTIONS if d in held)
+    return directions if len(directions) >= 2 else tuple(sorted(held))
+
+
 def _about(kept: Sequence[_Kept], where: tuple[int, tuple[int, int], int]) -> _Kept | None:
     """Of the places kept, the one about ``where``: in the same place of the go and as
     near as it says, the nearest (the one kept longer of two as near)."""
@@ -1847,7 +1861,7 @@ class EpisodeRunner:
         if len(trace) < CONTROL_BEFORE:
             return True  # the go is younger than that: nothing to ask from
         space = self._agent.space
-        buttons = tuple(sorted({n for action in space for n in action.buttons}))
+        buttons = control_buttons(space)
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
             with fast, app_work.timed("step: search"):

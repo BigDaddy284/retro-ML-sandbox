@@ -14,11 +14,12 @@ import pytest
 
 from retro_ai_lab.core import ConfigurationError, EmulatorError
 from retro_ai_lab.core.events import EventBus
+from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.services.discovery import DiscoveryUpdated
 from retro_ai_lab.training import episode
 from retro_ai_lab.training import service as module
 from retro_ai_lab.training.earned import CONTROL_BEFORE, Control
-from retro_ai_lab.training.episode import NOW_SLOT, EpisodeRunner, EpisodeSignals
+from retro_ai_lab.training.episode import NOW_SLOT, EpisodeRunner, EpisodeSignals, control_buttons
 from retro_ai_lab.training.moments import EVERY, Moments
 from retro_ai_lab.training.records import Mode
 from retro_ai_lab.understanding.events import EventKind
@@ -140,9 +141,7 @@ def test_the_runner_asks_at_a_life_lost(
     assert call["slot"] == SIX[1]
     assert call["moves"] == (right,) * (DIED_AT - EVERY)
     assert call["frames_per_step"] == FRAMES and call["seconds"] == SECONDS
-    buttons = call["buttons"]
-    assert isinstance(buttons, tuple) and "right" in buttons
-    assert set(buttons) == {n for move in lab.space for n in move.buttons}
+    assert call["buttons"] == control_buttons(lab.space) == ("up", "down", "left", "right")
     assert lives.id in keeper.asked
     assert keeper.told == [(lives.id, False, 8)]
     # Before the search for a way past, and with the game as it was when it was asked.
@@ -263,6 +262,20 @@ def test_no_answer_tells_nothing_and_a_dropped_link_ends_the_go(
     assert not r.step()
     assert not r.signals.listening
     assert r.finish().ended_by == "disconnected"
+
+
+def test_the_buttons_asked_about() -> None:
+    """The directions where the moves hold two or more; else every button they hold.
+    A pad's other buttons may change memory whatever the game is doing (the mode
+    button on the real-game bench did, in every dying pause)."""
+    pad = ActionSpace.from_buttons(["a", "b", "mode", "up", "down", "left", "right", "start"])
+    assert control_buttons(pad) == ("up", "down", "left", "right")
+    assert control_buttons(ActionSpace.from_buttons(["a", "b", "left", "right"])) == (
+        "left",
+        "right",
+    )
+    assert control_buttons(ActionSpace.from_buttons(["a", "b", "left"])) == ("a", "b", "left")
+    assert control_buttons(ActionSpace.from_buttons(["fire", "jump"])) == ("fire", "jump")
 
 
 def test_misuse_is_refused(lab: Lab) -> None:
