@@ -81,11 +81,23 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, float, float, str, int]:
         not v.confirmed,
         lives and any(e.kind == INPUT_LINKED for e in v.evidence),
         -v.confidence.value,
-        -sum(e.weight for e in v.evidence),
+        -_rank_weight(v, lives),
         (float("inf") if moved is None else moved) if lives else 0.0,
         v.region,
         v.offset,
     )
+
+
+def _rank_weight(v: Variable, lives: bool) -> float:
+    """The evidence weight a guess is seated by. For a lives guess "moved while the
+    AI played" counts once however many goes it moved in (T-1115): a clock moves in
+    every go, a life count only in the goes a life is lost, so counting the goes put
+    Batman's title clock above its life count; how often it moved is the next order."""
+    if not lives:
+        return sum(e.weight for e in v.evidence)
+    played = [e.weight for e in v.evidence if e.kind == PLAYED]
+    rest = sum(e.weight for e in v.evidence if e.kind != PLAYED)
+    return rest + (max(played) if played else 0.0)
 
 
 PLAYED = "played"  # evidence: the byte moved a few times in a go the AI played (T-870)

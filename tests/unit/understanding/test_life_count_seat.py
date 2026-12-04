@@ -80,16 +80,35 @@ def test_the_count_that_moved_least_takes_the_seat(order: tuple[int, ...]) -> No
     k = Knowledge("kung fu")
     for offset in order:
         k.propose("ram", offset, kind=LIVES, evidence=[*sorter(), *KUNG_FU[offset]])
-    # One credited for a single go weighs less, however little it moved; one that
-    # weighs as much but was never seen to move while the AI played comes after.
-    k.propose("ram", 63, kind=LIVES, evidence=[*sorter(), *played((1, 596))])
-    k.propose("ram", 7, kind=LIVES, evidence=[*sorter(), Evidence("test", "Planted.", 1.5)])
+    # T-1115: moving in more goes is no more a life count's mark (a clock moves in every
+    # go): one credited for a single go (as the PC's ram[63]) stands with the rest and
+    # goes by how often it moved; one that weighs as much but was never seen to move
+    # while the AI played comes after them all.
+    k.propose("ram", 63, kind=LIVES, evidence=[*sorter(), *played((14, 596))])
+    k.propose("ram", 7, kind=LIVES, evidence=[*sorter(), Evidence("test", "Planted.", 0.5)])
     assert len({sum(e.weight for e in v.evidence) for v in k.by_kind(LIVES)}) == 2
     assert at(k.best(LIVES)) == ("ram", 92)
     assert at(lives_seat(k)) == at(lives_seat(k, offered=True)) == ("ram", 92)
-    # The rest follow by how often they moved; the lighter one comes last.
+    # The rest follow by how often they moved; the one never seen to move comes last.
     ranked = sorted(k.by_kind(LIVES), key=belief_rank)
-    assert [v.offset for v in ranked] == [92, 913, 55, 914, 7, 63]
+    assert [v.offset for v in ranked] == [92, 913, 63, 55, 914, 7]
+
+
+def test_a_clock_that_moves_every_go_comes_after() -> None:
+    """T-1115, Batman on Boss's PC (4 Dec): the title clock ram[1607] moved in three
+    goes, a few times a minute; wram[7361] in two, once each. The clock took the seat
+    on its third "played" line, and counted 17 lives in one go."""
+    k = Knowledge("batman")
+    clock = k.propose(
+        "ram", 1607, kind=LIVES, evidence=[*sorter(), *played((24, 595), (24, 632), (2, 603))]
+    )
+    count = k.propose("wram", 7361, kind=LIVES, evidence=[*sorter(), *played((1, 595), (1, 632))])
+    assert sum(e.weight for e in clock.evidence) > sum(e.weight for e in count.evidence)
+    assert at(k.best(LIVES)) == at(lives_seat(k)) == at(lives_seat(k, offered=True))
+    assert at(k.best(LIVES)) == ("wram", 7361)
+    # Other evidence still counts in full: a guess restarts or a person point to.
+    k.support(clock.id, Evidence("restarts", "Went down by one before each restart.", 9.0))
+    assert at(k.best(LIVES)) == ("ram", 1607)
 
 
 def smash() -> tuple[Knowledge, dict[int, Variable]]:
@@ -156,6 +175,17 @@ def test_other_kinds_keep_their_order() -> None:
         "ram", 31, kind=VariableKind.PROGRESS, evidence=[Evidence("t", "", 3.0), *played((1, 600))]
     )
     assert at(k.best(VariableKind.PROGRESS)) == ("ram", 30)
+    # And for anything but a life count each go it moved in counts (T-1115).
+    k.propose(
+        "ram",
+        32,
+        kind=VariableKind.PROGRESS,
+        evidence=[Evidence("t", "", 3.0), *played((5, 600), (5, 600), (5, 600))],
+    )
+    k.propose(
+        "ram", 33, kind=VariableKind.PROGRESS, evidence=[Evidence("t", "", 3.6), *played((1, 600))]
+    )
+    assert at(k.best(VariableKind.PROGRESS)) == ("ram", 32)
     # Health a button moves keeps its place too: only a life count is never moved so.
     k.propose(
         "ram", 40, kind=VariableKind.HEALTH, evidence=[Evidence("t", "", 3.0), linked("A", 1.0)]
