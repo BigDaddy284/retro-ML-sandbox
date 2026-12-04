@@ -12,6 +12,7 @@ DESIGN.md §3.5 and §3.6 drive the shape of this module:
 
 from __future__ import annotations
 
+import re
 import threading
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
@@ -57,20 +58,58 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 )
 
 
-def belief_rank(v: Variable) -> tuple[bool, int, float, str, int]:
+def belief_rank(v: Variable) -> tuple[bool, bool, int, float, float, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
-    address. :meth:`Knowledge.believed` seats guesses in this order and the
-    state encoder fills the brain's slots in it.
+    address. :meth:`Knowledge.believed` seats guesses in this order, the state
+    encoder fills the brain's slots in it, and :meth:`Knowledge.best` is the first
+    of a kind in it (T-1113).
+
+    A life count is lost by play, not by holding a button: a lives guess that
+    changes when a button is held (a shot count, a fire button's timer) comes after
+    every lives guess that does not, whatever its confidence (T-1113: on Boss's PC
+    the fire button's bytes outranked Smash T.V.'s life count). Among lives guesses
+    otherwise alike, the one that moved the fewest times a step while the AI played
+    comes first, one never seen to move last: a life goes a few times a go, the
+    timers and hit counters that look like one move more (Kung Fu's count moved
+    once or twice a go, the guess that took its seat three to five times).
     """
+    lives = v.kind is VariableKind.LIVES
+    moved = played_rate(v) if lives else None
     return (
         not v.confirmed,
+        lives and any(e.kind == INPUT_LINKED for e in v.evidence),
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
+        (float("inf") if moved is None else moved) if lives else 0.0,
         v.region,
         v.offset,
     )
+
+
+PLAYED = "played"  # evidence: the byte moved a few times in a go the AI played (T-870)
+_PLAYED_LINE = re.compile(r"Moved (\d+) times in a go of (\d+) steps\.")
+
+
+def played_words(moved: int, steps: int) -> str:
+    """The words of a "played" line: how often the byte moved in a go of how many steps."""
+    return f"Moved {moved} times in a go of {steps} steps."
+
+
+def played_rate(v: Variable) -> float | None:
+    """How often the guess moved a step in the goes it was credited for (T-1113);
+    None if it never was. Only "played" lines in their own words are read."""
+    moved = steps = 0
+    for e in v.evidence:
+        if e.kind != PLAYED:
+            continue
+        line = _PLAYED_LINE.fullmatch(e.detail)
+        if line is None:
+            continue
+        moved += int(line.group(1))
+        steps += int(line.group(2))
+    return moved / steps if steps else None
 
 
 def confidence_from_evidence(weights: Iterable[float]) -> Confidence:
@@ -660,13 +699,13 @@ class Knowledge:
             return tuple(v for v in self._variables.values() if v.kind is kind and not v.rejected)
 
     def best(self, kind: VariableKind) -> Variable | None:
-        """The most trusted non-rejected variable of a kind."""
+        """The most trusted non-rejected variable of a kind: the first in the order the
+        seats are given in (:func:`belief_rank`), so what a go counts lives on and what
+        the rewards penalise are the same value (T-1113)."""
         candidates = self.by_kind(kind)
         if not candidates:
             return None
-        return max(
-            candidates, key=lambda v: (v.confidence.value, sum(e.weight for e in v.evidence))
-        )
+        return min(candidates, key=belief_rank)
 
     def confident(self, at_least: Confidence = Confidence.MEDIUM) -> tuple[Variable, ...]:
         with self._lock:
@@ -1048,6 +1087,7 @@ __all__ = [
     "MOVING_WORD",
     "OFFERED_MANY",
     "OFFERED_PER_KIND",
+    "PLAYED",
     "ROLE_WORDS",
     "SCHEMA_VERSION",
     "THRESHOLDS",
@@ -1064,5 +1104,7 @@ __all__ = [
     "decode",
     "is_mover",
     "plain_names",
+    "played_rate",
+    "played_words",
     "rejected_by_ai",
 ]
