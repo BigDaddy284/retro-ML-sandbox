@@ -1572,7 +1572,9 @@ class EpisodeRunner:
             else:
                 with app_work.timed("step: choose"):
                     action = self._agent.choose(state)
-            names = self._agent.space.buttons_for(action)
+            # A button the game wants pressed again and again is let go on every
+            # other step of a move held on (T-1110).
+            names = self._agent.space.pressed(action, self._last_buttons)
         held = [self._buttons[n] for n in names]
         self._last_buttons = frozenset(names)
         self._last_action = action
@@ -2948,6 +2950,8 @@ class EpisodeRunner:
             if isinstance(move, bool) or not isinstance(move, int) or not 0 <= move < size:
                 raise ConfigurationError(f"The controls have no move {move!r}.")
         self._connection.call(lambda a: a.load_state(moment.slot))
+        # From the moment as a try from it plays: nothing held before (T-1110).
+        self._last_buttons = frozenset()
         self._observation.expect_jump(back=True)  # nobody's event (T-1004)
         latest = self._observation.observe()
         snapshot = latest.snapshot if latest is not None else self._observation.latest
