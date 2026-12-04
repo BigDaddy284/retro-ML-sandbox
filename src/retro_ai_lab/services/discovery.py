@@ -54,6 +54,7 @@ from retro_ai_lab.understanding.events import (
 )
 from retro_ai_lab.understanding.knowledge import (
     AI,
+    PLAYED,
     Confidence,
     Encoding,
     Evidence,
@@ -61,6 +62,7 @@ from retro_ai_lab.understanding.knowledge import (
     Relationship,
     Variable,
     VariableKind,
+    played_words,
 )
 from retro_ai_lab.understanding.linking import InputLinks, apply_input_links, find_input_links
 from retro_ai_lab.understanding.longlook import LongLook
@@ -120,7 +122,6 @@ NOT_LIVES = frozenset({BOUNCES, BUSY, AT_LOSS, ON_ITS_OWN, FALLS_BY_MORE, FALLS_
 ONE_PER_GAME = frozenset({VariableKind.LIVES, VariableKind.HEALTH, VariableKind.SCORE})
 # Kinds re-checked at every review against the byte's fresh statistics (T-864 to T-866, T-869):
 # the doubt function says why the byte is not that kind, the words name the kind.
-PLAYED = "played"  # evidence kind: the byte moved during a go, so it is worth a seat (T-870)
 PLAYED_WEIGHT = 0.5
 PLAYED_GOES = 3  # credit per go, this many goes at most (T-871)
 KIND_DOUBTS: dict[VariableKind, tuple[Callable[[ByteStats], str | None], str]] = {
@@ -772,7 +773,7 @@ class DiscoveryService:
                             v.id,
                             Evidence(
                                 PLAYED,
-                                f"Moved {moved} times in a go of {steps} steps.",
+                                played_words(moved, steps),
                                 PLAYED_WEIGHT,
                                 frame,
                             ),
