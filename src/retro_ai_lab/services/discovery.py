@@ -54,7 +54,10 @@ from retro_ai_lab.understanding.events import (
 )
 from retro_ai_lab.understanding.knowledge import (
     AI,
+    LOST_CONTROL,
     PLAYED,
+    PLAYED_ON,
+    PLAYED_ON_WORDS,
     Confidence,
     Encoding,
     Evidence,
@@ -62,6 +65,7 @@ from retro_ai_lab.understanding.knowledge import (
     Relationship,
     Variable,
     VariableKind,
+    lost_control_words,
     played_words,
 )
 from retro_ai_lab.understanding.linking import InputLinks, apply_input_links, find_input_links
@@ -124,6 +128,7 @@ ONE_PER_GAME = frozenset({VariableKind.LIVES, VariableKind.HEALTH, VariableKind.
 # the doubt function says why the byte is not that kind, the words name the kind.
 PLAYED_WEIGHT = 0.5
 PLAYED_GOES = 3  # credit per go, this many goes at most (T-871)
+CONTROL_ASKS = 6  # answers about the controls at one lives guess's falls, at most (T-1117)
 KIND_DOUBTS: dict[VariableKind, tuple[Callable[[ByteStats], str | None], str]] = {
     VariableKind.LIVES: (lives_doubt, "a life count"),
     VariableKind.PROGRESS: (progress_doubt, "progress"),
@@ -267,6 +272,7 @@ class DiscoveryService:
         self._aftermath = Aftermath()  # T-997; a new one with each knowledge
         self._unearned = Unearned()  # T-1035; likewise
         self._unlost = Unearned()  # T-1108: the answers about falls; likewise
+        self._game_overs: dict[str, int] = {}  # T-1117: answers that were the game over
         self._finder: RelationshipFinder | None = None
         self._events = EventLog()
         # Snapshots arrive from the play clock's worker and from the GUI thread
@@ -569,6 +575,79 @@ class DiscoveryService:
             k = self._require()
             k.get(var_id)  # refuses a value that is not in the knowledge
             self._unlost.note(var_id, anyway)
+
+    def control_worth_asking(self, var_id: str) -> bool:
+        """Whether the game should be asked if the player could still play when this
+        value fell (T-1117).
+
+        Only of what the AI reads as lives, in the knowledge, neither set aside nor
+        confirmed (a person's word comes first whatever the game says), and only
+        until ``CONTROL_ASKS`` answers are in: the lines the guess already holds,
+        from this game or one played before, and the game overs of this one.
+        """
+        with self._lock:
+            k = self._knowledge
+            if k is None or not isinstance(var_id, str) or var_id not in k:
+                return False
+            v = k.get(var_id)
+            if v.rejected or v.confirmed or v.kind is not VariableKind.LIVES:
+                return False
+            lines = sum(e.kind in (LOST_CONTROL, PLAYED_ON) for e in v.evidence)
+            return lines + self._game_overs.get(var_id, 0) < CONTROL_ASKS
+
+    def control_answered(
+        self, var_id: str, before: bool, back_after: int | None, *, frame: int | None = None
+    ) -> Variable:
+        """What the game said of the controls at a fall of this value (T-1117), as
+        :class:`retro_ai_lab.training.earned.Control` has it: whether the buttons
+        worked just before it, and where they did not, the steps after it they worked
+        again (None: they did not, the game was over).
+
+        The controls gone and back adds a "lost control" line to the guess; the
+        player still playing, a "played on" line. Neither has weight: how often a
+        guess is asked about must decide nothing. The game over is only counted.
+        A line is announced as a change of the guess.
+        """
+        if not isinstance(before, bool):
+            raise ConfigurationError("Whether the buttons worked before must be true or false.")
+        if back_after is not None and (
+            before
+            or isinstance(back_after, bool)
+            or not isinstance(back_after, int)
+            or back_after < 1
+        ):
+            raise ConfigurationError(
+                "When the controls came back is a whole number of steps, 1 or more, "
+                "and only where they were gone."
+            )
+        with self._lock:
+            k = self._require()
+            v = k.get(var_id)  # refuses a value that is not in the knowledge
+            if not before and back_after is None:
+                self._game_overs[var_id] = self._game_overs.get(var_id, 0) + 1
+                log.info(
+                    "%s fell as the controls went, and they did not come back: the game "
+                    "was over. That tells nothing of it.",
+                    v.display_name,
+                )
+                return v
+            if before:
+                line = Evidence(PLAYED_ON, PLAYED_ON_WORDS, 0.0, frame)
+                words = (
+                    "the player could still play just before it: a life count falls as "
+                    "the controls go, so that counts against it"
+                )
+            else:
+                assert back_after is not None
+                line = Evidence(LOST_CONTROL, lost_control_words(back_after), 0.0, frame)
+                words = (
+                    f"the controls went just before it and came back {back_after} steps "
+                    "after, as when a life is lost"
+                )
+            changed = k.support(var_id, line)
+            log.info("%s fell; the AI asked the game: %s.", v.display_name, words)
+            self._announce(DiscoveryUpdated((), (changed,), (), ()))
+            return changed
 
     @property
     def questions(self) -> tuple[Question, ...]:
@@ -1248,6 +1327,7 @@ class DiscoveryService:
             self._aftermath = Aftermath()
             self._unearned = Unearned()
             self._unlost = Unearned()
+            self._game_overs = {}
 
     def review(self) -> DiscoveryUpdated:
         """Turn the statistics gathered so far into proposals, right now."""
@@ -1557,6 +1637,7 @@ class DiscoveryService:
 
 
 __all__ = [
+    "CONTROL_ASKS",
     "DEFAULT_EXPERIMENT_EVERY",
     "DEFAULT_REVIEW_EVERY",
     "SAVE_EVERY_S",
