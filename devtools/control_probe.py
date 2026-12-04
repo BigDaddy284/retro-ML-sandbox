@@ -37,16 +37,19 @@ from pc_test import launch
 FRAMES = 4  # a step, as the app plays
 EVERY = 4  # steps between saves
 OFFSETS = (-16, -8, 8, 16, 32, 64, 128, 192)  # steps from a fall at which control is asked about
+PER_BUTTON = 5  # frames each button is held, as the app's own question holds it
+SETTLE = 10  # idle frames after, as the app's own question waits
 FEW = 10  # at most this many values seen, for a byte that looks like a life count
 LIKELY = 15  # how many of the bytes that look most like a life count are asked about
 FALLS = 6  # falls asked about for each byte, at most
 
 
-def pattern(controls: list[bool | None]) -> str:
-    return "".join("?" if c is None else ("+" if c else "-") for c in controls)
+def pattern(controls: list[int | None]) -> str:
+    """How many bytes the buttons drove at each point; ? where not known."""
+    return "/".join("?" if c is None else str(c) for c in controls)
 
 
-def kind(controls: list[bool | None]) -> str:
+def kind(controls: list[int | None]) -> str:
     """lost-then-back: no control before, control after. lost: none before or after."""
     before = [c for o, c in zip(OFFSETS, controls, strict=True) if o < 0 and c is not None]
     after = [c for o, c in zip(OFFSETS, controls, strict=True) if o > 0 and c is not None]
@@ -138,6 +141,38 @@ def main() -> int:
         moves += [(b,) for b in playing]
         moves += [(a, b) for i, a in enumerate(playing) for b in playing[i + 1 :]]
 
+        idle_frames = PER_BUTTON * len(playing) + SETTLE
+
+        def read_after(slot: str, plan: list[tuple[tuple[str, ...], int]]) -> np.ndarray:
+            conn.call(lambda a: a.load_state(slot))
+            got = None
+            for i, (held, count) in enumerate(plan):
+                pressed = tuple(buttons[n] for n in held)
+                last = i == len(plan) - 1
+                got = conn.call(
+                    lambda a, p=pressed, c=count, r=last: a.step(
+                        c, pressed=p, reads=reads if r else []
+                    )
+                )
+            conn.call(lambda a: a.set_input(()))
+            assert got is not None
+            return np.frombuffer(b"".join(got.reads), dtype=np.uint8)
+
+        def drives(slot: str) -> set[int]:
+            """The app's question, by bytes: what do the buttons change from here?
+            Bytes that differ between two idle runs are left out; where all the
+            buttons in turn change nothing, each is asked alone (one may undo another)."""
+            idle = read_after(slot, [((), idle_frames)])
+            unstable = set(np.nonzero(idle != read_after(slot, [((), idle_frames)]))[0])
+            busy = read_after(slot, [*(((b,), PER_BUTTON) for b in playing), ((), SETTLE)])
+            driven = set(np.nonzero(idle != busy)[0]) - unstable
+            if not driven:
+                alone = read_after(slot, [((), PER_BUTTON + SETTLE)])
+                for b in playing:
+                    held = read_after(slot, [((b,), PER_BUTTON), ((), SETTLE)])
+                    driven |= set(np.nonzero(alone != held)[0]) - unstable
+            return driven
+
         tally: dict[tuple[str, int], dict[str, int]] = {}
         shown: dict[tuple[str, int], list[str]] = {}
         looks: dict[tuple[str, int], str] = {}
@@ -160,18 +195,17 @@ def main() -> int:
             mem = np.frombuffer(b"".join(frames), dtype=np.uint8).reshape(steps, -1)
             say(f"Run {seed + 1} of {args.runs}: {steps} steps played; asking about control.")
 
-            asked_at: dict[int, bool] = {}
+            asked_at: dict[int, int] = {}
 
             def control(
-                t: int, asked_at: dict[int, bool] = asked_at, steps: int = steps
-            ) -> bool | None:
-                """Do the buttons matter from the save nearest before step t?"""
+                t: int, asked_at: dict[int, int] = asked_at, steps: int = steps
+            ) -> int | None:
+                """How many bytes do the buttons drive from the save nearest before step t?"""
                 saved = (t // EVERY) * EVERY
                 if saved < 0 or saved >= steps:
                     return None
                 if saved not in asked_at:
-                    conn.call(lambda a, s=f"control_probe_{saved}": a.load_state(s))
-                    asked_at[saved] = wakeup.inputs_matter(conn, playing)
+                    asked_at[saved] = len(drives(f"control_probe_{saved}"))
                 return asked_at[saved]
 
             # frames[t] is memory after step t; a fall at t happened during step t.
@@ -208,7 +242,10 @@ def main() -> int:
                 ordinary[kind(got)] = ordinary.get(kind(got), 0) + 1
 
         say()
-        say(f"Control asked at {OFFSETS} steps from each fall: + yes, - no, ? not known.")
+        say(
+            f"Control asked at {OFFSETS} steps from each fall: how many bytes the "
+            "buttons drove there (0: no control), ? not known."
+        )
         say("lost-then-back: no control before the fall, control again after it.")
         say(f"Ordinary moments, asked the same way: {dict(sorted(ordinary.items()))}")
         say("Bytes, most falls lost-then-back first:")
