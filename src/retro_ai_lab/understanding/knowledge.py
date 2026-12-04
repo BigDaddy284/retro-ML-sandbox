@@ -58,7 +58,7 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 )
 
 
-def belief_rank(v: Variable) -> tuple[bool, bool, int, float, float, str, int]:
+def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -74,18 +74,43 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, float, float, str, int]:
     comes first, one never seen to move last: a life goes a few times a go, the
     timers and hit counters that look like one move more (Kung Fu's count moved
     once or twice a go, the guess that took its seat three to five times).
+
+    Then, among lives guesses, what the game said of the controls at their falls
+    (T-1117, :func:`control_rank`): one that mostly fell as the controls went and
+    came back first, whatever its confidence, and one that mostly fell while the
+    player could still play after every one not asked about.
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
     return (
         not v.confirmed,
         lives and any(e.kind == INPUT_LINKED for e in v.evidence),
+        control_rank(v) if lives else 1,
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
         (float("inf") if moved is None else moved) if lives else 0.0,
         v.region,
         v.offset,
     )
+
+
+LOST_CONTROL = "lost-control"  # evidence: it fell as the controls went and came back (T-1117)
+PLAYED_ON = "played-on"  # evidence: it fell while the player could still play (T-1117)
+PLAYED_ON_WORDS = "Fell while the player could still play."
+
+
+def lost_control_words(back_after: int) -> str:
+    """The words of a "lost control" line: when the controls came back after the fall."""
+    return f"Fell as the controls went; they came back {back_after} steps after."
+
+
+def control_rank(v: Variable) -> int:
+    """What the game said of the controls at this guess's falls (T-1117): 0 where more
+    of its falls came as the controls went and came back than while the player could
+    still play, 2 where fewer, 1 where as many (none asked about included)."""
+    lost = sum(e.kind == LOST_CONTROL for e in v.evidence)
+    on = sum(e.kind == PLAYED_ON for e in v.evidence)
+    return 0 if lost > on else (2 if on > lost else 1)
 
 
 PLAYED = "played"  # evidence: the byte moved a few times in a go the AI played (T-870)
@@ -1081,6 +1106,7 @@ __all__ = [
     "AI",
     "BELIEVED_PER_KIND",
     "INPUT_LINKED",
+    "LOST_CONTROL",
     "MAX_BINARY",
     "MAX_DIGITS",
     "MOVER",
@@ -1088,6 +1114,8 @@ __all__ = [
     "OFFERED_MANY",
     "OFFERED_PER_KIND",
     "PLAYED",
+    "PLAYED_ON",
+    "PLAYED_ON_WORDS",
     "ROLE_WORDS",
     "SCHEMA_VERSION",
     "THRESHOLDS",
@@ -1101,8 +1129,10 @@ __all__ = [
     "address_text",
     "belief_rank",
     "confidence_from_evidence",
+    "control_rank",
     "decode",
     "is_mover",
+    "lost_control_words",
     "plain_names",
     "played_rate",
     "played_words",
