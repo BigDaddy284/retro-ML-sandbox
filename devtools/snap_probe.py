@@ -137,7 +137,12 @@ def main() -> int:
             at_home = mem == home  # steps x bytes
             cache: dict[int, int] = {}
 
-            def back_after(t: int) -> int:
+            def back_after(
+                t: int,
+                at_home: np.ndarray = at_home,
+                cache: dict[int, int] = cache,
+                steps: int = steps,
+            ) -> int:
                 """Bytes away from the start BEFORE steps before t, back at it within WINDOW."""
                 if t not in cache:
                     away = ~at_home[max(t - BEFORE, 0)]
@@ -178,15 +183,17 @@ def main() -> int:
         top = sorted(ordinary)[int(len(ordinary) * 0.9)] if ordinary else 0
         say(f"Ordinary moments ({len(ordinary)}): median {base}, 90th percentile {top} bytes back.")
         say(
-            "Bytes that fell, most snapped back first (median at its falls; values, falls by one, ups, changes):"
+            "Bytes that fell, most snapped back first "
+            "(median at its falls; values, falls by one, ups, changes):"
         )
         ranked = sorted(at_falls.items(), key=lambda kv: -statistics.median(kv[1]))
         for (region, offset), counts in ranked[:40]:
             v, f1, u, c = looks[(region, offset)]
             mark = " (asked)" if (region, offset) in asked else ""
             say(
-                f"  {region}[{offset}]{mark}: median {statistics.median(counts)} over {len(counts)} "
-                f"falls {counts[:10]}; values {v}, falls by one {f1}, ups {u}, changes {c}"
+                f"  {region}[{offset}]{mark}: median {statistics.median(counts)} "
+                f"over {len(counts)} falls {counts[:10]}; "
+                f"values {v}, falls by one {f1}, ups {u}, changes {c}"
             )
         for key in asked:
             if key not in dict(ranked[:40]):
@@ -194,8 +201,8 @@ def main() -> int:
                 v, f1, u, c = looks.get(key, (0, 0, 0, 0))
                 med = statistics.median(counts) if counts else "-"
                 say(
-                    f"  {key[0]}[{key[1]}] (asked): median {med} over {len(counts)} falls {counts[:10]}; "
-                    f"values {v}, falls by one {f1}, ups {u}, changes {c}"
+                    f"  {key[0]}[{key[1]}] (asked): median {med} over {len(counts)} "
+                    f"falls {counts[:10]}; values {v}, falls by one {f1}, ups {u}, changes {c}"
                 )
         return 0
     except SystemExit as exc:
