@@ -926,6 +926,10 @@ class EpisodeRunner:
         self._ways_found = 0
         self._ways_stood = 0
         self._fell_anyway: tuple[str, ...] = ()  # T-1119: the life went whatever was played
+        # T-1120: the last search for a way past found none from the go's first step
+        # on, and the step of the story the go began at.
+        self._from_start = False
+        self._first_step = 0
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
@@ -1341,9 +1345,11 @@ class EpisodeRunner:
         self._ways_found = 0
         self._ways_stood = 0
         self._fell_anyway = ()
+        self._from_start = False
         self._still_said = False
         if self._moments is not None:
             self._moments.forget()  # a new go is a new story
+            self._first_step = self._moments.steps
         self._buttons = {b.name: b for b in self._connection.call(lambda a: a.buttons())}
         self._restored = restore and self._harness is not None and self._harness.has_checkpoint
         if self._restored:
@@ -1660,7 +1666,13 @@ class EpisodeRunner:
         settled = self._settle(state, action, self._frames_per_step, "ai")
         route = self._route
         if self._setbacks > lost_before and route is not None:
-            if from_route and route.failed(LEAD + self._settled_before()):
+            # A life no move from the start keeps, gone at the very step it went when
+            # the way was played before, is no reason to doubt the way (T-1120).
+            if (
+                from_route
+                and not route.passed_here()
+                and route.failed(LEAD + self._settled_before())
+            ):
                 log.info(
                     "A life went at step %d while the AI was playing the way it remembers, "
                     "so it no longer trusts that way from %d steps before there.",
@@ -1677,6 +1689,9 @@ class EpisodeRunner:
             return False
         if self._setbacks > lost_before:  # (what rose as the life went is not asked about)
             self._going_until = None  # the life that was seen going has gone
+            # The way remembered being played, if it was (T-1120): it goes on past a
+            # life that nothing it could have done differently keeps.
+            playing = (tuple(self._forced), self._route_left) if self._route_left else None
             self._forced.clear()  # whatever way was being played did not get past
             self._route_left = 0
             self._pressing = False  # a press that cost a life is not one that got nothing
@@ -1692,10 +1707,26 @@ class EpisodeRunner:
                     "keeps the way it remembers.",
                     " and ".join(self._fell_anyway),
                 )
+                self._play_on(playing)
             else:
                 if not self._seek():
                     return False
-                if self._times_back == back:
+                if self._times_back == back and self._unkept_from_start():
+                    # Nothing tried from the go's first step kept it, and a life went
+                    # for good about here before (T-1120): there is nowhere further
+                    # back to come from, and the way remembered is not to blame. It is
+                    # kept, and played on past the place.
+                    log.info(
+                        "No move tried from the start of the go kept the life lost at step "
+                        "%d, and one went for good about here before: there is nowhere "
+                        "further back to come at it from, so the AI keeps the way it "
+                        "remembers and goes on remembering this go.",
+                        self._steps,
+                    )
+                    assert self._route is not None
+                    self._route.passed()
+                    self._play_on(playing)
+                elif self._times_back == back:
                     self._loss_stands()  # the story ends before it (T-1014)
             if waiting and self._times_back == back:
                 self._ended_by = self._restart  # no way past: the restart stands (T-1013)
@@ -1711,6 +1742,25 @@ class EpisodeRunner:
         elif not self._ask_rises(rose):
             return False
         return True
+
+    def _unkept_from_start(self) -> bool:
+        """The search just made for a way past a life lost found none, its tries began
+        as far back as the go's first step, and a loss stood at about this place before
+        (T-1120). Once is let stand as ever (T-1014): a search has only so many tries,
+        and the next go may play otherwise. A second time, cutting back what is
+        remembered would only cut it to nothing."""
+        route = self._route
+        return self._from_start and route is not None and route.stood_about_here(LEAD)
+
+    def _play_on(self, playing: tuple[tuple[int, ...], int] | None) -> None:
+        """Go on with the way remembered past a life lost that nothing it could have
+        done differently keeps (T-1120): ``playing`` is the moves that were still to be
+        played when the life went and how many of them are the way's, or None where
+        the way was not being played. The game plays the same after it as when the
+        way was played before."""
+        if playing is not None:
+            self._forced.extend(playing[0])
+            self._route_left = playing[1]
 
     def _ask_rises(self, rose: tuple[str, ...]) -> bool:
         """Ask the game whether what this step was paid for rising (``rose``, the
@@ -2423,6 +2473,7 @@ class EpisodeRunner:
         the go's searches after a life lost, and one for nothing takes one of as
         many again.
         """
+        self._from_start = False
         moments = self._moments
         if moments is not None and self._keeps_per_go and self._watch is None:
             # No watch of the screen: by the life count alone (T-1099). (A standstill
@@ -2635,6 +2686,7 @@ class EpisodeRunner:
                 # going back in a game is left as it is.
                 self._parts_kept += 1
                 return True
+            self._from_start = search.tries > 0 and moment.step == self._first_step
             self._missed += 1
             if self._give_up_after is not None and self._missed >= self._give_up_after:
                 self._gave_up = True
@@ -2836,6 +2888,8 @@ class EpisodeRunner:
         back_by = f"{gone} step{'' if gone == 1 else 's'}"
         if kept is None or kept.way is None:
             moments.forget()
+            last = kept is not None and kept.tries > 0  # the earliest start was tried
+            self._from_start = last and moment.step == self._first_step
             self._keeps_missed += 1
             if self._give_up_after is not None and self._keeps_missed >= self._give_up_after:
                 self._keeps_left = 0
