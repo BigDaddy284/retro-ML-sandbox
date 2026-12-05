@@ -3183,6 +3183,14 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   6. Nothing about any game is named in the code.
 - **Expected changes:** `src/retro_ai_lab/training/episode.py`, `tests/unit/training/test_way_kept_through_a_fall_anyway.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
 - **Test plan:** the runner over the practice hopper behind the real services with a planted way and the question stood in for (criteria 1 to 4). Deliberate breaks, each on a copy of the source and each to fail a test: doubted before the question; doubted whatever the answer; never doubted.
+- **Results (5 Dec):**
+  - The new tests: 5 of 5 pass. Each of the 3 deliberate breaks fails at least one test.
+  - Criterion 5: `ruff format`, `ruff check` and `mypy` (156 files) pass. The whole suite: 3,869 passed (main's 3,864 and these 5), none failed; no existing test changed.
+  - Practice bench (8 seeds, plain and looking ahead) and real-game bench (Airstriker, 8 seeds): every run exactly as main.
+  - Found on the way, from the PC run's lines: in Batman's go 5 the game was asked about the fall at step 1 and said it was the play's (played again from the moment before, with one move held, the value did not fall at that step), so this change alone would not have kept that way. Why a value falls on the very first step after the go's start is put back, and not when it is played again from there, is the next task's.
+  - Criterion 6: no game, value or button is named in the code.
+- **Completion report:** done. The way being played is no longer cut before the game has been asked about the life lost. Next: a fall in the first frames after a go's start is put back (Batman), and the press that gets a still screen going (Smash T.V.) ending what a go remembers.
+
 
 ### T-1120 – A life no move from the go's start could keep does not cut the way remembered
 - **Status:** Done
