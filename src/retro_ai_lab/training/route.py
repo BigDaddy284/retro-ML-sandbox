@@ -145,6 +145,9 @@ class Route:
         # The steps of the story at which a loss stood, go after go from this start
         # (T-1029).
         self._stood: list[int] = []
+        # The steps of the story at which a life went that nothing tried from the go's
+        # start kept, and the way was kept through it (T-1120). Not written down.
+        self._passed: list[int] = []
 
     # ------------------------------------------------------------ what is remembered
 
@@ -241,6 +244,7 @@ class Route:
         self._start = other._start
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
+        self._passed = []
 
     def forget(self) -> None:
         """Drop the remembered way: it no longer leads anywhere. Nor do the places
@@ -248,6 +252,7 @@ class Route:
         self._cut_way(0)
         self._start = None
         self._stood.clear()
+        self._passed.clear()
 
     # ------------------------------------------------------------ a go
 
@@ -342,6 +347,31 @@ class Route:
         near = sum(1 for was in self._stood if abs(was - at) <= SAME_PLACE * lead)
         self._stood.append(at)
         return lead << min(near, DOUBLINGS)
+
+    def stood_about_here(self, lead: int) -> bool:
+        """Whether a loss stood at about the place the story is at now, in this go or
+        an earlier one from the same spot: within ``SAME_PLACE`` leads, as
+        :meth:`loss_stands` counts them (T-1120). Nothing is noted. False while the
+        story is over."""
+        _whole(lead, "The lead")
+        if not self._live:
+            return False
+        at = len(self._story)
+        return any(abs(was - at) <= SAME_PLACE * lead for was in self._stood)
+
+    def passed(self) -> None:
+        """A life was lost on the step just played, nothing tried from the go's start
+        kept it, and the story goes on through it (T-1120). The step is noted, so that
+        a way played again through it is not cut there (:meth:`passed_here`). Nothing
+        while the story is over."""
+        at = len(self._story)
+        if self._live and at not in self._passed:
+            self._passed.append(at)
+
+    def passed_here(self) -> bool:
+        """Whether the step just played is one :meth:`passed` noted, from the same
+        start. False while the story is over."""
+        return self._live and len(self._story) in self._passed
 
     def failed(self, lead: int) -> bool:
         """A life was lost on the step just played (the last one of the story), and the
