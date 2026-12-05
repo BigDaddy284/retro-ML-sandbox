@@ -64,6 +64,95 @@ def describe(v: object) -> str:
     return f"{v.kind.value} at {v.region}[{v.offset}] {enc} ({conf.lower()}{mark})"  # type: ignore[attr-defined]
 
 
+def write_png(path: Path, width: int, height: int, channels: int, pixels: bytes) -> None:
+    """A plain PNG (grey, RGB or RGBA), written with nothing but the standard library."""
+    import struct
+    import zlib
+
+    colour = {1: 0, 3: 2, 4: 6}[channels]
+    row = width * channels
+    raw = b"".join(b"\x00" + pixels[y * row : (y + 1) * row] for y in range(height))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, colour, 0, 0, 0)
+    path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", head)
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+class Shots:
+    """Keeps the last few screens of play (one every EVERY steps) and, when the AI's
+    best life count falls, saves them with the screen at the fall: what the AI was
+    doing when it counted a life lost. Developer's tool only."""
+
+    EVERY = 4
+    KEPT = 10
+
+    def __init__(self, ctx: object, folder: Path, most: int) -> None:
+        from retro_ai_lab.services import DiscoveryUpdated
+        from retro_ai_lab.understanding import VariableKind
+        from retro_ai_lab.understanding.events import EventKind
+
+        self.ctx = ctx
+        self.folder = folder
+        self.most = most
+        self.saved = 0
+        self.ring: list[tuple[int, object]] = []
+        self.fell: list[str] = []
+        self.kind = VariableKind.LIVES
+        self.falls = (EventKind.SETBACK, EventKind.DOWN)
+        folder.mkdir(parents=True, exist_ok=True)
+        ctx.bus.subscribe(DiscoveryUpdated, self.heard)  # type: ignore[attr-defined]
+
+    def heard(self, update: object) -> None:
+        k = self.ctx.discovery.knowledge  # type: ignore[attr-defined]
+        best = k.best(self.kind) if k is not None else None
+        if best is None:
+            return
+        for e in update.events:  # type: ignore[attr-defined]
+            if e.kind in self.falls and e.variable_id == best.id and e.before is not None:
+                self.fell.append(f"{best.region}{best.offset}_{e.before}to{e.after}")
+
+    def screen(self) -> object | None:
+        try:
+            return self.ctx.connection.call(lambda a: a.capture_frame())  # type: ignore[attr-defined]
+        except Exception:
+            return None
+
+    def after_step(self, step: int, goes: int) -> None:
+        if self.saved >= self.most:
+            self.fell.clear()
+            return
+        if self.fell:
+            what = self.fell[0]
+            self.fell.clear()
+            self.saved += 1
+            now = self.screen()
+            shots = [*self.ring, (step, now)]
+            for i, (at, frame) in enumerate(shots):
+                if frame is None:
+                    continue
+                name = f"loss{self.saved:02d}_go{goes + 1}_{what}_{i:02d}_step{at}.png"
+                write_png(
+                    self.folder / name,
+                    frame.width,  # type: ignore[attr-defined]
+                    frame.height,  # type: ignore[attr-defined]
+                    frame.channels,  # type: ignore[attr-defined]
+                    frame.pixels,  # type: ignore[attr-defined]
+                )
+            self.ring.clear()
+            return
+        if step % self.EVERY == 0:
+            self.ring.append((step, self.screen()))
+            del self.ring[: -self.KEPT]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--console", default="bizhawk", choices=["bizhawk", "fake"])
@@ -72,6 +161,12 @@ def main() -> int:
     ap.add_argument("--minutes", type=float, default=15.0)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--port", type=int, default=None)
+    ap.add_argument(
+        "--shots",
+        type=int,
+        default=0,
+        help="save the screens before and at this many lives lost (on the AI's best life count)",
+    )
     args = ap.parse_args()
 
     out = args.out.resolve()
@@ -116,10 +211,13 @@ def main() -> int:
         limit = began + args.minutes * 60
         told = began
         steps = 0
+        shots = Shots(ctx, out / "shots", args.shots) if args.shots > 0 else None
         while time.monotonic() < limit:
             if training.step() is False:
                 break
             steps += 1
+            if shots is not None:
+                shots.after_step(steps, training.episodes)
             now = time.monotonic()
             if now - told >= 60:
                 told = now
