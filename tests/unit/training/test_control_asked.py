@@ -9,6 +9,7 @@ back; tried on the practice hopper through the real services.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from retro_ai_lab.core import ConfigurationError, EmulatorError
 from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.services.discovery import DiscoveryUpdated
+from retro_ai_lab.storage.knowledge import export
 from retro_ai_lab.training import episode
 from retro_ai_lab.training import service as module
 from retro_ai_lab.training.earned import CONTROL_BEFORE, Control
@@ -353,3 +355,55 @@ def test_through_the_real_services(lab: Lab, caplog: pytest.LogCaptureFixture) -
     )
     assert any("the controls went just before it and came back 8 steps" in line for line in lines)
     r.finish()
+
+
+def test_still_playing_counts_once_the_game_has_shown_a_lost_life(lab: Lab) -> None:
+    """A game that does not take the controls away when a life goes answers "still
+    playing" at every fall of its real count too: those answers are held back until
+    some lives guess has fallen as the controls went, and then count."""
+    discovery = lab.discovery
+    k = lab.knowledge
+    heard: list[DiscoveryUpdated] = []
+    lab.bus.subscribe(DiscoveryUpdated, heard.append)
+    count = k.propose("ram", 50, kind=VariableKind.LIVES, evidence=[Evidence("t", "", 3.0)])
+    other = k.propose("ram", 51, kind=VariableKind.LIVES, evidence=[Evidence("t", "", 1.0)])
+    gone = k.propose("ram", 52, kind=VariableKind.LIVES, evidence=[Evidence("t", "", 1.0)])
+    best = k.best(VariableKind.LIVES)
+    told = len(heard)
+    # Held back: no line, nothing announced, the order as it was; counted to the six.
+    for _ in range(5):
+        assert discovery.control_answered(count.id, True, None) == k.get(count.id)
+    discovery.control_answered(gone.id, True, None)
+    assert PLAYED_ON not in [e.kind for e in k.get(count.id).evidence]
+    assert len(heard) == told and k.best(VariableKind.LIVES) == best
+    assert discovery.control_worth_asking(count.id)
+    discovery.control_answered(count.id, True, None)
+    assert not discovery.control_worth_asking(count.id)
+    k.reject(gone.id)
+    # A life lost as the controls went: what was held back now counts, announced at once.
+    changed = discovery.control_answered(other.id, False, 8)
+    assert [e.kind for e in changed.evidence].count(LOST_CONTROL) == 1
+    assert [e.kind for e in k.get(count.id).evidence].count(PLAYED_ON) == 6
+    assert PLAYED_ON not in [e.kind for e in k.get(gone.id).evidence]  # set aside: not told
+    assert {v.id for v in heard[-1].changed} == {other.id, count.id}
+    assert k.best(VariableKind.LIVES).id == other.id
+    # From then on "still playing" counts at once.
+    discovery.control_answered(other.id, True, None)
+    assert [e.kind for e in k.get(other.id).evidence].count(PLAYED_ON) == 1
+    assert heard[-1].changed == (k.get(other.id),)
+
+
+def test_what_was_held_back_goes_with_the_knowledge(lab: Lab, tmp_path: Path) -> None:
+    """Answers held back about one knowledge are not told to another put in its place."""
+    discovery = lab.discovery
+    k = lab.knowledge
+    count = k.propose("ram", 50, kind=VariableKind.LIVES, evidence=[Evidence("t", "", 3.0)])
+    other = k.propose("ram", 51, kind=VariableKind.LIVES, evidence=[Evidence("t", "", 1.0)])
+    discovery.control_answered(count.id, True, None)
+    discovery.control_answered(count.id, True, None)
+    export(k, tmp_path / "same.json")
+    fresh = discovery.import_from(tmp_path / "same.json")
+    assert fresh is discovery.knowledge and fresh is not k
+    assert discovery.control_worth_asking(count.id)
+    discovery.control_answered(other.id, False, 8)
+    assert PLAYED_ON not in [e.kind for e in fresh.get(count.id).evidence]
