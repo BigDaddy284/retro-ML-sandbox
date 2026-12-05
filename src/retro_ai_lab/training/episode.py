@@ -1340,7 +1340,7 @@ class EpisodeRunner:
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
-        self._fell_anyway: tuple[str, ...] = ()  # T-1119: the life went whatever was played
+        self._fell_anyway = ()
         self._still_said = False
         if self._moments is not None:
             self._moments.forget()  # a new go is a new story
