@@ -925,6 +925,7 @@ class EpisodeRunner:
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
+        self._fell_anyway: tuple[str, ...] = ()  # T-1119: the life went whatever was played
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
@@ -1339,6 +1340,7 @@ class EpisodeRunner:
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
+        self._fell_anyway: tuple[str, ...] = ()  # T-1119: the life went whatever was played
         self._still_said = False
         if self._moments is not None:
             self._moments.forget()  # a new go is a new story
@@ -1682,10 +1684,19 @@ class EpisodeRunner:
             back = self._times_back
             if not self._ask_falls(fell):
                 return False
-            if not self._seek():
-                return False
-            if self._times_back == back:
-                self._loss_stands()  # the story ends before it (T-1014)
+            if self._fell_anyway:
+                # The game said nothing played changes it (T-1119): there is no way
+                # past to look for, and the way remembered is not to blame.
+                log.info(
+                    "%s fell whatever was played, so the AI looks for no way past it and "
+                    "keeps the way it remembers.",
+                    " and ".join(self._fell_anyway),
+                )
+            else:
+                if not self._seek():
+                    return False
+                if self._times_back == back:
+                    self._loss_stands()  # the story ends before it (T-1014)
             if waiting and self._times_back == back:
                 self._ended_by = self._restart  # no way past: the restart stands (T-1013)
                 self._signals.stop()
@@ -1900,12 +1911,14 @@ class EpisodeRunner:
         Batman's on Boss's PC, never leaves a moment as far back as a search wants:
         each tick is a loss that stands, and the moments before it are forgotten.)
         """
+        self._fell_anyway = ()
         moments = self._moments
         worth, answered = self._fall_worth_asking, self._fall_answered
         if moments is None or worth is None or answered is None or not fell:
             return True
         knowledge = self._encoder.knowledge
         values = [knowledge.get(i) for i in fell if i in knowledge and worth(i)]
+        anyway: list[str] = []  # the values the game said fell whatever was played
         if not values:
             return True
         found = moments.since(moments.steps)
@@ -1931,6 +1944,8 @@ class EpisodeRunner:
                     if fall is None:
                         continue
                     answered(value.id, fall.anyway)
+                    if fall.anyway:
+                        anyway.append(value.display_name)
                     plays = f"{fall.plays} plays"
                     if fall.anyway:
                         log.info(
@@ -1959,6 +1974,8 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
+        if len(anyway) == len(fell):
+            self._fell_anyway = tuple(anyway)  # every value the life was counted on
         return True
 
     def _own_moves(self, names: Iterable[str]) -> list[tuple[str, int]]:
