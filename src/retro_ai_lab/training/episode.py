@@ -399,6 +399,21 @@ class EpisodeSignals:
         self._fell = {}
         return out
 
+    def forget_falls(self) -> tuple[str, ...]:
+        """The falls since the last take were the game catching up with being put back
+        (T-1122): no life went. Forgets the lives lost, the values counted on, every
+        fall noted and what the go read of its life counts (T-1050), which are read
+        afresh from here. Returns the values that fell, each once, in the order they
+        first fell."""
+        out = tuple(dict.fromkeys((*self._fell, *self._guess_fell)))
+        self._setbacks = 0
+        self._fell = {}
+        self._guess_fell = {}
+        self._life_began = {}
+        self._life_fell = set()
+        self._life_out = set()
+        return out
+
     def take_guess_falls(self) -> tuple[str, ...]:
         """Every value that fell since the last call, counted on or not, each once, in
         the order they first fell; clears them (T-1118)."""
@@ -931,6 +946,7 @@ class EpisodeRunner:
         self._from_start = False
         self._first_step = 0
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
+        self._put_back_said = False  # this go's log has said a fall was the restore (T-1122)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
         # a go may still make before a life is lost, those it made, the looks ahead,
@@ -1347,6 +1363,7 @@ class EpisodeRunner:
         self._fell_anyway = ()
         self._from_start = False
         self._still_said = False
+        self._put_back_said = False
         if self._moments is not None:
             self._moments.forget()  # a new go is a new story
             self._first_step = self._moments.steps
@@ -3237,6 +3254,21 @@ class EpisodeRunner:
         self._minded.clear()
         return self._state
 
+    def _put_back_falls(self) -> None:
+        """Forget the falls the go's start being put back showed late (T-1122)."""
+        fell = self._signals.forget_falls()
+        if not fell or self._put_back_said:
+            return
+        self._put_back_said = True
+        knowledge = self._encoder.knowledge
+        names = [knowledge.get(i).display_name if i in knowledge else i for i in fell]
+        log.info(
+            "%s fell in the first %d frames after the go's start was put back: that is the "
+            "game catching up with being put back, so no life is counted for it.",
+            " and ".join(names),
+            self._settle_frames,
+        )
+
     def observe_step(self, buttons: Iterable[str], frames: int) -> bool:
         """Learn from a step someone else drove (the child, via the play clock).
 
@@ -3264,6 +3296,12 @@ class EpisodeRunner:
     def _settle(self, state: State, action: int | None, frames: int, source: str) -> bool:
         """After the frames passed: collect the reward, read the next state, learn."""
         self._frames += frames
+        # Putting the game back to the checkpoint may show only a few frames later (an
+        # emulator that reads the old memory a step longer): a value that was higher at
+        # the last go's end then seems to fall. It is the restore, not a life (T-1122).
+        settling = self._restored and self._frames <= self._settle_frames
+        if settling:
+            self._put_back_falls()
         lost = self._signals.take_setbacks()
         scored = self._signals.take_scores()
         if lost:
@@ -3321,7 +3359,7 @@ class EpisodeRunner:
         # Putting the game back to the checkpoint looks like a restart to the engine, and
         # it may only notice a few frames later: a "reset" that soon after a restore is
         # the restore itself, not the game starting over.
-        if self._restored and self._frames <= self._settle_frames:
+        if settling:
             resets = 0
         snapshot = self._observation.latest
         with app_work.timed("step: encode"):
