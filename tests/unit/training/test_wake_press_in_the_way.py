@@ -105,6 +105,63 @@ def test_the_route_keeps_a_wake_press_and_writes_it_down() -> None:
     assert route.story == (3,)
 
 
+def _lost_on(way: tuple[int, ...], pay: tuple[float, ...], at: int, lead: int) -> Route:
+    """A route that remembers ``way``, paid ``pay`` step by step (each step's own), and
+    a go that plays it and loses a life on step ``at``."""
+    route = Route()
+    route.begin("spot")
+    total = 0.0
+    for move, paid in zip(way, pay, strict=True):
+        total += paid
+        if move == WAKE:
+            route.woke(total)
+        else:
+            route.did(move, total)
+    assert route.end() and route.moves == way[: len(route.moves)]
+    route.begin("spot")
+    total = 0.0
+    for move, paid in zip(way[:at], pay[:at], strict=True):
+        total += paid
+        if move == WAKE:
+            route.woke(total)
+        else:
+            route.did(move, total)
+    return route
+
+
+W = WAKE
+
+
+@pytest.mark.parametrize(
+    ("way", "pay", "kept"),
+    [
+        # Two presses, nothing paid since: the way is cut before the first.
+        ((3, W, 3, W, 3, 3, 3, 3, 3), (0, 0, 0, 0, 0, 0, 0, 0, 9), 1),
+        # Paid after both presses: the cut is where the lead says.
+        ((3, W, 3, W, 3, 3, 3, 3, 3), (0, 0, 0, 0, 1, 0, 0, 0, 9), 6),
+        # Paid between them: the second press, after it, is not kept.
+        ((3, W, 3, W, 3, 3, 3, 3, 3), (0, 0, 1, 0, 0, 0, 0, 0, 9), 3),
+        # Paid with the press itself: it got something going, and is kept.
+        ((3, W, 3, 3, 3, 3, 3, 3, 3), (0, 1, 0, 0, 0, 0, 0, 0, 9), 6),
+        # A fall in pay is no pay: the press after it is not kept.
+        ((3, 3, W, 3, 3, 3, 3, 3, 3), (1, -1, 0, 0, 0, 0, 0, 0, 9), 2),
+        # No press in what is kept: as ever.
+        ((3, 3, 3, 3, 3, 3, 3, W, 3), (0, 0, 0, 0, 0, 0, 0, 0, 9), 6),
+        # The press right at the cut is not kept either way.
+        ((3, 3, 3, 3, 3, 3, W, 3, 3), (1, 0, 0, 0, 0, 0, 0, 0, 9), 6),
+    ],
+)
+def test_a_way_cut_for_a_life_never_ends_part_way_through_waking(
+    way: tuple[int, ...], pay: tuple[float, ...], kept: int
+) -> None:
+    route = _lost_on(way, pay, at=8, lead=2)
+    assert route.failed(2)
+    assert route.moves == way[:kept]
+    # What it was paid is cut with it, and the way is written down and read back whole.
+    assert len(route.to_dict()["paid"]) == kept
+    assert Route.from_dict(route.to_dict(), "spot").moves == way[:kept]
+
+
 # ------------------------------------------------------------ a go
 
 

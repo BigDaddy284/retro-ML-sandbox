@@ -417,6 +417,12 @@ class Route:
         Nothing is cut when the way ends earlier than that, when the go had left the
         way before there (it went back and played something else), or when the story
         is over and no longer says where the go is.
+
+        Nor does the way end part of the way through getting a still screen going
+        (T-1123): where a wake press comes after the last step that paid something
+        before the cut, the way is cut before that press, and the go wakes the game as
+        it finds it. A way that ended between the presses left the next goes in a menu,
+        every go the same.
         """
         _whole(lead, "The lead")
         if not self._live:
@@ -424,8 +430,22 @@ class Route:
         keep = max(0, len(self._story) - lead)
         if keep >= len(self._moves) or self._story[:keep] != self._moves[:keep]:
             return False
-        self._cut_way(keep)
+        self._cut_way(self._woken_whole(keep))
         return True
+
+    def _woken_whole(self, keep: int) -> int:
+        """Where to cut the way to keep ``keep`` steps of it, no wake press after the
+        last step that was paid for kept."""
+        before = 0.0
+        paid_at = -1
+        for at, paid in enumerate(self._paid[:keep]):
+            if paid > before:
+                paid_at = at
+            before = paid
+        for at in range(paid_at + 1, keep):
+            if self._moves[at] == WAKE:
+                return at
+        return keep
 
     def gone(self, ids: Iterable[str]) -> frozenset[str]:
         """The reward rows ``ids`` pay no longer (the AI dropped the guess one went by,
