@@ -273,6 +273,7 @@ class DiscoveryService:
         self._unearned = Unearned()  # T-1035; likewise
         self._unlost = Unearned()  # T-1108: the answers about falls; likewise
         self._game_overs: dict[str, int] = {}  # T-1117: answers that were the game over
+        self._played_on: dict[str, list[Evidence]] = {}  # T-1118: held back, see below
         self._finder: RelationshipFinder | None = None
         self._events = EventLog()
         # Snapshots arrive from the play clock's worker and from the GUI thread
@@ -593,7 +594,8 @@ class DiscoveryService:
             if v.rejected or v.confirmed or v.kind is not VariableKind.LIVES:
                 return False
             lines = sum(e.kind in (LOST_CONTROL, PLAYED_ON) for e in v.evidence)
-            return lines + self._game_overs.get(var_id, 0) < CONTROL_ASKS
+            held = len(self._played_on.get(var_id, ()))
+            return lines + held + self._game_overs.get(var_id, 0) < CONTROL_ASKS
 
     def control_answered(
         self, var_id: str, before: bool, back_after: int | None, *, frame: int | None = None
@@ -633,6 +635,21 @@ class DiscoveryService:
                 return v
             if before:
                 line = Evidence(PLAYED_ON, PLAYED_ON_WORDS, 0.0, frame)
+                if not any(
+                    e.kind == LOST_CONTROL
+                    for g in k.by_kind(VariableKind.LIVES)
+                    for e in g.evidence
+                ):
+                    # T-1118: a game that does not take the controls away when a life
+                    # goes says "still playing" at every fall of its life count too.
+                    self._played_on.setdefault(var_id, []).append(line)
+                    log.info(
+                        "%s fell; the AI asked the game: the player could still play just "
+                        "before it. That counts against it once the game has shown it takes "
+                        "the controls away when a life goes.",
+                        v.display_name,
+                    )
+                    return v
                 words = (
                     "the player could still play just before it: a life count falls as "
                     "the controls go, so that counts against it"
@@ -646,7 +663,23 @@ class DiscoveryService:
                 )
             changed = k.support(var_id, line)
             log.info("%s fell; the AI asked the game: %s.", v.display_name, words)
-            self._announce(DiscoveryUpdated((), (changed,), (), ()))
+            told = [changed]
+            if not before and self._played_on:
+                # The game takes the controls away when a life goes: what was held back
+                # now counts.
+                held, self._played_on = self._played_on, {}
+                for other, lines in held.items():
+                    if other in k and not k.get(other).rejected:
+                        told.append(k.support(other, *lines))
+                if len(told) > 1:
+                    log.info(
+                        "The game takes the controls away when a life goes, so the falls "
+                        "seen while the player could still play now count against %s.",
+                        _names(told[1:]),
+                    )
+                changed = k.get(var_id)
+                told[0] = changed
+            self._announce(DiscoveryUpdated((), tuple(told), (), ()))
             return changed
 
     @property
@@ -1328,6 +1361,7 @@ class DiscoveryService:
             self._unearned = Unearned()
             self._unlost = Unearned()
             self._game_overs = {}
+            self._played_on = {}
 
     def review(self) -> DiscoveryUpdated:
         """Turn the statistics gathered so far into proposals, right now."""

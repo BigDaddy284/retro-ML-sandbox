@@ -49,7 +49,7 @@ from retro_ai_lab.services.rewards import (
 )
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
-from retro_ai_lab.training.earned import fell_anyway, rose_anyway
+from retro_ai_lab.training.earned import CONTROL_BEFORE, control_at_fall, fell_anyway, rose_anyway
 from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
@@ -64,6 +64,20 @@ from retro_ai_lab.understanding.knowledge import Knowledge, Variable, VariableKi
 log = logging.getLogger(__name__)
 
 _Kept = TypeVar("_Kept", "_Sought", "_Past")
+
+
+def control_buttons(space: ActionSpace) -> tuple[str, ...]:
+    """The buttons the controls are asked about at a fall (T-1118): the directions
+    the moves hold, where there are two or more, else every button they hold.
+
+    The directions move the player in nearly every game and do nothing while a
+    life is being lost. A pad's other buttons may be read into memory whatever
+    the game is doing: on the real-game bench (Airstriker) the mode button changed
+    memory in every dying pause, and every fall read "still playing".
+    """
+    held = {n for action in space for n in action.buttons}
+    directions = tuple(d for d in DIRECTIONS if d in held)
+    return directions if len(directions) >= 2 else tuple(sorted(held))
 
 
 def _about(kept: Sequence[_Kept], where: tuple[int, tuple[int, int], int]) -> _Kept | None:
@@ -232,6 +246,7 @@ class EpisodeSignals:
         self._gone: set[str] = set()  # rows removed from the rewards since last asked
         self._rose: dict[str, None] = {}  # values paid for going up since last asked (T-1036)
         self._fell: dict[str, None] = {}  # values a life was counted on since (T-1109)
+        self._guess_fell: dict[str, None] = {}  # every value that fell (T-1118)
         # The game being over, read from the values lives lost are counted on (T-1050):
         # their names, what each read when the go began, those that have fallen by
         # one, and those that have jumped otherwise (no plain count of lives).
@@ -333,6 +348,7 @@ class EpisodeSignals:
         self._again = ()
         self._rose = {}
         self._fell = {}
+        self._guess_fell = {}
         self._life_began = {}
         self._life_fell = set()
         self._life_out = set()
@@ -381,6 +397,13 @@ class EpisodeSignals:
         order they first fell; clears them (T-1109)."""
         out = tuple(self._fell)
         self._fell = {}
+        return out
+
+    def take_guess_falls(self) -> tuple[str, ...]:
+        """Every value that fell since the last call, counted on or not, each once, in
+        the order they first fell; clears them (T-1118)."""
+        out = tuple(self._guess_fell)
+        self._guess_fell = {}
         return out
 
     def take_setbacks(self) -> int:
@@ -457,6 +480,8 @@ class EpisodeSignals:
         ):
             self._scores += 1  # T-976
         for event in update.events:
+            if event.kind in (EventKind.SETBACK, EventKind.DOWN) and event.variable_id is not None:
+                self._guess_fell[event.variable_id] = None  # watched or not (T-1118)
             if event.kind is EventKind.RESET:
                 self._resets += 1
                 self._last_reset = f"{event.detail} (frame {event.frame})"
@@ -732,6 +757,8 @@ class EpisodeRunner:
         fall_worth_asking: Callable[[str], bool] | None = None,
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
+        control_worth_asking: Callable[[str], bool] | None = None,
+        control_answered: Callable[[str, bool, int | None], object] | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -745,6 +772,12 @@ class EpisodeRunner:
             callable(fall_worth_asking) and callable(fall_answered)
         ):
             raise ConfigurationError("fall_worth_asking and fall_answered must be callable.")
+        if (control_worth_asking is None) != (control_answered is None):
+            raise ConfigurationError("control_worth_asking and control_answered go together.")
+        if control_worth_asking is not None and not (
+            callable(control_worth_asking) and callable(control_answered)
+        ):
+            raise ConfigurationError("control_worth_asking and control_answered must be callable.")
         if holding is not None and not isinstance(holding, Holding):
             raise ConfigurationError("holding must be a Holding (or None).")
         if not isinstance(last_chance, bool):
@@ -857,6 +890,9 @@ class EpisodeRunner:
         # Whether a value a life was counted on fell whatever was played (T-1109).
         self._fall_worth_asking = fall_worth_asking
         self._fall_answered = fall_answered
+        # Whether the player could still play when a lives guess fell (T-1118).
+        self._control_worth_asking = control_worth_asking
+        self._control_answered = control_answered
         # The game's answers about holding each button, counted (T-1112).
         self._holding = holding
         # Searches in a row that found nothing, across goes; at give_up_after the
@@ -1635,6 +1671,8 @@ class EpisodeRunner:
             return False
         rose = self._signals.take_rises()
         fell = self._signals.take_falls()
+        if not self._ask_control(self._signals.take_guess_falls()):
+            return False
         if self._setbacks > lost_before:  # (what rose as the life went is not asked about)
             self._going_until = None  # the life that was seen going has gone
             self._forced.clear()  # whatever way was being played did not get past
@@ -1794,6 +1832,58 @@ class EpisodeRunner:
                     "it" if len(now) == 1 else "them",
                     "it" if len(now) == 1 else "them",
                 )
+        return True
+
+    def _ask_control(self, fell: tuple[str, ...]) -> bool:
+        """Values fell this step (``fell``, their ids, counted on or not): ask the game
+        whether the player could still play just before (T-1118). False if the link
+        dropped.
+
+        A life count falls as the controls go and come back; a clock or a look-alike
+        does not, and the go may be counting lives on one of those, so every value
+        that fell is asked about while it is worth it. One question for the step,
+        from the newest saved moment ``CONTROL_BEFORE`` steps back or more, with the
+        moves since it (:func:`control_at_fall`), off the record; the answer is told
+        for each value, and the game put back to where it was.
+        """
+        moments = self._moments
+        worth, answered = self._control_worth_asking, self._control_answered
+        if moments is None or worth is None or answered is None or not fell:
+            return True
+        knowledge = self._encoder.knowledge
+        values = [i for i in fell if i in knowledge and worth(i)]
+        if not values:
+            return True
+        found = moments.since(max(0, moments.steps - CONTROL_BEFORE))
+        if found is None:
+            return True
+        moment, trace = found
+        if len(trace) < CONTROL_BEFORE:
+            return True  # the go is younger than that: nothing to ask from
+        space = self._agent.space
+        buttons = control_buttons(space)
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                control = control_at_fall(
+                    self._connection,
+                    moment.slot,
+                    trace,
+                    space,
+                    frames_per_step=self._frames_per_step,
+                    buttons=buttons,
+                    seconds=self._way_seconds,
+                    **self._clocked,
+                )
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        if control is not None:
+            for var_id in values:
+                answered(var_id, control.before, control.back_after)
         return True
 
     def _ask_falls(self, fell: tuple[str, ...]) -> bool:

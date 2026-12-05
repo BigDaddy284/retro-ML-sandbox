@@ -1516,6 +1516,8 @@ class TrainingService:
                 fall_answered=self._discovery.fall_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
+                control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
+                control_answered=self._discovery.control_answered if goes_back else None,
             )
             self._runner.set_start_listens(self._start_listens)
         self._busy = True
