@@ -1664,23 +1664,9 @@ class EpisodeRunner:
             self._moments.did(action)  # an unstick press is a hole: it forgets them
         lost_before = self._setbacks
         settled = self._settle(state, action, self._frames_per_step, "ai")
-        route = self._route
-        if self._setbacks > lost_before and route is not None:
-            # A life no move from the start keeps, gone at the very step it went when
-            # the way was played before, is no reason to doubt the way (T-1120).
-            if (
-                from_route
-                and not route.passed_here()
-                and route.failed(LEAD + self._settled_before())
-            ):
-                log.info(
-                    "A life went at step %d while the AI was playing the way it remembers, "
-                    "so it no longer trusts that way from %d steps before there.",
-                    self._steps,
-                    LEAD + self._settled_before(),
-                )
-            if not settled:
-                self._loss_stands()  # the go ends with the loss: its story ends before it
+        if self._setbacks > lost_before and not settled:
+            self._doubt_way(from_route)
+            self._loss_stands()  # the go ends with the loss: its story ends before it
         if not settled:
             return False
         rose = self._signals.take_rises()
@@ -1699,6 +1685,10 @@ class EpisodeRunner:
             back = self._times_back
             if not self._ask_falls(fell):
                 return False
+            if not self._fell_anyway:
+                # Asked first (T-1121): a life that went whatever was played is no
+                # reason to doubt the way that was being played when it went.
+                self._doubt_way(from_route)
             if self._fell_anyway:
                 # The game said nothing played changes it (T-1119): there is no way
                 # past to look for, and the way remembered is not to blame.
@@ -1742,6 +1732,24 @@ class EpisodeRunner:
         elif not self._ask_rises(rose):
             return False
         return True
+
+    def _doubt_way(self, from_route: bool) -> None:
+        """A life went on the step just played: where it was a step of the way the AI
+        remembers, that way is cut ``LEAD`` steps before it (T-1014), as far as the
+        game has shown how long it takes over a lost life (T-1071). Not at a step
+        where a life went that no move from the go's start kept, and the way was kept
+        through (T-1120)."""
+        route = self._route
+        if not from_route or route is None or route.passed_here():
+            return
+        lead = LEAD + self._settled_before()
+        if route.failed(lead):
+            log.info(
+                "A life went at step %d while the AI was playing the way it remembers, "
+                "so it no longer trusts that way from %d steps before there.",
+                self._steps,
+                lead,
+            )
 
     def _unkept_from_start(self) -> bool:
         """The search just made for a way past a life lost found none, its tries began
