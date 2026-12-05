@@ -3407,11 +3407,12 @@ class EpisodeRunner:
             # time; the same moves played straight would be, and that is what the
             # story is held to be worth (T-1028).
             told = self._signals.again
-            self._route.did(
-                WAKE if self._woke else action if source == "ai" else None,
-                self._route.counted + reward + sum(amount for _, amount in told),
-                _with(self._signals.parts, told),  # what paid this step (T-1027)
-            )
+            paid = self._route.counted + reward + sum(amount for _, amount in told)
+            parts = _with(self._signals.parts, told)  # what paid this step (T-1027)
+            if self._woke:
+                self._route.woke(paid, parts)  # a wake press, played again (T-1123)
+            else:
+                self._route.did(action if source == "ai" else None, paid, parts)
         if action is not None:
             self._actions_seen.add(action)
         if len(self._fingerprint) < FINGERPRINT_STEPS:

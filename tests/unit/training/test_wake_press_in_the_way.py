@@ -9,6 +9,7 @@ wake press, and the way plays it again at the same step.
 
 from __future__ import annotations
 
+import json
 import logging
 
 import pytest
@@ -21,7 +22,7 @@ from retro_ai_lab.training.route import WAKE, Route
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import Lab, steps
 from tests.unit.training.test_looking_ahead import THING, Near, Played, looking
-from tests.unit.training.test_remembered_way import planted, remembering
+from tests.unit.training.test_remembered_way import remembering
 
 lab = going_back.lab  # the practice game behind the real services (pytest fixture)
 
@@ -46,33 +47,60 @@ def waking(lab: Lab, **kw: object) -> tuple[EpisodeRunner, Route, ExperimentHarn
     return remembering(lab, **kw)
 
 
+def planted_waking(route: Route, harness: ExperimentHarness, moves: tuple[int, ...]) -> None:
+    """As ``planted``, with :data:`WAKE` in ``moves`` kept as a wake press."""
+    route.begin((harness.slot, harness.taken))
+    for count, move in enumerate(moves, start=1):
+        if move == WAKE:
+            route.woke(count)
+        else:
+            route.did(move, count)
+    assert route.end() and route.moves == moves
+
+
 # ------------------------------------------------------------ the route
 
 
 def test_the_route_keeps_a_wake_press_and_writes_it_down() -> None:
     route = Route()
     route.begin("spot")
-    for paid, move in enumerate((3, WAKE, 3, 0), start=1):
-        route.did(move, float(paid))
+    route.did(3, 1.0)
+    route.woke(2.0)
+    route.did(3, 3.0)
+    route.did(0, 4.0)
     assert route.story == (3, WAKE, 3, 0)
     assert route.end() and route.moves == (3, WAKE, 3, 0)
     data = route.to_dict()
-    assert data["moves"] == [3, -1, 3, 0]
+    assert json.loads(json.dumps(data)) == data
+    # The moves written are the learner's, as ever; the wake press is told apart.
+    assert data["moves"] == [3, 0, 3, 0] and data["woke"] == [1]
     again = Route.from_dict(data, "spot")
-    assert again.moves == (3, WAKE, 3, 0)
+    assert again.moves == (3, WAKE, 3, 0) and again.to_dict() == data
     assert again.begin("spot") == (3, WAKE, 3, 0)
-    # Nothing else below nought, and no stand-ins for it.
-    for wrong in (-2, True, -1.0, "-1"):
-        other = Route()
-        other.begin("spot")
+    # A way with no wake press is written as it always was.
+    plain = Route()
+    plain.begin("spot")
+    plain.did(3, 1.0)
+    assert plain.end() and "woke" not in plain.to_dict()
+    # The learner's moves are never below nought: a wake press is only ever told so.
+    other = Route()
+    other.begin("spot")
+    for wrong in (WAKE, -2, True, -1.0, "-1"):
         with pytest.raises(ConfigurationError):
             other.did(wrong, 1.0)  # type: ignore[arg-type]
+    for woke in ([4], [-1], [1, 1], [True], ["1"], [1.0], 1, None):
         with pytest.raises(ConfigurationError):
-            Route.from_dict({**data, "moves": [3, wrong, 3, 0]}, "spot")
-    # A step that cannot be played again still ends the story.
+            Route.from_dict({**data, "woke": woke}, "spot")
+    with pytest.raises(ConfigurationError):
+        Route.from_dict({**data, "moves": [3, WAKE, 3, 0]}, "spot")
+    with pytest.raises(ConfigurationError):
+        other.woke(float("nan"))
+    # A step that cannot be played again still ends the story, and a wake press after
+    # it is not kept either.
     route.begin("spot")
     route.did(3, 1.0)
     route.did(None, 1.0)
+    route.woke(1.0)
     route.did(3, 2.0)
     assert route.story == (3,)
 
@@ -127,7 +155,7 @@ def test_with_no_wake_button_now_the_press_holds_nothing(lab: Lab) -> None:
     r, route, harness = waking(lab, unstick_buttons=())
     right = lab.move("right")
     way = (right, right, WAKE, right, right)
-    planted(route, harness, way)
+    planted_waking(route, harness, way)
     held = holding(lab)
     r.begin()
     steps(r, len(way))

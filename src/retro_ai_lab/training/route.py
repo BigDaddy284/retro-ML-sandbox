@@ -81,14 +81,11 @@ def _amount(value: object, what: str) -> float:
     return float(value)
 
 
-WAKE = -1  # a press that got a screen that stood still going (T-1123): no learner's move
-
-
-def _move(value: object) -> int:
-    """A move of the learner's, or :data:`WAKE`."""
-    if value == WAKE and not isinstance(value, bool) and isinstance(value, int):
-        return WAKE
-    return _whole(value, "A move")
+# A press that got a screen that stood still going (T-1123): no learner's move. The way
+# holds it at its step, and :meth:`Route.woke` is how it gets there; :meth:`Route.did`
+# takes the learner's moves only, and the way is written down with the steps it was at
+# under "woke".
+WAKE = -1
 
 
 SAME_PLACE = 2  # leads either side of a loss within which another was at the same place
@@ -108,6 +105,16 @@ def _parts(value: object) -> Parts:
             raise ConfigurationError(wrong)
         out.append((part[0], _amount(part[1], "What a reward row paid")))
     return tuple(out)
+
+
+def _woke_written(value: object, steps: int) -> list[int]:
+    """The steps of a way written down that are wake presses (T-1123)."""
+    if not isinstance(value, list):
+        raise ConfigurationError("A way written down has a list of the steps it woke at.")
+    woke = [_whole(at, "The step a wake press was at") for at in value]
+    if any(at >= steps for at in woke) or len(set(woke)) != len(woke):
+        raise ConfigurationError("A way written down woke at steps of its own, once each.")
+    return woke
 
 
 def _parts_written(value: object) -> Parts:
@@ -209,12 +216,16 @@ class Route:
         the go had been paid after each, what paid for each, and the steps at which a
         loss stood. The story of a go being played is not in it, and neither is the
         start: a saved spot is only a count while the app runs."""
-        return {
-            "moves": list(self._moves),
+        written: dict[str, Any] = {
+            "moves": [0 if move == WAKE else move for move in self._moves],
             "paid": list(self._paid),
             "by": [[[row, amount] for row, amount in parts] for parts in self._by],
             "stood": list(self._stood),
         }
+        woke = [at for at, move in enumerate(self._moves) if move == WAKE]
+        if woke:  # the steps that are wake presses (T-1123), written only where there are
+            written["woke"] = woke
+        return written
 
     @classmethod
     def from_dict(cls, data: object, start: Hashable) -> Route:
@@ -234,7 +245,9 @@ class Route:
         if not len(moves) == len(paid) == len(by):
             raise ConfigurationError("A way written down has pay for each of its moves.")
         route = cls()
-        route._moves = [_move(move) for move in moves]
+        route._moves = [_whole(move, "A move") for move in moves]
+        for at in _woke_written(data.get("woke", []), len(moves)):
+            route._moves[at] = WAKE
         route._paid = [_amount(amount, "What the go had been paid") for amount in paid]
         route._by = [_parts_written(parts) for parts in by]
         route._stood = [_whole(at, "The step a loss stood at") for at in stood]
@@ -296,8 +309,6 @@ class Route:
         (T-1027). Pay that comes with no row's name is nobody's and stays for good.
 
         ``None`` is a step that cannot be played again: the story ends before it.
-        :data:`WAKE` is a press that got a screen that stood still going (T-1123): it is
-        played again by pressing the buttons that do so.
         """
         paid = _amount(paid, "What the go has been paid")
         parts = _parts(by)
@@ -306,7 +317,19 @@ class Route:
         if move is None:
             self._live = False
             return
-        self._story.append(_move(move))
+        self._add(_whole(move, "A move"), paid, parts)
+
+    def woke(self, paid: float, by: Iterable[Part] = ()) -> None:
+        """One step of the go was a press that got a screen that stood still going
+        (T-1123): the story keeps it as :data:`WAKE`, to be played again by pressing the
+        buttons that do so then. ``paid`` and ``by`` are as for :meth:`did`."""
+        paid = _amount(paid, "What the go has been paid")
+        parts = _parts(by)
+        if self._live:
+            self._add(WAKE, paid, parts)
+
+    def _add(self, move: int, paid: float, parts: Parts) -> None:
+        self._story.append(move)
         self._story_paid.append(paid)
         self._story_by.append(parts)
         at = len(self._story) - 1
