@@ -238,3 +238,42 @@ def test_the_note_of_a_place_passed_goes_with_the_way() -> None:
     route.begin(None)
     route.passed()
     assert not route.passed_here()  # nothing while there is no story
+
+
+def test_from_the_oldest_moment_tried_not_the_newest(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Moments every 12 steps: the life count's search tries from step 24, then 12,
+    then the go's first step. It is that last one that says the search reached the
+    start."""
+    began = never_kept(monkeypatch, lab)
+    r, route, _ = unseeing(lab, keeps_per_go=1, moments=Moments(SLOTS, every=12, lead=10))
+    to_the_gap(lab, r, caplog)
+    assert began == [DIED_AT - 24, DIED_AT - 12, DIED_AT]
+    said = to_the_gap(lab, r, caplog)
+    assert said.count(KEPT % DIED_AT) == 1
+    assert len(route.story) == DIED_AT + AFTER
+
+
+def test_a_later_loss_with_no_search_stands(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """After a loss passed over, the next life lost in the go, with no search left
+    for it, is not taken for one no move from the start keeps."""
+    never_kept(monkeypatch, lab)
+    r, route, _ = unseeing(lab, keeps_per_go=1)
+    to_the_gap(lab, r, caplog)
+    lab.agent.script.clear()
+    r.begin()
+    with caplog.at_level(logging.INFO, logger=LOG):
+        caplog.clear()
+        steps(r, DIED_AT)
+        assert lab.game.state.lives == START_LIVES - 1
+        while lab.game.state.lives == START_LIVES - 1:
+            assert r.step()  # walking right, it falls into a gap again
+        said = [rec.getMessage() for rec in caplog.records if rec.name == LOG]
+    r.finish()
+    assert r.ways_sought == 1  # the one search of the go was the first loss's
+    assert said.count(KEPT % DIED_AT) == 1
+    assert not any(line.startswith("No move tried") and line != KEPT % DIED_AT for line in said)
+    assert len(route.story) < r.steps  # the second loss stood, and ended the story
