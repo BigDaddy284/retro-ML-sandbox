@@ -81,6 +81,16 @@ def _amount(value: object, what: str) -> float:
     return float(value)
 
 
+WAKE = -1  # a press that got a screen that stood still going (T-1123): no learner's move
+
+
+def _move(value: object) -> int:
+    """A move of the learner's, or :data:`WAKE`."""
+    if value == WAKE and not isinstance(value, bool) and isinstance(value, int):
+        return WAKE
+    return _whole(value, "A move")
+
+
 SAME_PLACE = 2  # leads either side of a loss within which another was at the same place
 DOUBLINGS = 3  # the most the lead is doubled: eight times as far at the fourth loss
 
@@ -224,7 +234,7 @@ class Route:
         if not len(moves) == len(paid) == len(by):
             raise ConfigurationError("A way written down has pay for each of its moves.")
         route = cls()
-        route._moves = [_whole(move, "A move") for move in moves]
+        route._moves = [_move(move) for move in moves]
         route._paid = [_amount(amount, "What the go had been paid") for amount in paid]
         route._by = [_parts_written(parts) for parts in by]
         route._stood = [_whole(at, "The step a loss stood at") for at in stood]
@@ -286,6 +296,8 @@ class Route:
         (T-1027). Pay that comes with no row's name is nobody's and stays for good.
 
         ``None`` is a step that cannot be played again: the story ends before it.
+        :data:`WAKE` is a press that got a screen that stood still going (T-1123): it is
+        played again by pressing the buttons that do so.
         """
         paid = _amount(paid, "What the go has been paid")
         parts = _parts(by)
@@ -294,7 +306,7 @@ class Route:
         if move is None:
             self._live = False
             return
-        self._story.append(_whole(move, "A move"))
+        self._story.append(_move(move))
         self._story_paid.append(paid)
         self._story_by.append(parts)
         at = len(self._story) - 1
@@ -481,4 +493,4 @@ class Route:
         self._by = again_by[:keep]
 
 
-__all__ = ["DOUBLINGS", "SAME_PLACE", "Part", "Parts", "Route"]
+__all__ = ["DOUBLINGS", "SAME_PLACE", "WAKE", "Part", "Parts", "Route"]

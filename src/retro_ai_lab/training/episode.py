@@ -11,6 +11,7 @@ episode can start from the same checkpoint (DESIGN.md §9).
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from collections import deque
@@ -53,7 +54,7 @@ from retro_ai_lab.training.earned import CONTROL_BEFORE, control_at_fall, fell_a
 from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
-from retro_ai_lab.training.route import Route
+from retro_ai_lab.training.route import WAKE, Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
@@ -946,6 +947,7 @@ class EpisodeRunner:
         self._from_start = False
         self._first_step = 0
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
+        self._woke = False  # the step being played is a wake press (T-1123)
         self._put_back_said = False  # this go's log has said a fall was the restore (T-1122)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
@@ -1580,6 +1582,7 @@ class EpisodeRunner:
         self._follow_deaths()
         state = self._state
         from_route = False  # this step's move is one of the way it remembers
+        self._woke = False  # this step is a wake press (T-1123)
         # On a screen where nothing changes (game over, a menu) the learner's menu has
         # no way out. Press the wake button the service found, if it has one; with
         # none known the go ends "stuck" and the service goes looking for it (T-844).
@@ -1613,6 +1616,7 @@ class EpisodeRunner:
             action = None
             self._unsticks += 1
             self._same_state = 0
+            self._woke = True  # the story keeps it, to be played again (T-1123)
             self._forced.clear()
             self._route_left = 0
             self._pressing = False
@@ -1648,9 +1652,18 @@ class EpisodeRunner:
             else:
                 with app_work.timed("step: choose"):
                     action = self._agent.choose(state)
-            # A button the game wants pressed again and again is let go on every
-            # other step of a move held on (T-1110).
-            names = self._agent.space.pressed(action, self._last_buttons)
+            if action == WAKE:
+                # A wake press the way remembers (T-1123): the buttons that get a
+                # screen going now, as a wake press is, and nobody's lesson.
+                names = frozenset(n for n in self._unstick_buttons if n in self._buttons)
+                action = None
+                self._unsticks += 1
+                self._same_state = 0
+                self._woke = True
+            else:
+                # A button the game wants pressed again and again is let go on every
+                # other step of a move held on (T-1110).
+                names = self._agent.space.pressed(action, self._last_buttons)
         held = [self._buttons[n] for n in names]
         self._last_buttons = frozenset(names)
         self._last_action = action
@@ -2372,7 +2385,15 @@ class EpisodeRunner:
         if not lives or plain is None:
             return True
         length = AHEAD + (self._dying or 0)
-        todo = (*self._forced, *([plain] * length))[:length]
+        # The moves queued up to a wake press: that is no move to play off the record
+        # (T-1123), and what follows it is another screen's.
+        queued = tuple(itertools.takewhile(lambda move: move != WAKE, self._forced))
+        if len(queued) < len(self._forced):
+            todo = queued[:length]
+        else:
+            todo = (*queued, *([plain] * length))[:length]
+        if not todo:
+            return True
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
             with fast, app_work.timed("step: look ahead"):
@@ -3285,6 +3306,7 @@ class EpisodeRunner:
         action = self._agent.space.matches(buttons).index
         self._last_buttons = self._agent.space.buttons_for(action)
         self._last_action = action
+        self._woke = False
         self._forced.clear()  # somebody else is playing: no list of moves holds (T-1004)
         self._route_left = 0
         self._pressing = False
@@ -3386,7 +3408,7 @@ class EpisodeRunner:
             # story is held to be worth (T-1028).
             told = self._signals.again
             self._route.did(
-                action if source == "ai" else None,
+                WAKE if self._woke else action if source == "ai" else None,
                 self._route.counted + reward + sum(amount for _, amount in told),
                 _with(self._signals.parts, told),  # what paid this step (T-1027)
             )
