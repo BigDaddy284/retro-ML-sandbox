@@ -15,7 +15,9 @@ lands again still differed on the way). Things are matched across button
 runs by where they started. The player is the thing that answered to the
 most buttons. One button only is a weak answer (the whole track scrolling
 past when the racer speeds up, for instance); the player normally answers
-to two or more (left and right, up and down, jump). A player standing on
+to two or more (left and right, up and down, jump). On a screen where nothing
+moves by itself it goes on moving while the button is held; a menu's cursor that
+jumps an item on and stands is no answer there (T-1126). A player standing on
 the ground is part of the ground's patch on a still screen, so it is cut
 out by its motion and may be first seen a frame late, without a kind.
 
@@ -34,6 +36,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from retro_ai_lab.core import ConfigurationError, Frame
@@ -54,6 +57,12 @@ MOVED = (
     4  # pixels apart, at the frame they differ most, for a run to count as "this button moved it"
 )
 SAME_START = 2  # pixels apart at the start for two runs' things to be the same thing
+# On a screen where nothing moves by itself, a held button moves the player on and on
+# (T-1126): from the first screen it moved on to the last, on at least this share of
+# the screens, and on at least GLIDES screens. A menu's cursor jumps once for a press
+# held, or now and then where a held button repeats, and stands still between.
+GLIDES = 3
+GLIDE_SHARE = 0.5
 
 Run = Callable[[frozenset[str], int], Sequence[Frame]]
 
@@ -134,6 +143,18 @@ class _Outcome:
     @property
     def start(self) -> tuple[int, int]:
         return self.path[min(self.path)]
+
+    @property
+    def glides(self) -> bool:
+        """It went on moving (T-1126): from the first screen it was seen to move on to
+        the last, on at least ``GLIDE_SHARE`` of them and on ``GLIDES`` or more. Screens
+        it was not seen on are passed over. A menu's cursor that jumps one item on for
+        a held button, as Batman's password cursor did on Boss's PC, does not."""
+        seen = [self.path[i] for i in sorted(self.path)]
+        moves = [i for i, (a, b) in enumerate(pairwise(seen)) if a != b]
+        if len(moves) < GLIDES:
+            return False
+        return len(moves) >= GLIDE_SHARE * (moves[-1] - moves[0] + 1)
 
     @property
     def moved(self) -> bool:
@@ -223,12 +244,16 @@ def find_player(
         raise ConfigurationError("frames must be at least 2.")
     catalogue = catalogue if catalogue is not None else ObjectCatalogue()
     base = _outcomes(run(frozenset(), frames), catalogue)
+    # Nothing moves by itself: a menu, or a screen like one. There a thing that jumps an
+    # item on for a held button and stands is a cursor, not the player (T-1126); in a
+    # game that goes on by itself (a road going by) a car may jump a lane and stand.
+    still = not any(o.moved for o in base)
     # Candidates: things that moved with a button held and did not do the same without.
     groups: list[_Group] = []
     for button in chosen:
         screens = run(frozenset({button}), frames)
         for o in _outcomes(screens, catalogue):
-            if not o.moved or _does_the_same(o, base):
+            if not o.moved or (still and not o.glides) or _does_the_same(o, base):
                 continue
             group = next((g for g in groups if _same(o.start, g.start, SAME_START + MOVED)), None)
             if group is None:
