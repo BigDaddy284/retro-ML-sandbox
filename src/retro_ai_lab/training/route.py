@@ -81,6 +81,13 @@ def _amount(value: object, what: str) -> float:
     return float(value)
 
 
+# A press that got a screen that stood still going (T-1123): no learner's move. The way
+# holds it at its step, and :meth:`Route.woke` is how it gets there; :meth:`Route.did`
+# takes the learner's moves only, and the way is written down with the steps it was at
+# under "woke".
+WAKE = -1
+
+
 SAME_PLACE = 2  # leads either side of a loss within which another was at the same place
 DOUBLINGS = 3  # the most the lead is doubled: eight times as far at the fourth loss
 
@@ -98,6 +105,16 @@ def _parts(value: object) -> Parts:
             raise ConfigurationError(wrong)
         out.append((part[0], _amount(part[1], "What a reward row paid")))
     return tuple(out)
+
+
+def _woke_written(value: object, steps: int) -> list[int]:
+    """The steps of a way written down that are wake presses (T-1123)."""
+    if not isinstance(value, list):
+        raise ConfigurationError("A way written down has a list of the steps it woke at.")
+    woke = [_whole(at, "The step a wake press was at") for at in value]
+    if any(at >= steps for at in woke) or len(set(woke)) != len(woke):
+        raise ConfigurationError("A way written down woke at steps of its own, once each.")
+    return woke
 
 
 def _parts_written(value: object) -> Parts:
@@ -199,12 +216,16 @@ class Route:
         the go had been paid after each, what paid for each, and the steps at which a
         loss stood. The story of a go being played is not in it, and neither is the
         start: a saved spot is only a count while the app runs."""
-        return {
-            "moves": list(self._moves),
+        written: dict[str, Any] = {
+            "moves": [0 if move == WAKE else move for move in self._moves],
             "paid": list(self._paid),
             "by": [[[row, amount] for row, amount in parts] for parts in self._by],
             "stood": list(self._stood),
         }
+        woke = [at for at, move in enumerate(self._moves) if move == WAKE]
+        if woke:  # the steps that are wake presses (T-1123), written only where there are
+            written["woke"] = woke
+        return written
 
     @classmethod
     def from_dict(cls, data: object, start: Hashable) -> Route:
@@ -225,6 +246,8 @@ class Route:
             raise ConfigurationError("A way written down has pay for each of its moves.")
         route = cls()
         route._moves = [_whole(move, "A move") for move in moves]
+        for at in _woke_written(data.get("woke", []), len(moves)):
+            route._moves[at] = WAKE
         route._paid = [_amount(amount, "What the go had been paid") for amount in paid]
         route._by = [_parts_written(parts) for parts in by]
         route._stood = [_whole(at, "The step a loss stood at") for at in stood]
@@ -294,7 +317,19 @@ class Route:
         if move is None:
             self._live = False
             return
-        self._story.append(_whole(move, "A move"))
+        self._add(_whole(move, "A move"), paid, parts)
+
+    def woke(self, paid: float, by: Iterable[Part] = ()) -> None:
+        """One step of the go was a press that got a screen that stood still going
+        (T-1123): the story keeps it as :data:`WAKE`, to be played again by pressing the
+        buttons that do so then. ``paid`` and ``by`` are as for :meth:`did`."""
+        paid = _amount(paid, "What the go has been paid")
+        parts = _parts(by)
+        if self._live:
+            self._add(WAKE, paid, parts)
+
+    def _add(self, move: int, paid: float, parts: Parts) -> None:
+        self._story.append(move)
         self._story_paid.append(paid)
         self._story_by.append(parts)
         at = len(self._story) - 1
@@ -382,6 +417,12 @@ class Route:
         Nothing is cut when the way ends earlier than that, when the go had left the
         way before there (it went back and played something else), or when the story
         is over and no longer says where the go is.
+
+        Nor does the way end part of the way through getting a still screen going
+        (T-1123): where a wake press comes after the last step that paid something
+        before the cut, the way is cut before that press, and the go wakes the game as
+        it finds it. A way that ended between the presses left the next goes in a menu,
+        every go the same.
         """
         _whole(lead, "The lead")
         if not self._live:
@@ -389,8 +430,22 @@ class Route:
         keep = max(0, len(self._story) - lead)
         if keep >= len(self._moves) or self._story[:keep] != self._moves[:keep]:
             return False
-        self._cut_way(keep)
+        self._cut_way(self._woken_whole(keep))
         return True
+
+    def _woken_whole(self, keep: int) -> int:
+        """Where to cut the way to keep ``keep`` steps of it, no wake press after the
+        last step that was paid for kept."""
+        before = 0.0
+        paid_at = -1
+        for at, paid in enumerate(self._paid[:keep]):
+            if paid > before:
+                paid_at = at
+            before = paid
+        for at in range(paid_at + 1, keep):
+            if self._moves[at] == WAKE:
+                return at
+        return keep
 
     def gone(self, ids: Iterable[str]) -> frozenset[str]:
         """The reward rows ``ids`` pay no longer (the AI dropped the guess one went by,
@@ -481,4 +536,4 @@ class Route:
         self._by = again_by[:keep]
 
 
-__all__ = ["DOUBLINGS", "SAME_PLACE", "Part", "Parts", "Route"]
+__all__ = ["DOUBLINGS", "SAME_PLACE", "WAKE", "Part", "Parts", "Route"]
