@@ -103,6 +103,8 @@ class Shots:
         self.folder = folder
         self.most = most
         self.saved = 0
+        self.stuck_saved = 0
+        self.next_start = False
         self.ring: list[tuple[int, object]] = []
         self.fell: list[str] = []
         self.kind = VariableKind.LIVES
@@ -125,9 +127,46 @@ class Shots:
         except Exception:
             return None
 
+    def save_ring(self, label: str, step: int) -> None:
+        """Save the kept screens and the screen now, named by ``label``."""
+        now = self.screen()
+        for i, (at, frame) in enumerate([*self.ring, (step, now)]):
+            if frame is None:
+                continue
+            write_png(
+                self.folder / f"{label}_{i:02d}_step{at}.png",
+                frame.width,  # type: ignore[attr-defined]
+                frame.height,  # type: ignore[attr-defined]
+                frame.channels,  # type: ignore[attr-defined]
+                frame.pixels,  # type: ignore[attr-defined]
+            )
+
+    def go_ended(self, step: int, goes: int, ended_by: str, go_steps: int) -> None:
+        """A go just ended: where it ended "stuck" (the first ``most`` times), save the
+        last screens before it, and the first screen of the next go."""
+        if ended_by == "stuck" and self.stuck_saved < self.most:
+            self.stuck_saved += 1
+            self.save_ring(f"stuck{self.stuck_saved:02d}_go{goes}_after{go_steps}steps", step)
+            self.next_start = True
+        self.ring.clear()
+
     def after_step(self, step: int, goes: int) -> None:
+        if self.next_start:
+            self.next_start = False
+            frame = self.screen()
+            if frame is not None:
+                write_png(
+                    self.folder / f"start_go{goes + 1}_step{step}.png",
+                    frame.width,  # type: ignore[attr-defined]
+                    frame.height,  # type: ignore[attr-defined]
+                    frame.channels,  # type: ignore[attr-defined]
+                    frame.pixels,  # type: ignore[attr-defined]
+                )
         if self.saved >= self.most:
             self.fell.clear()
+            if self.stuck_saved < self.most and step % self.EVERY == 0:
+                self.ring.append((step, self.screen()))
+                del self.ring[: -self.KEPT]
             return
         if self.fell:
             what = self.fell[0]
@@ -299,11 +338,19 @@ def main() -> int:
         told = began
         steps = 0
         shots = Shots(ctx, out / "shots", args.shots) if args.shots > 0 else None
+        goes_seen = training.episodes
         while time.monotonic() < limit:
             if training.step() is False:
                 break
             steps += 1
             if shots is not None:
+                if training.episodes != goes_seen:
+                    goes_seen = training.episodes
+                    last = list(training.history)[-1] if training.history else None
+                    if last is not None:
+                        shots.go_ended(
+                            steps, goes_seen, str(last.result.ended_by), int(last.result.steps)
+                        )
                 shots.after_step(steps, training.episodes)
             now = time.monotonic()
             if now - told >= 60:
