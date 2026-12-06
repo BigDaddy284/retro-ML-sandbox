@@ -85,6 +85,8 @@ def test_only_about_the_place() -> None:
     far = 20 + SAME_PLACE * LEAD + 1
     story(route, far)
     assert not route.nothing_further_back(LEAD)
+    # However long the game's pause over a lost life, which would leave nothing.
+    assert not route.nothing_further_back(LEAD, far)
     route.end()
     story(route, 20 + SAME_PLACE * LEAD)  # as near as a place counts: 80 steps in
     # About the place, but twice the lead, 60 steps, leaves 20 of the 80: there is
