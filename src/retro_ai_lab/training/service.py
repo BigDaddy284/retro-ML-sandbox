@@ -1744,10 +1744,10 @@ class TrainingService:
 
     def _look_for_play(self) -> bool:
         """Called by a go at the steps it looks for the AI on the screen (T-1124): from
-        where the game is now, does a thing on the screen move with three or more of
-        the AI's buttons? Where it does, the spot is saved, to start the goes from
-        before the next go, and True tells the go to look no more. The game is left
-        where it was either way."""
+        where the game is now, does a thing on the screen move with the AI's buttons?
+        At the start nothing did: where something does, play has begun. The spot is
+        saved, to start the goes from before the next go, and True tells the go to
+        look no more. The game is left where it was either way."""
         runner, harness = self._runner, self._harness
         if runner is None or harness is None or not harness.available():
             return False
@@ -1756,7 +1756,7 @@ class TrainingService:
         except (ConfigurationError, UnsupportedCapabilityError) as exc:
             log.info("Could not look for itself on the screen: %s", exc)
             return False
-        if found is None or found.confidence < Confidence.HIGH:
+        if found is None:
             return False
         self._connection.call(lambda a: a.save_state(PLAY_SLOT))
         self._play_found = (found, self._episodes + 1, runner.steps)

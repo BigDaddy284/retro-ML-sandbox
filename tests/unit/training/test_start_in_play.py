@@ -6,8 +6,8 @@ the screen; the AI can't see itself yet." Every go spent its first 80 steps or m
 the title, the black screen and the STAGE 1-1 card, took values that fall there for
 life counts, and some never left the title or the password screen. Now a go that
 starts so looks for the AI on the screen as it plays, at set steps; where a thing
-moves with three or more of its buttons, that spot is saved, and the goes start from
-it from the next go on.
+moves with its buttons, that spot is saved, and the goes start from it from the next
+go on.
 """
 
 from __future__ import annotations
@@ -111,12 +111,29 @@ def test_a_go_that_finds_itself_moves_the_start_there(
     t.stop()
 
 
-@pytest.mark.parametrize("weak", [TWO, ONE])
-def test_a_thing_that_moves_with_fewer_than_three_buttons_is_not_play(
-    lab: Lab, monkeypatch: pytest.MonkeyPatch, weak: PlayerFinding
+@pytest.mark.parametrize("found", [TWO, ONE])
+def test_a_thing_that_moves_with_one_button_or_two_is_found_too(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, found: PlayerFinding
 ) -> None:
+    """Something moving with the buttons where nothing did at the start: play has
+    begun, however sure the AI is yet that it is itself (that it learns on)."""
+    k = lab.connect()
+    finder = Finder(lab, [None, found])
+    monkeypatch.setattr(module, "find_player_in_game", finder)
+    t = lab.training
+    t.start(Mode.INDEPENDENT)
+    harness = t.harness
+    assert harness is not None
+    taken = harness.taken
+    play_goes(lab, 2)
+    assert finder.steps[1:] == [20]
+    assert harness.taken == taken + 1 and k.player == found
+    t.stop()
+
+
+def test_nothing_found_moves_nothing(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
     lab.connect()
-    finder = Finder(lab, [None] + [weak] * 40)
+    finder = Finder(lab, [None] * 40)
     monkeypatch.setattr(module, "find_player_in_game", finder)
     t = lab.training
     t.start(Mode.INDEPENDENT)
