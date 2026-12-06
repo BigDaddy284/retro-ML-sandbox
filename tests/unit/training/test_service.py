@@ -2020,18 +2020,26 @@ def test_a_weak_answer_is_looked_for_once_per_start(
     import retro_ai_lab.training.service as module
 
     lab.connect()
-    calls: list[int] = []
-    monkeypatch.setattr(module, "find_player_in_game", lambda *a, **kw: calls.append(1))
+    calls: list[int | None] = []  # the go's step at each look (None: before a go)
+
+    def look(*_a: object, **_kw: object) -> None:
+        runner = lab.training.episode
+        calls.append(None if runner is None else runner.steps)
+
+    monkeypatch.setattr(module, "find_player_in_game", look)
     t = lab.training
     t.start(Mode.INDEPENDENT)
     for _ in range(30):
         t.step()
     t.stop()
-    assert calls == [1]  # nothing found: not asked again until the next Start
+    # Nothing found at the start: it is not looked for there again until the next Start.
+    # Boss chose (6 Dec, T-1124) that the go then looks as it plays, at its set steps
+    # (20 by now), for where play begins.
+    assert calls == [None, 20]
     t.start(Mode.INDEPENDENT)
     t.step()
     t.stop()
-    assert calls == [1, 1]
+    assert calls == [None, 20, None]
 
 
 # ------------------------------------------------ T-976: it looks at the screen while it plays
