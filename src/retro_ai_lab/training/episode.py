@@ -260,6 +260,10 @@ class EpisodeSignals:
         self._life_began: dict[str, int] = {}
         self._life_fell: set[str] = set()
         self._life_out: set[str] = set()
+        # Life count guesses of the AI's own whose falls tell no life lost (T-1125): the
+        # values read are its guesses, and those that fell by more than one in this go.
+        self._own_lives = False
+        self._life_jumped: set[str] = set()
         self._overs = 0  # of the restarts since the last take, those such a count told
         self._over = False
         bus.subscribe(RewardEarned, self._on_reward)
@@ -358,6 +362,7 @@ class EpisodeSignals:
         self._life_began = {}
         self._life_fell = set()
         self._life_out = set()
+        self._life_jumped = set()
         self._overs = 0
         self._over = False
         self._listening = True
@@ -418,6 +423,7 @@ class EpisodeSignals:
         self._life_began = {}
         self._life_fell = set()
         self._life_out = set()
+        self._life_jumped = set()
         return out
 
     def take_guess_falls(self) -> tuple[str, ...]:
@@ -447,10 +453,50 @@ class EpisodeSignals:
         """
         self._watched = ids
 
-    def watch_lives(self, names: Mapping[str, str]) -> None:
+    def watch_lives(self, names: Mapping[str, str], *, guessed: bool = False) -> None:
         """The values the game being over is read from, each with the name the log
-        gives it (T-1050): those lives lost are counted on that are no health guess."""
+        gives it (T-1050): those lives lost are counted on that are no health guess.
+        ``guessed``: they are the AI's own life count guesses, not values a person's
+        reward is on; a fall of more than one on one of them is no life lost, and it
+        tells none for the rest of the go (T-1125)."""
         self._lives = dict(names)
+        self._own_lives = guessed
+
+    @property
+    def set_aside(self) -> tuple[str, ...]:
+        """The life count guesses whose falls tell no life lost in this go (T-1125),
+        in their order."""
+        return tuple(sorted(self._life_jumped))
+
+    def _jumped(self, value: str, before: int, after: int) -> bool:
+        """Is this fall on a life count guess of the AI's own no life lost (T-1125)?
+
+        A count of lives falls by one. It falls by more only when the game is over and
+        a new one gives the lives anew, from below nought, at what the go began with
+        (T-1050). Any other fall of more than one says the value is no count of lives:
+        Batman's ram[20] on Boss's PC, judged on the title where it hardly moved,
+        jumped to anything at every step of play and was counted as 23 lives lost in a
+        go. From that fall on, none of its falls is a life lost in this go. A rise
+        tells nothing: a new game, or the game put back to before a life went.
+        """
+        if not self._own_lives or value not in self._lives:
+            return False
+        if value in self._life_jumped:
+            return True
+        if before - after < 2:
+            return False
+        began = self._life_began.get(value, before)
+        if value in self._life_fell and after == began:
+            return False  # given anew: the game over (T-1050)
+        self._life_jumped.add(value)
+        log.info(
+            "%s went from %d to %d in one step: a count of lives falls by one, so it is no "
+            "count of lives. Its falls are not counted as lives lost for the rest of this go.",
+            self._lives[value],
+            before,
+            after,
+        )
+        return True
 
     def _on_reward(self, event: RewardEarned) -> None:
         if not self._listening:
@@ -500,7 +546,21 @@ class EpisodeSignals:
             for e in update.events
         ):
             self._scores += 1  # T-976
+        jumped: set[str] = set()  # life count guesses whose fall is no life lost (T-1125)
         for event in update.events:
+            value = event.variable_id
+            if (
+                event.kind in (EventKind.SETBACK, EventKind.DOWN)
+                and value is not None
+                and value not in jumped
+                and event.before is not None
+                and event.after is not None
+                and self._jumped(value, event.before, event.after)
+            ):
+                jumped.add(value)
+        for event in update.events:
+            if event.variable_id in jumped:
+                continue  # no life lost, and no fall to ask about (T-1125)
             if event.kind in (EventKind.SETBACK, EventKind.DOWN) and event.variable_id is not None:
                 self._guess_fell[event.variable_id] = None  # watched or not (T-1118)
             if event.kind is EventKind.RESET:
@@ -3532,7 +3592,8 @@ class EpisodeRunner:
         # filled up again in play (T-1050).
         counted = sorted((knowledge.get(i) for i in ids), key=lambda v: (v.region, v.offset))
         self._signals.watch_lives(
-            {v.id: _named(v) for v in counted if v.kind is not VariableKind.HEALTH}
+            {v.id: _named(v) for v in counted if v.kind is not VariableKind.HEALTH},
+            guessed=not yours,
         )
         if ids == self._watched_last:
             return
