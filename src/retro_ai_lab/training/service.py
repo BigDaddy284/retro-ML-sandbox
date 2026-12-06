@@ -85,7 +85,7 @@ from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import Route
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Confidence, Variable, VariableKind
-from retro_ai_lab.understanding.player import find_player_in_game
+from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
 from retro_ai_lab.understanding.wakeup import find_wake_button, inputs_matter, probe_inputs
 
 CHECKPOINT_SLOT = "training"
@@ -128,6 +128,7 @@ NOT_LISTENING = (
 FAST_SPEED = 64.0  # EmuHawk's client.speedmode tops out at 6400% (T-836)
 PRACTISE_SLOT = "practise"  # the save-state slot of the spot the child pinned (T-508)
 ASKED_SLOT = "asked"  # where the game was when it was asked whether its start listens (T-1100)
+PLAY_SLOT = "play"  # where a go found the AI on the screen, to start the goes from (T-1124)
 WAY_FORMAT = 1  # of the file a remembered way is written down in (T-1064)
 
 
@@ -374,6 +375,11 @@ class TrainingService:
         self._needs_wake = False
         self._probe_listening = False  # ask the game directly at the next go start (T-848)
         self._player_checked = False  # looked for itself on the screen since Start (T-974)
+        # The goes start where nothing moves with the AI's buttons (a title, a menu): the
+        # goes look for the AI on the screen as they play, and where it is found, saved
+        # in PLAY_SLOT, becomes the goes' start before the next go (T-1124).
+        self._seek_play = False
+        self._play_found: tuple[PlayerFinding, int, int] | None = None  # (it, go, step)
         self._watch: ScreenWatch | None = None  # what the AI makes of the screen (T-976)
         self._can_see = False
         self._last_go: tuple[tuple[str, ...], bool] | None = None
@@ -866,6 +872,8 @@ class TrainingService:
             raise ConfigurationError("The game went away just as training was starting.")
         self._probe_listening = True  # the first go asks whether the game listens (T-848)
         self._player_checked = False
+        self._seek_play = False
+        self._play_found = None
         self._status = Status.RUNNING
         self._discovery.set_experiments_allowed(False)  # not over the game's link (T-839)
         self._apply_speed()
@@ -1539,11 +1547,16 @@ class TrainingService:
                 self._player_checked = True
                 with self._flat_out():
                     self._find_player()
+            if self._play_found is not None and self._mode.ai_plays:
+                with self._flat_out():
+                    self._start_in_play()
             self._update_watch()
             if self._doomed_suspect is not None and self._mode.ai_plays:
                 suspect, self._doomed_suspect = self._doomed_suspect, None
                 with self._flat_out():
                     self._move_start_past_loss(suspect)
+            seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
+            self._runner.set_play_seeker(self._look_for_play if seeking else None)
             self._runner.begin(restore=self._mode.ai_plays)
             self._discovery.begin_go()  # what moves from here on was moved by play (T-870)
         except EmulatorError:
@@ -1705,6 +1718,9 @@ class TrainingService:
                 log.info(
                     "Pressing the buttons moved nothing on the screen; the AI can't see itself yet."
                 )
+                # A title or a menu, most likely: the goes look for it as they play,
+                # and start where it is found (T-1124).
+                self._seek_play = True
             return
         if sure and (found.confidence < Confidence.MEDIUM or found.colours is None):
             return  # what it had is at least as good: kept
@@ -1724,6 +1740,54 @@ class TrainingService:
             )
         if knowledge.player != found:
             knowledge.player = found
+            self._discovery.save()
+
+    def _look_for_play(self) -> bool:
+        """Called by a go at the steps it looks for the AI on the screen (T-1124): from
+        where the game is now, does a thing on the screen move with three or more of
+        the AI's buttons? Where it does, the spot is saved, to start the goes from
+        before the next go, and True tells the go to look no more. The game is left
+        where it was either way."""
+        runner, harness = self._runner, self._harness
+        if runner is None or harness is None or not harness.available():
+            return False
+        try:
+            found = find_player_in_game(self._connection, self._playing_buttons())
+        except (ConfigurationError, UnsupportedCapabilityError) as exc:
+            log.info("Could not look for itself on the screen: %s", exc)
+            return False
+        if found is None or found.confidence < Confidence.HIGH:
+            return False
+        self._connection.call(lambda a: a.save_state(PLAY_SLOT))
+        self._play_found = (found, self._episodes + 1, runner.steps)
+        return True
+
+    def _start_in_play(self) -> None:
+        """A go found the AI on the screen (T-1124): the spot it was found at becomes the
+        start of the goes, and what it found is what the AI knows of itself."""
+        found, self._play_found = self._play_found, None
+        harness, knowledge = self._harness, self._discovery.knowledge
+        if found is None or harness is None or not harness.available():
+            return
+        finding, go, step = found
+        self._connection.call(lambda a: a.load_state(PLAY_SLOT))
+        self._checkpoint(harness)
+        self._seek_play = False
+        log.info(
+            "The goes started where nothing on the screen moved with the AI's buttons (a "
+            "title or a menu, most likely). %d steps into go %d it found itself: %s The goes "
+            "start there from now on, where it plays.",
+            step,
+            go,
+            finding.describe(),
+        )
+        if finding.colours is not None:
+            log.info(
+                "It knows what it looks like (%s) and will pick itself out of every screen.",
+                finding.colours.describe(),
+            )
+        if knowledge is not None and knowledge.player != finding:
+            knowledge.player = finding
             self._discovery.save()
 
     def _wake_up(self) -> bool:

@@ -121,6 +121,11 @@ FALL_ON = 45
 # The step of a go on which it asks the game which buttons want pressing again and
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
+# The steps of a go at which it looks for the AI on the screen, while the service asks
+# (T-1124): the goes start where nothing moves with the AI's buttons, a title or a
+# menu, and play begins somewhere on from there. Closer together early, where a menu
+# gives way to play; further apart later, where a long intro may still be playing.
+LOOK_FOR_PLAY_AT = frozenset((20, 40, 60, 80, 120, 160, 240, 320, 480))
 NOW_SLOT = "back_now"  # where the present is saved while a search plays its tries (T-1007)
 # Steps a search wants before the step a loss was settled at (T-1031): what going back
 # ``LEAD`` steps from the counter leaves on the practice game, where the fall and the
@@ -948,6 +953,9 @@ class EpisodeRunner:
         self._first_step = 0
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
         self._woke = False  # the step being played is a wake press (T-1123)
+        # Asked at LOOK_FOR_PLAY_AT whether the AI is on the screen now (T-1124); True
+        # stops the asking for the go. None while nobody asks.
+        self._play_seeker: Callable[[], bool] | None = None
         self._put_back_said = False  # this go's log has said a fall was the restore (T-1122)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
@@ -1625,6 +1633,8 @@ class EpisodeRunner:
                 return False
             if self._steps == HELD_AT and not self._ask_held():
                 return False
+            if self._steps in LOOK_FOR_PLAY_AT and not self._look_for_play():
+                return False
             back = self._times_back
             if not self._look_ahead():
                 return False
@@ -1864,6 +1874,31 @@ class EpisodeRunner:
                             plays,
                         )
                 self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        return True
+
+    def set_play_seeker(self, look: Callable[[], bool] | None) -> None:
+        """Who to ask, at the steps in ``LOOK_FOR_PLAY_AT``, whether the AI is on the
+        screen now (T-1124): ``look`` leaves the game where it was, and True from it
+        ends the asking for this go. None: nobody asks."""
+        if look is not None and not callable(look):
+            raise ConfigurationError("The one who looks for play must be callable.")
+        self._play_seeker = look
+
+    def _look_for_play(self) -> bool:
+        """Ask whether the AI is on the screen now (T-1124), off the record. False if
+        the link dropped."""
+        look = self._play_seeker
+        if look is None:
+            return True
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                if look():
+                    self._play_seeker = None
         except EmulatorError:
             self._ended_by = "disconnected"
             self._signals.stop()
