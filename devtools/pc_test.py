@@ -204,6 +204,83 @@ class Shots:
             del self.ring[: -self.KEPT]
 
 
+TIMED = (
+    "_ask_rises",
+    "_ask_held",
+    "_ask_control",
+    "_ask_falls",
+    "_look_for_play",
+    "_seek",
+    "_settled",
+    "_way_back",
+    "_look_ahead",
+    "_stands_still",
+    "_press_on",
+)
+
+
+class Timing:
+    """Where each go's time goes: the runner's searches and askings (inclusive: _settled
+    and _way_back run inside _seek), the whole of each step, and the app's own timings
+    (``app_work``, which holds the discovery's work too). One "Time:" line a go."""
+
+    def __init__(self) -> None:
+        from retro_ai_lab.training.episode import EpisodeRunner
+
+        self.go: dict[str, list[float]] = {}
+        self.all: dict[str, list[float]] = {}
+        self.step_s = 0.0
+        self.all_step_s = 0.0
+        self.steps = 0
+        for name in TIMED:
+            real = getattr(EpisodeRunner, name, None)
+            if real is None:
+                continue
+            setattr(EpisodeRunner, name, self._wrap(name, real))
+
+    def _wrap(self, name: str, real: object) -> object:
+        def timed(*a: object, **kw: object) -> object:
+            began = time.perf_counter()
+            try:
+                return real(*a, **kw)  # type: ignore[operator]
+            finally:
+                took = time.perf_counter() - began
+                for book in (self.go, self.all):
+                    entry = book.setdefault(name, [0, 0.0])
+                    entry[0] += 1
+                    entry[1] += took
+
+        return timed
+
+    def stepped(self, took: float) -> None:
+        self.step_s += took
+        self.all_step_s += took
+        self.steps += 1
+
+    @staticmethod
+    def _line(book: dict[str, list[float]]) -> str:
+        parts = sorted(book.items(), key=lambda kv: -kv[1][1])
+        return ", ".join(f"{n.strip('_')} {t:.1f} s ({int(c)})" for n, (c, t) in parts) or "none"
+
+    def go_ended(self, goes: int, go_steps: int) -> None:
+        from retro_ai_lab.core.worklog import app_work
+
+        _, work = app_work.take_window(quiet_under_s=0.2)
+        logging.getLogger("pc_test.time").info(
+            "Time: go %d, %d steps, %.1f s in its steps: %s. App work: %s",
+            goes,
+            go_steps,
+            self.step_s,
+            self._line(self.go),
+            work,
+        )
+        self.go = {}
+        self.step_s = 0.0
+
+    def summary(self) -> str:
+        return f"{self.all_step_s:.1f} s in {self.steps} steps: {self._line(self.all)}"
+
+
 def watch_the_way() -> None:
     """Log, as "Way:" lines, where each go's story (what it remembers of itself) ends
     and why, and what the remembered way is at each go's start and end."""
@@ -351,10 +428,18 @@ def main() -> int:
         steps = 0
         shots = Shots(ctx, out / "shots", args.shots) if args.shots > 0 else None
         goes_seen = training.episodes
+        timing = Timing()
+        timed_goes = training.episodes
         while time.monotonic() < limit:
+            stepped = time.perf_counter()
             if training.step() is False:
                 break
+            timing.stepped(time.perf_counter() - stepped)
             steps += 1
+            if training.episodes != timed_goes:
+                timed_goes = training.episodes
+                done = list(training.history)[-1] if training.history else None
+                timing.go_ended(timed_goes, int(done.result.steps) if done is not None else 0)
             if shots is not None:
                 if training.episodes != goes_seen:
                     goes_seen = training.episodes
@@ -383,6 +468,7 @@ def main() -> int:
             f"Trained for {wall / 60:.1f} minutes: {training.episodes} goes ended, {steps} steps. "
             f"The table below has the last {len(history)} of them."
         )
+        say(f"Where the time went (searches and askings inclusive): {timing.summary()}")
         say()
         say(
             "go  steps  frames  points  lives-lost  first-lost-at  went-back  kept  began-with  ended-by"
