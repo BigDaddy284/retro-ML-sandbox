@@ -165,6 +165,10 @@ class Route:
         # The steps of the story at which a life went that nothing tried from the go's
         # start kept, and the way was kept through it (T-1120). Not written down.
         self._passed: list[int] = []
+        # The steps of the story at which a loss stood whose cut left nothing of the
+        # story: the go after came at the place from its first step (T-1127). Not
+        # written down.
+        self._bare: list[int] = []
 
     # ------------------------------------------------------------ what is remembered
 
@@ -268,6 +272,7 @@ class Route:
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
         self._passed = []
+        self._bare = []
 
     def forget(self) -> None:
         """Drop the remembered way: it no longer leads anywhere. Nor do the places
@@ -276,6 +281,7 @@ class Route:
         self._start = None
         self._stood.clear()
         self._passed.clear()
+        self._bare.clear()
 
     # ------------------------------------------------------------ a go
 
@@ -359,6 +365,8 @@ class Route:
         _whole(lead, "The lead")
         if not self._live:
             return
+        if lead >= len(self._story):
+            self._bare.append(len(self._story))
         self._cut_story(max(0, len(self._story) - lead))
         self._live = False
 
@@ -375,13 +383,36 @@ class Route:
         While the story is over it no longer says where the go is: the answer is
         ``lead``, and nothing is noted.
         """
+        doubled = self.lead_here(lead)
+        if self._live:
+            self._stood.append(len(self._story))
+        return doubled
+
+    def lead_here(self, lead: int) -> int:
+        """The lead :meth:`loss_stands` would give for a loss on the step just played,
+        nothing noted (T-1127): ``lead`` doubled for each loss that stood at about this
+        place before, ``DOUBLINGS`` times at most. ``lead`` while the story is over."""
         _whole(lead, "The lead")
         if not self._live:
             return lead
         at = len(self._story)
         near = sum(1 for was in self._stood if abs(was - at) <= SAME_PLACE * lead)
-        self._stood.append(at)
         return lead << min(near, DOUBLINGS)
+
+    def nothing_further_back(self, lead: int, pause: int = 0) -> bool:
+        """Whether a loss on the step just played could only be come at from further
+        back by remembering nothing (T-1127): a loss stood at about this place before
+        (within ``SAME_PLACE`` leads of ``lead``) and its cut left nothing of the story,
+        so the go after came at the place from its first step; and the lead this loss
+        would stand with, ``pause`` steps added, leaves nothing again. Nothing is
+        noted. False while the story is over."""
+        _whole(pause, "The pause")
+        if not self._live:
+            return False
+        at = len(self._story)
+        if not any(abs(was - at) <= SAME_PLACE * lead for was in self._bare):
+            return False
+        return self.lead_here(lead) + pause >= at
 
     def stood_about_here(self, lead: int) -> bool:
         """Whether a loss stood at about the place the story is at now, in this go or

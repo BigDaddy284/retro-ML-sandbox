@@ -1816,6 +1816,20 @@ class EpisodeRunner:
                     assert self._route is not None
                     self._route.passed()
                     self._play_on(playing)
+                elif self._times_back == back and self._nothing_further_back():
+                    # The go before came at the place from its first step, and a life
+                    # went for good about here all the same (T-1127): cutting back
+                    # again would leave nothing remembered of this go either.
+                    log.info(
+                        "A life went at step %d and no way past was found, about where one "
+                        "went for good in an earlier go that the AI came at from the go's "
+                        "first step: there is nowhere further back to come at it from, so the AI "
+                        "keeps the way it remembers and goes on remembering this go.",
+                        self._steps,
+                    )
+                    assert self._route is not None
+                    self._route.passed()
+                    self._play_on(playing)
                 elif self._times_back == back:
                     self._loss_stands()  # the story ends before it (T-1014)
             if waiting and self._times_back == back:
@@ -1859,6 +1873,16 @@ class EpisodeRunner:
         remembered would only cut it to nothing."""
         route = self._route
         return self._from_start and route is not None and route.stood_about_here(LEAD)
+
+    def _nothing_further_back(self) -> bool:
+        """The search just made for a way past a life lost found none, a loss stood
+        at about this place before and its cut left nothing of that go's story, and
+        this loss would leave nothing too (T-1127, :meth:`Route.nothing_further_back`).
+        Smash T.V. on Boss's PC lost its first life 113 to 153 steps into every go;
+        from the third go on each go's story was cut back to nothing there, and nothing
+        any go played after its first life lost was remembered."""
+        route = self._route
+        return route is not None and route.nothing_further_back(LEAD, self._settled_before())
 
     def _play_on(self, playing: tuple[tuple[int, ...], int] | None) -> None:
         """Go on with the way remembered past a life lost that nothing it could have
