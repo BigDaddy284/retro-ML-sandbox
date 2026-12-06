@@ -104,6 +104,7 @@ class Shots:
         self.most = most
         self.saved = 0
         self.stuck_saved = 0
+        self.step = 0
         self.next_start = False
         self.ring: list[tuple[int, object]] = []
         self.fell: list[str] = []
@@ -118,6 +119,16 @@ class Shots:
         if best is None:
             return
         for e in update.events:  # type: ignore[attr-defined]
+            if e.variable_id == best.id and e.before is not None:
+                logging.getLogger("pc_test.lives").info(
+                    "Lives: %s%s %s to %s (%s) at run step %d.",
+                    best.region,
+                    best.offset,
+                    e.before,
+                    e.after,
+                    getattr(e.kind, "name", e.kind),
+                    self.step,
+                )
             if e.kind in self.falls and e.variable_id == best.id and e.before is not None:
                 self.fell.append(f"{best.region}{best.offset}_{e.before}to{e.after}")
 
@@ -151,6 +162,7 @@ class Shots:
         self.ring.clear()
 
     def after_step(self, step: int, goes: int) -> None:
+        self.step = step + 1  # what is heard next comes with the next step
         if self.next_start:
             self.next_start = False
             frame = self.screen()
