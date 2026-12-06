@@ -462,6 +462,22 @@ class EpisodeSignals:
         self._lives = dict(names)
         self._own_lives = guessed
 
+    def put_aside(self, value: str, why: str) -> bool:
+        """Set a life count guess of the AI's own aside for the rest of the go, as a
+        fall of more than one does (T-1125): the game answered that ``value`` fell
+        ``why`` (T-1128). True when it was set aside now; False for a person's value,
+        one lives are not counted on, or one set aside already."""
+        if not self._own_lives or value not in self._lives or value in self._life_jumped:
+            return False
+        self._life_jumped.add(value)
+        log.info(
+            "%s %s: a life count does neither, so it is no count of lives. Its falls are "
+            "not counted as lives lost for the rest of this go.",
+            self._lives[value],
+            why,
+        )
+        return True
+
     @property
     def set_aside(self) -> tuple[str, ...]:
         """The life count guesses whose falls tell no life lost in this go (T-1125),
@@ -974,6 +990,9 @@ class EpisodeRunner:
         # Whether the player could still play when a lives guess fell (T-1118).
         self._control_worth_asking = control_worth_asking
         self._control_answered = control_answered
+        # The values the game said the player could still play just before, this step
+        # (T-1128).
+        self._played_on: frozenset[str] = frozenset()
         # The game's answers about holding each button, counted (T-1112).
         self._holding = holding
         # Searches in a row that found nothing, across goes; at give_up_after the
@@ -1431,6 +1450,7 @@ class EpisodeRunner:
         self._ways_found = 0
         self._ways_stood = 0
         self._fell_anyway = ()
+        self._played_on = frozenset()
         self._from_start = False
         self._still_said = False
         self._put_back_said = False
@@ -2064,6 +2084,7 @@ class EpisodeRunner:
         moves since it (:func:`control_at_fall`), off the record; the answer is told
         for each value, and the game put back to where it was.
         """
+        self._played_on = frozenset()
         moments = self._moments
         worth, answered = self._control_worth_asking, self._control_answered
         if moments is None or worth is None or answered is None or not fell:
@@ -2102,6 +2123,8 @@ class EpisodeRunner:
         if control is not None:
             for var_id in values:
                 answered(var_id, control.before, control.back_after)
+            if control.before:
+                self._played_on = frozenset(values)
         return True
 
     def _ask_falls(self, fell: tuple[str, ...]) -> bool:
@@ -2126,6 +2149,7 @@ class EpisodeRunner:
         knowledge = self._encoder.knowledge
         values = [knowledge.get(i) for i in fell if i in knowledge and worth(i)]
         anyway: list[str] = []  # the values the game said fell whatever was played
+        clocks: list[str] = []  # and of those, the ones played on just before (T-1128)
         if not values:
             return True
         found = moments.since(moments.steps)
@@ -2153,6 +2177,8 @@ class EpisodeRunner:
                     answered(value.id, fall.anyway)
                     if fall.anyway:
                         anyway.append(value.display_name)
+                        if value.id in self._played_on:
+                            clocks.append(value.id)
                     plays = f"{fall.plays} plays"
                     if fall.anyway:
                         log.info(
@@ -2183,6 +2209,14 @@ class EpisodeRunner:
             return False
         if len(anyway) == len(fell):
             self._fell_anyway = tuple(anyway)  # every value the life was counted on
+        for var_id in clocks:
+            # Both questions say it is no life count (T-1128): its next falls are not
+            # counted as lives lost in this go.
+            self._signals.put_aside(
+                var_id,
+                "fell at the same steps whatever was played, and the player could still "
+                "play just before it",
+            )
         return True
 
     def _own_moves(self, names: Iterable[str]) -> list[tuple[str, int]]:
