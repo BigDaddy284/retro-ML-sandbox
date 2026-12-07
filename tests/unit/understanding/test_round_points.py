@@ -117,11 +117,15 @@ def test_a_byte_rising_by_twenty_and_set_back_at_a_game_over_is_a_score(
     "values",
     [
         pytest.param(hold([0, 20, 40, 60]), id="three rises"),
-        pytest.param(hold([0, 20, 40, 60, 67, 87, 0, 20, 40, 0]), id="one rise by seven"),
+        pytest.param(
+            hold([0, 20, 40, 60, 67, 87, 107, 127, 0, 20, 40, 60, 80, 0]),
+            id="one rise by seven in eleven",
+        ),
         pytest.param(hold([0, 20] * 4 + [0]), id="two values"),
         pytest.param(hold([0, 20, 10, 0] * 4), id="falls oftener than it rises"),
         pytest.param([(10 * i) & 0xFF for i in range(80)], id="a clock by tens"),
         pytest.param(([0] * 12 + [20, 40, 60, 80, 0]) * 4, id="rises look after look"),
+        pytest.param([0, 10, 20, 10] * 20, id="swings by tens every step"),
     ],
 )
 def test_what_misses_a_part_of_the_rule_keeps_its_verdict(

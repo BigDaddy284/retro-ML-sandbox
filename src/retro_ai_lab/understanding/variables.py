@@ -69,11 +69,11 @@ def pays_round(st: ByteStats) -> bool:
     random presses there no other byte rose by a multiple of ten every time it rose.
     Asked: at least ``ROUND_LEAST`` rises, every one round; at least three values
     (two are a switch); no more falls than rises (a score falls only when a game
-    starts again, at most once for each rise of a poor player's); not one pace
-    every step (a clock by tens); and no more than half its rises straight after
-    another: points come a sum at a time, and a speed under gravity, which on the
-    practice hopper rose by twenty a look while the player fell, rises look after
-    look.
+    starts again, at most once for each rise of a poor player's); no more than
+    half its rises straight after another (points come a sum at a time, and a
+    speed under gravity, which on the practice hopper rose by twenty a look while
+    the player fell, rises look after look, as a clock counting in tens does); and
+    not one pace every step (a thing swinging to and fro by tens).
     """
     return (
         st.ups >= ROUND_LEAST
