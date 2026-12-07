@@ -353,8 +353,10 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
     stats = {
         i: ByteStats(minimum=v, maximum=v, last=v, distinct={v}) for i, v in enumerate(streams[0])
     }
+    rose: set[int] = set()  # T-1130: the bytes that rose in the last counted transition
     for n, data in enumerate(streams[1:], start=1):
         wrapped: set[int] = set()
+        rising: set[int] = set()
         for offset, value in enumerate(data):
             st = stats[offset]
             if n not in jumps:
@@ -381,6 +383,11 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
                             st.unit_steps += 1
                         if value >= st.maximum:  # T-1097: on, or past, its top
                             st.top_rises += 1
+                        if delta % 10 == 0:  # T-1130: a round sum
+                            st.round_rises += 1
+                        if offset in rose:  # T-1130: straight after a rise
+                            st.rises_in_a_row += 1
+                        rising.add(offset)
                     else:
                         st.downs += 1
                         if delta < -128:
@@ -396,6 +403,7 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
             st.minimum = min(st.minimum, value)
             st.maximum = max(st.maximum, value)
             st.distinct.add(value)
+        rose = set() if n in jumps else rising  # T-1130: a restore breaks the run
     return stats
 
 
