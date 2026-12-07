@@ -66,6 +66,7 @@ def held(
     after: int = AFTER,
     seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    unpressed: dict[tuple[object, ...], list[tuple[bytes, ...]]] | None = None,
 ) -> Held | None:
     """Ask the game, from the save in ``slot``, whether holding ``button`` does more
     than pressing it once (see the module). ``reads`` are what the app reads of the
@@ -73,6 +74,13 @@ def held(
 
     The pad is let go at the end. The game is left where the last play ended:
     putting it back is the caller's, and so is an emulator error.
+
+    Each play costs time on a real emulator (T-1129: on Boss's PC one asking took 24
+    to 31 seconds where the moment told nothing). So the one press is played once
+    for both comparisons, and the plays with the button never pressed, which do not
+    depend on the button, are kept in ``unpressed`` where the caller hands one in:
+    the next button asked about from the same save, with the same reads, plays them
+    no more. The answers are the same.
     """
     if not slot or not isinstance(slot, str):
         raise ConfigurationError("The question needs the name of the save to start from.")
@@ -123,11 +131,20 @@ def held(
             once = lead + [down] + [base] * (steps - 1)
             longer = lead + [down] * hold + [base] * (steps - hold)
             # Compared from two steps after the longer press let go: the pad is the same.
-            if play(longer, hold + 3) != play(once, hold + 3):
+            # The one press, from its fourth step on: what holding is compared with from
+            # two steps after the longer press let go (step hold + 3), and what no
+            # press at all is compared with.
+            pressed_once = play(once, 4)
+            if play(longer, hold + 3) != pressed_once[hold - 1 :]:
                 return Held.MATTERS
             if not did:
-                never = lead + [base] * steps
-                did = play(once, 4) != play(never, 4)
+                key = (slot, way, steps, frames_per_step, wanted)
+                never = unpressed.get(key) if unpressed is not None else None
+                if never is None:
+                    never = play(lead + [base] * steps, 4)
+                    if unpressed is not None:
+                        unpressed[key] = never
+                did = pressed_once != never
         return Held.ONCE if did else Held.NOTHING
     finally:
         with contextlib.suppress(EmulatorError):

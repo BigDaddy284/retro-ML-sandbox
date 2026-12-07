@@ -2028,6 +2028,7 @@ class EpisodeRunner:
         if not asked:
             return True
         said: dict[str, Held] = {}
+        unpressed: dict[tuple[object, ...], list[tuple[bytes, ...]]] = {}  # T-1129
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
             with fast, app_work.timed("step: search"):
@@ -2041,6 +2042,7 @@ class EpisodeRunner:
                         frames_per_step=self._frames_per_step,
                         reads=self._observation.snapshot_reads(),
                         seconds=self._way_seconds,
+                        unpressed=unpressed,
                         **self._clocked,
                     )
                     if answer is None:
