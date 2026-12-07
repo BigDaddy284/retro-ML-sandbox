@@ -82,6 +82,21 @@ def test_stats_at_and_stats_agree_on_round_rises() -> None:
     assert [region.stats(o).round_rises for o in (0, 1)] == [3, 2]
 
 
+def test_the_tracker_counts_rises_straight_after_a_rise_and_a_restore_breaks_the_run() -> None:
+    t = ChangeTracker()
+    rows = [0, 20, 40, 40, 60, 80, 100, 90, 110]
+    for i, v in enumerate(rows):
+        if i == 5:
+            t.expect_jump()  # 60 -> 80 is a restore: not counted, and 100 follows nothing
+        t.observe(MemorySnapshot(i, {"ram": bytes([v, 0])}))
+    st = t.stats("ram", 0)
+    # rises: 0->20, 20->40 (in a row), 40->60, 80->100 (after the restore), 90->110
+    assert (st.ups, st.rises_in_a_row) == (5, 1)
+    assert st.to_dict()["rises_in_a_row"] == 1
+    region = t._regions["ram"]
+    assert region.stats_at(np.array([0]))[0].rises_in_a_row == 1
+
+
 # ------------------------------------------------------------ criterion 2
 
 
@@ -106,6 +121,7 @@ def test_a_byte_rising_by_twenty_and_set_back_at_a_game_over_is_a_score(
         pytest.param(hold([0, 20] * 4 + [0]), id="two values"),
         pytest.param(hold([0, 20, 10, 0] * 4), id="falls oftener than it rises"),
         pytest.param([(10 * i) & 0xFF for i in range(80)], id="a clock by tens"),
+        pytest.param(([0] * 12 + [20, 40, 60, 80, 0]) * 4, id="rises look after look"),
     ],
 )
 def test_what_misses_a_part_of_the_rule_keeps_its_verdict(

@@ -202,6 +202,7 @@ class ByteStats:
     look_falls: int = 0  # those of them no deeper than the frames of their look (T-1105)
     top_rises: int = 0  # rises that landed on, or above, the highest value seen before (T-1097)
     round_rises: int = 0  # rises by a multiple of ROUND, as points are given (T-1130)
+    rises_in_a_row: int = 0  # rises straight after a rise, the look before (T-1130)
 
     @property
     def change_rate(self) -> float:
@@ -261,6 +262,7 @@ class ByteStats:
             "look_falls": self.look_falls,
             "top_rises": self.top_rises,
             "round_rises": self.round_rises,
+            "rises_in_a_row": self.rises_in_a_row,
             "same_hops": self.same_hops,
             "usual_hop": self.usual_hop,
         }
@@ -296,6 +298,8 @@ class _RegionStats:
         "maximum",
         "min_hop",
         "minimum",
+        "rises_in_a_row",
+        "rose",
         "round_rises",
         "same_hops",
         "samples",
@@ -330,6 +334,8 @@ class _RegionStats:
     look_falls: Counts
     top_rises: Counts
     round_rises: Counts
+    rises_in_a_row: Counts
+    rose: NDArray[np.bool_]
     last_hop: Counts
     same_hops: Counts
     usual_hop: Counts
@@ -354,6 +360,8 @@ class _RegionStats:
         self.look_falls = zeros.copy()
         self.top_rises = zeros.copy()
         self.round_rises = zeros.copy()
+        self.rises_in_a_row = zeros.copy()
+        self.rose = np.zeros(self.size, dtype=bool)  # rose in the last counted transition
         self.last_hop = zeros.copy()
         self.same_hops = zeros.copy()
         self.usual_hop = zeros.copy()
@@ -372,6 +380,7 @@ class _RegionStats:
     def move_on(self, data: bytes) -> None:
         """Take the values without counting a transition (a restore, T-935)."""
         self._note(_values(data))
+        self.rose[:] = False  # a rise after a restore follows nothing
 
     def count(self, data: bytes, frames: int = 1) -> None:
         """Count the transition from the last values to ``data``, ``frames`` frames on."""
@@ -408,6 +417,8 @@ class _RegionStats:
         self.look_falls += big_fall & (delta >= -frames)
         self.top_rises += up & (values >= self.maximum)
         self.round_rises += up & (delta % ROUND == 0)  # points come in round sums (T-1130)
+        self.rises_in_a_row += up & self.rose
+        self.rose = up
         self.unit_steps += (delta == 1) | (delta == -255)  # +1, a roll-over counted as +1
         carry = np.zeros(self.size, dtype=bool)
         carry[1:] = wrapped[:-1]  # the byte below rolled over in the same transition
@@ -451,6 +462,7 @@ class _RegionStats:
             self.look_falls[offsets].tolist(),
             self.top_rises[offsets].tolist(),
             self.round_rises[offsets].tolist(),
+            self.rises_in_a_row[offsets].tolist(),
             self.last_hop[offsets].tolist(),
             self.same_hops[offsets].tolist(),
             self.usual_hop[offsets].tolist(),
@@ -479,6 +491,7 @@ class _RegionStats:
                 look_falls=look_falls,
                 top_rises=top_rises,
                 round_rises=round_rises,
+                rises_in_a_row=rises_in_a_row,
                 last_hop=last_hop,
                 same_hops=same_hops,
                 usual_hop=usual_hop,
@@ -503,6 +516,7 @@ class _RegionStats:
                 look_falls,
                 top_rises,
                 round_rises,
+                rises_in_a_row,
                 last_hop,
                 same_hops,
                 usual_hop,
@@ -532,6 +546,7 @@ class _RegionStats:
             look_falls=int(self.look_falls[offset]),
             top_rises=int(self.top_rises[offset]),
             round_rises=int(self.round_rises[offset]),
+            rises_in_a_row=int(self.rises_in_a_row[offset]),
             last_hop=int(self.last_hop[offset]),
             same_hops=int(self.same_hops[offset]),
             usual_hop=int(self.usual_hop[offset]),
