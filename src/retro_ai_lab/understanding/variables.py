@@ -54,6 +54,42 @@ ONE_IN = 10  # and more than one such fall in this many: fewer are the game's ow
 LOOK_ONE_IN = 3  # falls that fit their look: at most one in this many falls (T-1105)
 FALLS_BY_MORE = "falls-by-more"  # the reason, and the evidence kind
 SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (T-1101)
+ROUND_LEAST = 4  # rises, every one round, before a byte is taken for points (T-1130)
+ROUND_RISES = "round-rises"  # the evidence kind (T-1130)
+ROUND_WEIGHT = 3.0  # with "mostly-up", ahead of any score guess that is not round
+
+
+def pays_round(st: ByteStats) -> bool:
+    """The byte rises the way points are given: in round sums (T-1130).
+
+    A game's points come in tens, twenties, fifties and hundreds. On Airstriker the
+    game's score rose by 20 a few times a go and fell only when a game started
+    again: rare, few values and mostly up, so it was guessed as progress, and the
+    score the AI paid itself for was a value that rose in twos. On a long run of
+    random presses there no other byte rose by a multiple of ten every time it rose.
+    Asked: at least ``ROUND_LEAST`` rises, every one round; at least three values
+    (two are a switch); no more falls than rises (a score falls only when a game
+    starts again, at most once for each rise of a poor player's); and not one pace
+    every step (a clock by tens).
+    """
+    return (
+        st.ups >= ROUND_LEAST
+        and st.round_rises == st.ups
+        and len(st.distinct) >= 3
+        and st.downs <= st.ups
+        and not _is_steady(st)
+    )
+
+
+def _round_evidence() -> tuple[Evidence, Evidence]:
+    return (
+        Evidence(
+            ROUND_RISES,
+            "Goes up only by round amounts (10, 20, 50, 100 ...), as points are given.",
+            ROUND_WEIGHT,
+        ),
+        Evidence("mostly-up", "Goes up, and falls only now and then.", 1.5),
+    )
 
 
 def falls_by_more(st: ByteStats) -> bool:
@@ -294,6 +330,8 @@ def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]
     """Kind and evidence for one 8-bit byte, or None to skip it."""
     if st.constant or _is_noise(st):
         return None
+    if pays_round(st):  # points, however rare and few their values (T-1130)
+        return VariableKind.SCORE, _round_evidence()
     values = len(st.distinct)
     rare = st.change_rate <= RARE_RATE
     if st.mostly_up:
@@ -391,6 +429,8 @@ def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]
 
 def _classify_pair(low: ByteStats, high: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]:
     pair = Evidence("16-bit", "Two bytes count together as one number.", 1.0)
+    if pays_round(low):  # its lower byte rises by points (T-1130)
+        return VariableKind.SCORE, (*_round_evidence(), pair)
     if low.mostly_up:
         if _is_counter(low):
             return VariableKind.COUNTER, (
@@ -500,6 +540,7 @@ CLASSIFIER_KINDS = frozenset(
         "mostly-down",
         "mostly-up",
         "rare",
+        ROUND_RISES,
         "two-values",
         "unit-steps",
         "varied-steps",
