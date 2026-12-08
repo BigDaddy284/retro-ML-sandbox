@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1133: a value only counts as progress (a level, lap, checkpoint or screen) if it goes up one step at a time. On Airstriker, values that jumped about by large amounts were being treated as progress and the AI paid itself for them; without them it scores about a third more.
 - T-1132: the developer's real-game test can now save each run's numbers and compare two builds over many runs, saying whether one is better, worse, or too close to call given how much runs vary by chance. Nothing in the app changes.
 - T-1131: a value the AI once took for a two-byte score, and which has since stopped behaving like one (it goes down as often as up), is now looked at again and loses its place as the score. On Airstriker such a value was paid as the score on 2 runs of 8; now the game's own score is paid on all 8.
 - T-1130: a value that only ever goes up by round amounts (10, 20, 50, 100), now and then, is taken for the game's points, and is the first score the AI pays itself for. On Airstriker the game's score rose by 20 a few times a go and was taken for "progress", which was never paid; the score the AI paid for was another value, and its own play had learned to hold right while firing, a third of what random presses scored. Now it finds the real score, and its own play at the end of the developer's bench scores more than before on most seeds.

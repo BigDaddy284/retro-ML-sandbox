@@ -57,6 +57,28 @@ SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (
 ROUND_LEAST = 4  # rises, every one round, before a byte is taken for points (T-1130)
 ROUND_RISES = "round-rises"  # the evidence kind (T-1130)
 ROUND_WEIGHT = 3.0  # with "mostly-up", ahead of any score guess that is not round
+STEP_SHARE = 0.75  # of a progress byte's rises at least are by exactly one (T-1133)
+
+
+def steps_by_one(st: ByteStats) -> bool:
+    """Progress is counted, and a count goes up by one (T-1133).
+
+    A level, a lap, a checkpoint, a stage or a screen goes up a step at a time;
+    every progress value of the practice games rose by one every time it rose.
+    On Airstriker the values paid as progress, rare and of few values as progress
+    is, rose by large and uneven amounts, and with them paid nought the AI scored
+    a third more. Asked: at least ``STEP_SHARE`` of the rises by exactly one. A
+    roll-over (255 to 0, a fall) is counted by the tracker as a step of one and
+    is taken back out here.
+    """
+    by_one = max(0, st.unit_steps - st.wraps)
+    return st.ups > 0 and by_one >= STEP_SHARE * st.ups
+
+
+def _no_steps() -> tuple[VariableKind, tuple[Evidence, ...]]:
+    return VariableKind.UNKNOWN, (
+        Evidence("changes", "Changes sometimes, in no clear pattern yet.", 1.0),
+    )
 
 
 def pays_round(st: ByteStats) -> bool:
@@ -364,6 +386,8 @@ def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]
                 Evidence("rare", "Hardly ever changes.", 0.5),
             )
         if values <= FEW_VALUES and rare:
+            if not steps_by_one(st):  # rises by jumps: no count (T-1133)
+                return _no_steps()
             return VariableKind.PROGRESS, (
                 Evidence("rare", "Hardly ever changes.", 0.5),
                 Evidence("few-values", f"Only {values} different values seen.", 1.0),
@@ -401,6 +425,8 @@ def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]]
             Evidence("rare", "Changes rarely.", 0.5),
         )
     if values <= FEW_VALUES and rare and st.ups >= st.downs:
+        if not steps_by_one(st):  # rises by jumps: no count (T-1133)
+            return _no_steps()
         return VariableKind.PROGRESS, (
             Evidence("rare", "Hardly ever changes.", 0.5),
             Evidence("few-values", f"Only {values} different values seen.", 1.0),
@@ -684,4 +710,5 @@ __all__ = [
     "progress_doubt",
     "propose_candidates",
     "rethink_candidates",
+    "steps_by_one",
 ]
