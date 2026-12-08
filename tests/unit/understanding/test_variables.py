@@ -194,11 +194,13 @@ def test_the_ai_changes_its_mind_about_its_own_guess() -> None:
     assert [e.kind for e in changed.evidence] == [MOVER, "many-values", "played"]
     assert not changed.rejected and k.get(same.id) == same and k.at("ram", 9) is None
     assert rethink_candidates(k, cands) == ()  # idempotent
-    # a 16-bit guess is not the same place as an 8-bit candidate (a change of width is
-    # out of scope)
+    # a 16-bit score guess whose low byte is now judged alone takes that verdict and
+    # width (T-1131, by Boss's word of 8 Dec; out of scope before)
     wide = k.propose("ram", 20, encoding=Encoding.U16LE, kind=VariableKind.SCORE)
     narrow = Candidate("ram", 20, Encoding.U8, VariableKind.LIVES, ())
-    assert rethink_candidates(k, (narrow,)) == () and k.get(wide.id) == wide
+    (rewidthed,) = rethink_candidates(k, (narrow,))
+    assert rewidthed.id == wide.id and rewidthed.encoding is Encoding.U8
+    assert rewidthed.kind is VariableKind.LIVES
 
 
 def test_a_persons_word_and_the_links_verdict_are_never_rethought() -> None:
