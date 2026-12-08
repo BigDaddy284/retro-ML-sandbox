@@ -603,18 +603,18 @@ def rethink_candidates(
         (v.region, v.offset, v.encoding): v for v in knowledge
     }
     width_at: dict[tuple[str, int], Variable] = {}
-    for v in knowledge:
-        if v.encoding in WIDTHS and (v.region, v.offset) not in width_at:
-            width_at[(v.region, v.offset)] = v
+    for w in knowledge:
+        if w.encoding in WIDTHS and (w.region, w.offset) not in width_at:
+            width_at[(w.region, w.offset)] = w
     changed: list[Variable] = []
     for c in candidates:
         v = at.get((c.region, c.offset, c.encoding))
-        if v is None and c.encoding in WIDTHS:
+        if v is None:
             other = width_at.get((c.region, c.offset))
-            if other is not None and other.encoding is not c.encoding:
+            if other is not None and c.encoding in WIDTHS and other.encoding is not c.encoding:
                 changed.extend(_rewidth(knowledge, other, c))
             continue
-        if v is None or c.changes < 2 * v.judged or not _rethinkable(v):
+        if c.changes < 2 * v.judged or not _rethinkable(v):
             continue
         if v.rejected and _part_of_none(knowledge, v):
             # Dropped as part of a two-byte guess that has since come apart (T-1131).
@@ -651,10 +651,22 @@ def _take(knowledge: Knowledge, v: Variable, c: Candidate) -> Variable:
 
 
 def _rewidth(knowledge: Knowledge, v: Variable, c: Candidate) -> list[Variable]:
-    """The AI's own guess ``v`` judged at the other width (T-1131): the variables changed."""
+    """The AI's own guess ``v`` judged at the other width (T-1131): the variables changed.
+
+    Only where points are in it: a score guess judged as one byte now, or a pair
+    whose lower byte rises by points (T-1130). A position's page byte stops
+    carrying whenever the player walks back, and a pair read as one number is
+    still right for it; a frame counter or a level's clock is judged a pair
+    "score" once its upper byte has carried, and is no score.
+    """
+    shrinks = c.encoding.width < v.encoding.width
+    if shrinks and v.kind is not VariableKind.SCORE:
+        return []
+    if not shrinks and not any(e.kind == ROUND_RISES for e in c.evidence):
+        return []
     if c.changes < 2 * v.judged or not _rethinkable(v):
         return []
-    if c.encoding.width < v.encoding.width:
+    if shrinks:
         return [_take(knowledge, v, c)]
     uppers = [
         u for u in knowledge if u.id != v.id and u.region == c.region and u.offset == c.offset + 1

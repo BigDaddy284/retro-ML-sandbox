@@ -272,3 +272,26 @@ def test_through_the_tracker_a_round_score_past_255_grows_into_one_two_byte_gues
     scores = [v for v in k.by_kind(VariableKind.SCORE)]
     assert [v.id for v in scores] == [score.id]
     assert AI  # the drop is the AI's own word
+
+
+# ------------------------------------------------- only where points are in it
+
+
+def test_a_pair_that_is_no_score_keeps_its_width_when_its_low_byte_is_judged_alone() -> None:
+    """A position's page byte stops carrying whenever the player walks back."""
+    k = Knowledge("g")
+    v = k.propose(
+        "ram", 2, encoding=Encoding.U16LE, kind=VariableKind.POSITION, evidence=(PAIR,), judged=5
+    )
+    moves = (Evidence("mover", "Moves in small steps, often.", 1.5),)
+    assert rethink_candidates(k, (single(2, VariableKind.POSITION, moves, 99),)) == ()
+    assert k.get(v.id).encoding is Encoding.U16LE
+
+
+def test_a_byte_judged_a_pair_score_without_round_rises_does_not_grow() -> None:
+    """A frame counter or a level's clock is judged a pair "score" once its upper byte
+    has carried; only points (T-1130) grow a guess."""
+    k = Knowledge("g")
+    clock = k.propose("ram", 0, kind=VariableKind.COUNTER, evidence=UP, judged=10)
+    assert rethink_candidates(k, (pair(0, VariableKind.SCORE, (*UP, PAIR), 99),)) == ()
+    assert k.get(clock.id).encoding is Encoding.U8
