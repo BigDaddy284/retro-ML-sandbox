@@ -33,6 +33,7 @@ screen and the buttons, as any emulator does.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import tempfile
@@ -66,6 +67,7 @@ FRAMES_A_MINUTE = 60 * 60
 DEFAULT_MINUTES = 30.0
 DEFAULT_EVAL_GOES = 30
 DEFAULT_EVAL_STEPS = 1500
+REPORT_KIND = "real-game bench"  # what a --json file says it is (T-1132)
 EVAL_RANDOM = 0.05  # of the AI's moves in the evaluation are random ones
 SCORE_MASK = 0xFFFF  # the points are read in 16 bits: above them a game may keep something else
 MOST_LIVES = 99
@@ -430,6 +432,33 @@ class Report:
             out[min(2, 3 * frame // max(1, self.limit))].append(played)
         return tuple(tuple(part) for part in out)
 
+    def to_dict(self) -> dict[str, Any]:
+        """The run's numbers, for the compare (T-1132): each third's goes and the
+        evaluation, by the game's own count."""
+
+        def played(parts: Sequence[Played]) -> dict[str, int]:
+            sums = total(parts)
+            return {
+                "goes": len(parts),
+                "points": sums.points,
+                "lost": sums.lost,
+                "frames": sums.frames,
+                "games": sums.games,
+            }
+
+        return {
+            "bench": REPORT_KIND,
+            "game": self.game,
+            "minutes": self.minutes,
+            "seed": self.seed,
+            "start": self.start,
+            "steps": self.steps,
+            "loads": self.loads,
+            "thirds": [played(part) for part in self.thirds()],
+            "ai": played(self.ai),
+            "random": played(self.random),
+        }
+
     def text(self) -> str:
         lines = [
             f"{self.game}, {self.minutes:g} minutes of the console's clock, seed {self.seed}"
@@ -599,6 +628,9 @@ def build_parser() -> argparse.ArgumentParser:
         "person has it going (the default), or from power on, title screen and menus first",
     )
     parser.add_argument("--log", type=Path, help="write the app's log to this file")
+    parser.add_argument(
+        "--json", type=Path, help="also write the run's numbers to this file, for the compare"
+    )
     return parser
 
 
@@ -611,6 +643,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+    if args.json is not None and not args.json.parent.is_dir():
+        print(
+            f"Could not write {args.json}: there is no folder {args.json.parent}.", file=sys.stderr
+        )
+        return 2
     try:
         RetroCore(args.game, args.start).close()  # say what is missing before anything is built
         report = run(
@@ -628,6 +665,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 2
     print(report.text())
+    if args.json is not None:
+        try:
+            args.json.write_text(json.dumps(report.to_dict(), indent=1) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"Could not write {args.json}: {exc.strerror or exc}", file=sys.stderr)
+            return 2
     return 0
 
 
