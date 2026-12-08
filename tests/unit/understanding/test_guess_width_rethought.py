@@ -23,7 +23,7 @@ from retro_ai_lab.understanding import (
     propose_candidates,
     rethink_candidates,
 )
-from retro_ai_lab.understanding.knowledge import AI, INPUT_LINKED, rejected_by_ai
+from retro_ai_lab.understanding.knowledge import INPUT_LINKED
 from retro_ai_lab.understanding.variables import ROUND_RISES
 
 PLAYED = Evidence("played", "Moved while the AI played.", 0.5)
@@ -93,69 +93,15 @@ PROGRESS = (
 )
 
 
-def growing(k: Knowledge, name: str = "", told: bool = False) -> tuple[str, str]:
+def test_a_one_byte_guess_judged_as_a_pairs_low_byte_does_not_grow() -> None:
+    """Growing a guess makes its watch anew in mid-play, where a score's start is not
+    known (a later task): the score byte alone still pays every rise but a roll-over."""
+    k = Knowledge("g")
     low = k.propose("ram", 6, kind=VariableKind.SCORE, evidence=(*ROUND, PLAYED), judged=10)
-    said = (Evidence("told", "You said so.", 0.0),) if told else ()
-    high = k.propose(
-        "ram", 7, kind=VariableKind.PROGRESS, evidence=(*PROGRESS, *said), judged=3, name=name
-    )
-    return low.id, high.id
-
-
-def test_a_one_byte_guess_judged_as_a_pairs_low_byte_grows_and_its_upper_byte_is_dropped() -> None:
-    k = Knowledge("g")
-    low, high = growing(k)
-    grown = pair(6, VariableKind.SCORE, (*ROUND, PAIR), 20)
-    changed = rethink_candidates(k, (grown,))
-    assert {v.id for v in changed} == {low, high}
-    v = k.get(low)
-    assert v.encoding is Encoding.U16LE and v.width == 2 and v.kind is VariableKind.SCORE
-    assert [e.kind for e in v.evidence] == [ROUND_RISES, "mostly-up", "16-bit", "played"]
-    gone = k.get(high)
-    assert gone.rejected and rejected_by_ai(gone)
-    assert any("part of" in e.detail for e in gone.evidence)
-    assert k.best(VariableKind.PROGRESS) is None  # the upper byte no longer stands
-    # ... and judged alone again, later, both come back as they are judged then.
-    again = rethink_candidates(
-        k,
-        (single(6, VariableKind.SCORE, ROUND, 40), single(7, VariableKind.PROGRESS, PROGRESS, 9)),
-    )
-    assert {v.id for v in again} == {low, high}
-    assert k.get(low).encoding is Encoding.U8
-    assert not k.get(high).rejected and k.get(high).kind is VariableKind.PROGRESS
-
-
-def test_a_one_byte_guess_does_not_grow_before_its_changes_have_doubled() -> None:
-    k = Knowledge("g")
-    low, high = growing(k)
-    assert rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 19),)) == ()
-    assert k.get(low).encoding is Encoding.U8 and not k.get(high).rejected
-
-
-@pytest.mark.parametrize("how", ["confirmed", "named", "rejected by a person", "told"])
-def test_a_persons_upper_byte_keeps_the_guess_one_byte(how: str) -> None:
-    k = Knowledge("g")
-    if how == "named":
-        low, high = growing(k, name="Stage")
-    elif how == "told":
-        low, high = growing(k, told=True)
-    else:
-        low, high = growing(k)
-        if how == "confirmed":
-            k.confirm(high)
-        else:
-            k.reject(high)
-    before = (k.get(low), k.get(high))
-    assert rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 20),)) == ()
-    assert (k.get(low), k.get(high)) == before
-
-
-def test_an_upper_byte_with_no_guess_needs_nothing_dropped() -> None:
-    k = Knowledge("g")
-    low = k.propose("ram", 6, kind=VariableKind.SCORE, evidence=ROUND, judged=10)
-    (changed,) = rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 20),))
-    assert changed.id == low.id and changed.encoding is Encoding.U16LE
-    assert len(k) == 1
+    high = k.propose("ram", 7, kind=VariableKind.PROGRESS, evidence=PROGRESS, judged=3)
+    before = (k.get(low.id), k.get(high.id))
+    assert rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 99),)) == ()
+    assert (k.get(low.id), k.get(high.id)) == before
 
 
 # ------------------------------------------------------------ criterion 3
@@ -249,32 +195,6 @@ def test_through_the_tracker_a_number_that_stops_counting_together_is_thought_ag
     assert best is not None and best.offset == 2
 
 
-def test_through_the_tracker_a_round_score_past_255_grows_into_one_two_byte_guess() -> None:
-    def games(top: int, count: int) -> list[list[int]]:
-        rows: list[list[int]] = []
-        for _ in range(count):
-            for s in range(0, top + 1, 20):
-                rows += [[s & 0xFF, s >> 8]] * 12
-        return rows
-
-    t = track(games(top=200, count=3))  # below 256: one byte only
-    k = Knowledge("g")
-    review(t, k)
-    score = k.at("ram", 0)
-    assert score is not None and score.encoding is Encoding.U8 and score.kind is VariableKind.SCORE
-    track(games(top=900, count=6), t)  # past 255, and 512, and 768: the high byte carries
-    review(t, k)  # the high byte is guessed alone first ...
-    review(t, k)  # ... and once the low byte has doubled its changes the score grows
-    grown = k.get(score.id)
-    assert grown.encoding is Encoding.U16LE and grown.kind is VariableKind.SCORE
-    assert ROUND_RISES in {e.kind for e in grown.evidence}
-    upper = k.at("ram", 1)
-    assert upper is None or (upper.rejected and rejected_by_ai(upper))
-    scores = [v for v in k.by_kind(VariableKind.SCORE)]
-    assert [v.id for v in scores] == [score.id]
-    assert AI  # the drop is the AI's own word
-
-
 # ------------------------------------------------- only where points are in it
 
 
@@ -287,12 +207,3 @@ def test_a_pair_that_is_no_score_keeps_its_width_when_its_low_byte_is_judged_alo
     moves = (Evidence("mover", "Moves in small steps, often.", 1.5),)
     assert rethink_candidates(k, (single(2, VariableKind.POSITION, moves, 99),)) == ()
     assert k.get(v.id).encoding is Encoding.U16LE
-
-
-def test_a_byte_judged_a_pair_score_without_round_rises_does_not_grow() -> None:
-    """A frame counter or a level's clock is judged a pair "score" once its upper byte
-    has carried; only points (T-1130) grow a guess."""
-    k = Knowledge("g")
-    clock = k.propose("ram", 0, kind=VariableKind.COUNTER, evidence=UP, judged=10)
-    assert rethink_candidates(k, (pair(0, VariableKind.SCORE, (*UP, PAIR), 99),)) == ()
-    assert k.get(clock.id).encoding is Encoding.U8

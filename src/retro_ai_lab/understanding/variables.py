@@ -33,7 +33,6 @@ from dataclasses import dataclass
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.diff import SMALL_HOP, AllStats, ByteStats, ChangeTracker
 from retro_ai_lab.understanding.knowledge import (
-    AI,
     INPUT_LINKED,
     MOVER,
     Encoding,
@@ -555,10 +554,6 @@ CLASSIFIER_KINDS = frozenset(
 # Evidence that placed the guess by a person's word ("told", T-901) or by the AI's own
 # restart finding ("restarts", T-904): both outrank the statistics, so the guess holds.
 HELD_KINDS = frozenset({"told", "restarts"})
-# The widths a guess can be thought again between (T-1131): a byte alone and two that
-# count together. Sized layouts are a person's word or the search's, and keep theirs.
-WIDTHS = frozenset({Encoding.U8, Encoding.U16LE})
-PART_OF = "part-of"  # evidence: dropped as the upper byte of a two-byte guess (T-1131)
 
 
 def rethink_candidates(
@@ -589,36 +584,24 @@ def rethink_candidates(
     rest on twice the evidence of the last. A guess with no record (an older
     file, a planted guess) is rethought on the first differing verdict.
 
-    A guess of one byte, or of two that count together, whose address the
-    classifier now judges at the other width takes that width with the verdict
-    (T-1131): on Airstriker two-byte guesses found early as "only goes up" had
-    since gone down as often as up, the classifier judged their low bytes alone,
-    and the stale verdicts kept their seats. One that grows to two bytes drops
-    the AI's own guess of its upper byte ("part of" it), which comes back when
-    the bytes are judged apart again; a person's guess of the upper byte keeps
-    the guess one byte.
+    A score guess of two bytes counting together whose low byte the classifier
+    now judges alone takes the one-byte verdict (T-1131): on Airstriker such
+    guesses, found early as "only goes up", had since gone down as often as up,
+    and the stale verdicts kept their seats and were paid as the score.
     Returns the variables whose kind changed.
     """
     at: dict[tuple[str, int, Encoding], Variable] = {
         (v.region, v.offset, v.encoding): v for v in knowledge
     }
-    width_at: dict[tuple[str, int], Variable] = {}
-    for w in knowledge:
-        if w.encoding in WIDTHS and (w.region, w.offset) not in width_at:
-            width_at[(w.region, w.offset)] = w
     changed: list[Variable] = []
     for c in candidates:
         v = at.get((c.region, c.offset, c.encoding))
-        if v is None:
-            other = width_at.get((c.region, c.offset))
-            if other is not None and c.encoding in WIDTHS and other.encoding is not c.encoding:
-                changed.extend(_rewidth(knowledge, other, c))
-            continue
-        if c.changes < 2 * v.judged or not _rethinkable(v):
-            continue
-        if v.rejected and _part_of_none(knowledge, v):
-            # Dropped as part of a two-byte guess that has since come apart (T-1131).
-            changed.append(_take(knowledge, v, c))
+        if v is None and c.encoding is Encoding.U8:
+            # A score of two bytes whose low byte is judged alone now (T-1131).
+            v = at.get((c.region, c.offset, Encoding.U16LE))
+            if v is None or v.kind is not VariableKind.SCORE:
+                continue
+        if v is None or c.changes < 2 * v.judged or not _rethinkable(v):
             continue
         if v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
             continue  # the same verdict for the same reasons: nothing to rethink
@@ -648,48 +631,6 @@ def _take(knowledge: Knowledge, v: Variable, c: Candidate) -> Variable:
         evidence=(*c.evidence, *kept),
         judged=c.changes,
     )
-
-
-def _rewidth(knowledge: Knowledge, v: Variable, c: Candidate) -> list[Variable]:
-    """The AI's own guess ``v`` judged at the other width (T-1131): the variables changed.
-
-    Only where points are in it: a score guess judged as one byte now, or a pair
-    whose lower byte rises by points (T-1130). A position's page byte stops
-    carrying whenever the player walks back, and a pair read as one number is
-    still right for it; a frame counter or a level's clock is judged a pair
-    "score" once its upper byte has carried, and is no score.
-    """
-    shrinks = c.encoding.width < v.encoding.width
-    if shrinks and v.kind is not VariableKind.SCORE:
-        return []
-    if not shrinks and not any(e.kind == ROUND_RISES for e in c.evidence):
-        return []
-    if c.changes < 2 * v.judged or not _rethinkable(v):
-        return []
-    if shrinks:
-        return [_take(knowledge, v, c)]
-    uppers = [
-        u for u in knowledge if u.id != v.id and u.region == c.region and u.offset == c.offset + 1
-    ]
-    if any(not _rethinkable(u) for u in uppers):
-        return []  # a person had a say in the upper byte: the guess stays one byte
-    grown = _take(knowledge, v, c)
-    dropped: list[Variable] = []
-    for u in uppers:
-        if u.rejected:
-            continue
-        words = f"Counted as part of the two-byte number at {grown.address}."
-        knowledge.support(u.id, Evidence(PART_OF, words, 0.0))
-        dropped.append(knowledge.reject(u.id, by=AI))
-    return [grown, *dropped]
-
-
-def _part_of_none(knowledge: Knowledge, v: Variable) -> bool:
-    """``v`` was dropped as the upper byte of a two-byte guess that no longer spans it."""
-    if not rejected_by_ai(v) or not any(e.kind == PART_OF for e in v.evidence):
-        return False
-    below = knowledge.at(v.region, v.offset - 1) if v.offset > 0 else None
-    return below is None or below.rejected or below.width < 2
 
 
 def _reasons(evidence: tuple[Evidence, ...]) -> frozenset[str]:
