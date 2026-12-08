@@ -583,6 +583,11 @@ def rethink_candidates(
     rethinks of a byte to a handful over a session and lets each verdict
     rest on twice the evidence of the last. A guess with no record (an older
     file, a planted guess) is rethought on the first differing verdict.
+
+    A score guess of two bytes counting together whose low byte the classifier
+    now judges alone takes the one-byte verdict (T-1131): on Airstriker such
+    guesses, found early as "only goes up", had since gone down as often as up,
+    and the stale verdicts kept their seats and were paid as the score.
     Returns the variables whose kind changed.
     """
     at: dict[tuple[str, int, Encoding], Variable] = {
@@ -591,6 +596,11 @@ def rethink_candidates(
     changed: list[Variable] = []
     for c in candidates:
         v = at.get((c.region, c.offset, c.encoding))
+        if v is None and c.encoding is Encoding.U8:
+            # A score of two bytes whose low byte is judged alone now (T-1131).
+            v = at.get((c.region, c.offset, Encoding.U16LE))
+            if v is None or v.kind is not VariableKind.SCORE:
+                continue
         if v is None or c.changes < 2 * v.judged or not _rethinkable(v):
             continue
         if v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
@@ -605,17 +615,22 @@ def rethink_candidates(
             # (T-1101): the classifier wants a life count mostly down, and a good
             # player's is not. It stays what it was found as.
             continue
-        kept = tuple(e for e in v.evidence if e.kind not in CLASSIFIER_KINDS and e.weight > 0)
-        changed.append(
-            knowledge.update(
-                v.id,
-                kind=c.kind,
-                rejected=False,
-                evidence=(*c.evidence, *kept),
-                judged=c.changes,
-            )
-        )
+        changed.append(_take(knowledge, v, c))
     return tuple(changed)
+
+
+def _take(knowledge: Knowledge, v: Variable, c: Candidate) -> Variable:
+    """``v`` with the classifier's verdict ``c``: its kind, width and evidence, and the
+    evidence other findings attached (T-916)."""
+    kept = tuple(e for e in v.evidence if e.kind not in CLASSIFIER_KINDS and e.weight > 0)
+    return knowledge.update(
+        v.id,
+        kind=c.kind,
+        encoding=c.encoding,
+        rejected=False,
+        evidence=(*c.evidence, *kept),
+        judged=c.changes,
+    )
 
 
 def _reasons(evidence: tuple[Evidence, ...]) -> frozenset[str]:
