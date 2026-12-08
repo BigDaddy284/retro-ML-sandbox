@@ -190,6 +190,7 @@ def test_a_sized_guess_keeps_its_width() -> None:
     k = Knowledge("g")
     v = k.propose("ram", 4, encoding=Encoding.BCD_BE, kind=VariableKind.SCORE, length=3, judged=1)
     assert rethink_candidates(k, (single(4, VariableKind.UNKNOWN, SWINGS, 99),)) == ()
+    assert rethink_candidates(k, (pair(4, VariableKind.SCORE, (*ROUND, PAIR), 99),)) == ()
     assert k.get(v.id).encoding is Encoding.BCD_BE
 
 
