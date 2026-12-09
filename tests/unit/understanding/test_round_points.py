@@ -105,7 +105,9 @@ def test_a_byte_rising_by_twenty_and_set_back_at_a_game_over_is_a_score(
 ) -> None:
     t = track(GAMES)
     before = without_round(monkeypatch, t)
-    assert before is not None and before.kind is VariableKind.PROGRESS  # as it was guessed
+    # Guessed progress before T-1133; it rises by 20, not one, so it is no count now
+    # (changed with Boss's word, 9 Dec).
+    assert before is not None and before.kind is VariableKind.UNKNOWN
     c = candidate_at(t)
     assert c is not None and c.kind is VariableKind.SCORE and c.encoding is Encoding.U8
     assert [e.kind for e in c.evidence] == [ROUND_RISES, "mostly-up"]

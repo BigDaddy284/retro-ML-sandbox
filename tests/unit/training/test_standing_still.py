@@ -11,6 +11,7 @@ from retro_ai_lab.emulator.fake import toy_hopper
 from retro_ai_lab.services.experiments import ExperimentHarness
 from retro_ai_lab.training import EpisodeRunner, episode
 from retro_ai_lab.training.episode import (
+    DEFAULT_UNSTICK_AFTER,
     NOW_SLOT,
     STAND_AFTER,
     STAND_NEAR,
@@ -116,31 +117,40 @@ def test_a_go_that_stands_at_a_wall_goes_back_and_gets_over(
             assert r.step()
         assert r.ways_sought == 0
         came = moments.steps
-        # It stands there for 60 steps and nothing is searched...
+        # It stands there and nothing is searched...
         while r.ways_sought == 0:
             assert lab.game.state.x == AT_WALL and r.times_back == 0
             before = moments.steps
             assert r.step() and before - came <= STAND_AFTER
-        # The sixty steps count from the last look at which it was more than 64 pixels on
-        # from the look that last counted: at 8 pixels a step that is up to 8 steps before
-        # the wall, and the step that looks is the sixtieth, so 51 to 59 steps at the wall.
+        # The count is from the last look at which it was more than 64 pixels on from the
+        # look that last counted: at 8 pixels a step that is up to 8 steps before the wall.
         # (Corrected in T-1020 with Boss's word, 13 Nov: "more than 52" held only while the
-        # camera was misread on the way to the wall.)
-        assert before - came >= STAND_AFTER - 1 - STAND_WITHIN // 8
+        # camera was misread on the way to the wall.) Nothing it watches changes at the
+        # wall, so it looks when the go counts as stuck (DEFAULT_UNSTICK_AFTER steps),
+        # before the sixty steps are up. (T-1133, with Boss's word, 9 Dec: the sixty steps
+        # were waited for only while the player's speed, the pad byte and the player's
+        # height were taken for progress and changed as it jumped at the wall.)
+        lead = 1 + STAND_WITHIN // 8  # the step that looks, and the steps before the wall
+        assert DEFAULT_UNSTICK_AFTER - lead <= before - came < STAND_AFTER - lead
     # ...and then, in one step, it has looked and gone back: to a moment from before
     # it came to the wall, so none of the standing is left in the story.
     back = before - (moments.steps - 1)  # the step that looked also played the way's first move
     assert (r.ways_sought, r.ways_found, r.ways_stood, r.times_back) == (1, 1, 1, 1)
     assert lab.saved[-1] == NOW_SLOT and lab.loaded[-1] in SIX
-    assert moments.steps - 1 <= before - STAND_AFTER and lab.game.state.x < AT_WALL - 8
     said = [x.getMessage() for x in caplog.records if x.getMessage().startswith("Stayed about")]
-    assert len(said) == 1 and re.fullmatch(
-        f"Stayed about one spot for {STAND_AFTER} steps, with no life lost. Went back {back} "
+    assert len(said) == 1
+    count = re.fullmatch(
+        r"Stayed about one spot for (\d+) steps, with no life lost. Went back "
+        f"{back} "
         r"steps and found a way on at try \d+, after \d+\.\d s: holding right instead of what "
         r"it did, with right \+ a for \d+ steps from step \d+ of that\.",
         said[0],
-    ), said
-    assert STAND_AFTER <= back < STAND_AFTER + EVERY
+    )
+    assert count is not None, said
+    for_steps = int(count.group(1))
+    assert DEFAULT_UNSTICK_AFTER <= for_steps < STAND_AFTER
+    assert moments.steps - 1 <= before - for_steps and lab.game.state.x < AT_WALL - 8
+    assert for_steps <= back < for_steps + EVERY
     # The way is played without asking the learner, and it is over the wall with every life.
     asked = lab.agent.asked
     at_the_wall = 0

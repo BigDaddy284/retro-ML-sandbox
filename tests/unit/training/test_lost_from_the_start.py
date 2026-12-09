@@ -163,7 +163,10 @@ def test_a_way_played_through_the_place_goes_on_past_it(
     assert said.count(KEPT % DIED_AT) == 1
     assert not any(STOOD in line or CUT in line for line in said)
     r.finish()
-    assert route.moves == way
+    # Played again, the planted way earned nothing here, and a way that pays no longer is
+    # forgotten. (T-1133, with Boss's word, 9 Dec: it was kept only while the player's
+    # height was taken for progress and its jumps past the gap were paid.)
+    assert route.moves == ()
 
 
 def test_a_way_played_into_a_place_not_passed_is_cut_as_ever(
