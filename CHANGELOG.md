@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1134: when the AI changes its mind about which value is the score, or a reward is switched off, what that reward paid no longer counts towards the opening the AI remembers. On Boss's Smash T.V. the AI moved its score guess after go 5, the remembered opening kept a value nothing paid any more, no later go could beat it, and it was cut back from 234 steps to 29.
 - T-1133: a value only counts as progress (a level, lap, checkpoint or screen) if it goes up one step at a time. On Airstriker, values that jumped about by large amounts were being treated as progress and the AI paid itself for them; without them it scores about a third more.
 - T-1132: the developer's real-game test can now save each run's numbers and compare two builds over many runs, saying whether one is better, worse, or too close to call given how much runs vary by chance. Nothing in the app changes.
 - T-1131: a value the AI once took for a two-byte score, and which has since stopped behaving like one (it goes down as often as up), is now looked at again and loses its place as the score. On Airstriker such a value was paid as the score on 2 runs of 8; now the game's own score is paid on all 8.

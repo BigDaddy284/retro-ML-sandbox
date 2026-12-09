@@ -106,12 +106,19 @@ ONCE_A_GO_KINDS = frozenset({EventKind.FLAG_ON, EventKind.FLAG_OFF})
 
 @dataclass(frozen=True, slots=True)
 class RewardProfileChanged:
-    """The profile changed: new suggestions, or a person used a control."""
+    """The profile changed: new suggestions, or a person used a control.
+
+    ``stopped`` holds rows still in the profile that no longer pay for what they paid
+    before (T-1134): one pointed at another value (the score row following a new
+    best score guess) or switched off. What they paid until now counts no longer,
+    as with a row removed.
+    """
 
     added: tuple[str, ...]
     updated: tuple[str, ...]
     removed: tuple[str, ...]
     reason: str  # "suggestions", "control", "personality", "loaded"
+    stopped: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +229,12 @@ class RewardService:
         return self._control(self._require().set_value(behaviour_id, value))
 
     def set_enabled(self, behaviour_id: str, enabled: bool) -> Behaviour:
-        return self._control(self._require().set_enabled(behaviour_id, enabled))
+        profile = self._require()
+        was = profile.get(behaviour_id).enabled
+        behaviour = profile.set_enabled(behaviour_id, enabled)
+        stopped = (behaviour.id,) if was and not behaviour.enabled else ()
+        self._announce(RewardProfileChanged((), (behaviour.id,), (), "control", stopped))
+        return behaviour
 
     def reset_to_suggested(self, behaviour_id: str | None = None) -> None:
         profile = self._require()
@@ -353,12 +365,19 @@ class RewardService:
         knowledge = self._discovery.knowledge
         if knowledge is None or knowledge.game_id != profile.game_id:
             return SuggestionReport((), (), ())
+        was_on = {b.id for b in profile if b.enabled}
         report = apply_suggestions(profile, knowledge)
         if profile.find(SCORE_RISES_ID) is not None:
             self._score_by_rises()  # the row follows the AI's best score guess
         if not report.is_empty:
+            # A person's row whose value is gone is switched off, not removed (T-1134).
+            off = tuple(
+                bid for bid in report.updated if bid in was_on and not profile.get(bid).enabled
+            )
             self._announce(
-                RewardProfileChanged(report.added, report.updated, report.removed, "suggestions")
+                RewardProfileChanged(
+                    report.added, report.updated, report.removed, "suggestions", off
+                )
             )
         return report
 
@@ -572,10 +591,25 @@ class RewardService:
                 rises,
                 in_a_row,
             )
+        had = profile.find(SCORE_RISES_ID)
         if not ensure_score_rises_row(profile, score, plain_names(offered)[score.id]):
             return
         self._ask_for_own()
-        self._announce(RewardProfileChanged((SCORE_RISES_ID,), (), (), "suggestions"))
+        if had is None:
+            self._announce(RewardProfileChanged((SCORE_RISES_ID,), (), (), "suggestions"))
+            return
+        # The row now pays for another value (T-1134): what the old one paid is not what
+        # it pays now, and the way the AI remembers must not be held to it.
+        old = had.trigger.variable_id or ""
+        logger.info(
+            "The AI now takes %s for the score, not %s: from now on each rise of it pays, "
+            "and what the old guess paid no longer counts.",
+            score.display_name,
+            knowledge.get(old).display_name if old in knowledge else "its old guess",
+        )
+        self._announce(
+            RewardProfileChanged((SCORE_RISES_ID,), (), (), "suggestions", (SCORE_RISES_ID,))
+        )
 
     def _on_buttons_held(self, event: ButtonsHeld) -> None:
         """Score the buttons a step held (T-874): a press each, a repeat for those held before."""
