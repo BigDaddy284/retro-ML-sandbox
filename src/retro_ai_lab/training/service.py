@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -24,7 +25,7 @@ from typing import Any, NamedTuple, TypeVar
 
 from retro_ai_lab.core import ConfigurationError, EmulatorError, UnsupportedCapabilityError
 from retro_ai_lab.core.events import EventBus
-from retro_ai_lab.core.types import Button
+from retro_ai_lab.core.types import Button, Frame
 from retro_ai_lab.core.worklog import app_work
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.learning.demonstrations import CHILD, Demonstrations
@@ -137,6 +138,9 @@ WAY_IN_WAITS = (30, 120, 240)
 # buttons. A menu's cursor answers to the two directions of its row or column (and a
 # confirm button at most); a player to its directions and its action buttons.
 WAY_IN_BUTTONS = 3
+# Where no single press leads into play, the new screens the presses led to that are
+# pressed from again (T-1140): a black screen before a title, a title before a menu.
+WAY_IN_DEEPER = 3
 WAY_FORMAT = 1  # of the file a remembered way is written down in (T-1064)
 
 
@@ -146,6 +150,19 @@ def _digests(regions: Mapping[str, bytes]) -> dict[str, str]:
         name: hashlib.blake2b(data, digest_size=16).hexdigest()
         for name, data in sorted(regions.items())
     }
+
+
+def _screen_key(frame: Frame | None) -> bytes:
+    """A short key that two identical pictures share (T-1140); no picture, a key of its
+    own each time (never the same as one seen)."""
+    if frame is None:
+        return os.urandom(16)
+    return hashlib.blake2b(frame.pixels, digest_size=16).digest()
+
+
+def _plays(best: tuple[PlayerFinding, object] | None) -> bool:
+    """Whether what was found after the presses answers to enough buttons to be play."""
+    return best is not None and len(best[0].buttons) >= WAY_IN_BUTTONS
 
 
 def _same_moves(written: object, space: ActionSpace) -> bool:
@@ -1761,36 +1778,42 @@ class TrainingService:
         among equals); a thing that answers to fewer (a menu's cursor) is waited past
         to the longer waits. Otherwise the start is put back as it was, and False.
 
+        Where no single press leads into play, each new screen the presses led to (in
+        the order reached, ``WAY_IN_DEEPER`` at most) is pressed from again the same way
+        (T-1140); the first that leads into play ends the search. A screen already
+        looked at (the same picture) is not looked at again: its answer stands.
+
         On Boss's Batman the goes started on the title, where one press of a button
         begins the game. Random presses went into the password screen instead, its
         letter cursor was taken for the AI (T-1124 takes what answers to one button),
-        and every go after started on the password screen and never played.
+        and every go after started on the password screen and never played. The start
+        was in fact a black screen before the title: one press brings the title on,
+        and Start pressed there begins the game.
         """
+        caps = self._connection.call(lambda a: a.capabilities())
+        if not caps.screen_capture:
+            return False  # it could not see itself after a press anyway
         buttons = self._playing_buttons()
         # Every button of the pad is pressed, Start and Select too: they are left out
         # of play (the action space) but are what a title most often waits for.
         pad = tuple(self._connection.call(lambda a: a.buttons()))
-        best: tuple[PlayerFinding, str, int] | None = None
+        looked: dict[bytes, PlayerFinding | None] = {}
+        new: list[tuple[Button, int]] = []  # first presses that led to a screen not seen
+        best: tuple[PlayerFinding, tuple[tuple[Button, int], ...]] | None = None
         try:
-            for button in pad:
-                name = button.name
-                for waited in WAY_IN_WAITS:
-                    harness.restore()
-                    self._press_and_wait(button, waited)
-                    found = find_player_in_game(self._connection, buttons)
-                    if found is None:
-                        continue
-                    if best is None or len(found.buttons) > len(best[0].buttons):
-                        best = (found, name, waited)
-                        self._connection.call(lambda a: a.save_state(PLAY_SLOT))
-                    if len(found.buttons) >= WAY_IN_BUTTONS:
-                        break  # play after this press: waiting longer adds nothing
+            harness.restore()
+            looked[self._screen_now()] = None  # the start: nothing moves there
+            best = self._press_each(harness, (), pad, buttons, looked, new, best)
+            for lead in new[:WAY_IN_DEEPER]:
+                if _plays(best):
+                    break
+                best = self._press_each(harness, (lead,), pad, buttons, looked, None, best)
         except (ConfigurationError, UnsupportedCapabilityError, EmulatorError) as exc:
             log.info("Could not try the buttons one at a time: %s", exc)
             best = None
         finally:
             harness.restore()
-        if best is None or len(best[0].buttons) < WAY_IN_BUTTONS:
+        if best is None or not _plays(best):
             if best is not None:
                 log.info(
                     "It pressed each button once and waited: at most %d button%s moved "
@@ -1800,14 +1823,25 @@ class TrainingService:
                     "" if len(best[0].buttons) == 1 else "s",
                     ", ".join(sorted(best[0].buttons)),
                 )
+            else:
+                log.info(
+                    "It pressed each button once and waited, and again on %d new screen%s "
+                    "that led to: nothing on the screen moved with its buttons. The goes "
+                    "look for it as they play.",
+                    min(len(new), WAY_IN_DEEPER),
+                    "" if min(len(new), WAY_IN_DEEPER) == 1 else "s",
+                )
             return False
-        finding, name, waited = best
+        finding, presses = best
         self._connection.call(lambda a: a.load_state(PLAY_SLOT))
         self._checkpoint(harness)
+        said = ", then ".join(f"{b.name} and {w} steps" for b, w in presses[:-1])
+        last, waited = presses[-1]
         log.info(
-            "It pressed each button once and waited: after pressing %s and %d steps of "
+            "It pressed each button once and waited: after pressing %s%s and %d steps of "
             "waiting it found itself. %s The goes start there from now on, where it plays.",
-            name,
+            f"{said}, then " if said else "",
+            last.name,
             waited,
             finding.describe(),
         )
@@ -1822,12 +1856,55 @@ class TrainingService:
             self._discovery.save()
         return True
 
-    def _press_and_wait(self, button: Button, steps: int) -> None:
-        """Hold ``button`` for one step, let go, and let the game run ``steps`` steps."""
+    def _press_each(
+        self,
+        harness: ExperimentHarness,
+        lead: tuple[tuple[Button, int], ...],
+        pad: tuple[Button, ...],
+        buttons: tuple[str, ...],
+        looked: dict[bytes, PlayerFinding | None],
+        new: list[tuple[Button, int]] | None,
+        best: tuple[PlayerFinding, tuple[tuple[Button, int], ...]] | None,
+    ) -> tuple[PlayerFinding, tuple[tuple[Button, int], ...]] | None:
+        """From the start, the presses of ``lead`` and then each button of ``pad`` once,
+        at each wait, and a look for the AI on a screen not looked at before (T-1139,
+        T-1140). Notes in ``new`` the presses that led to a new screen; returns the best
+        of ``best`` and what was found, the spot of which is saved in PLAY_SLOT."""
+        for button in pad:
+            for waited in WAY_IN_WAITS:
+                harness.restore()
+                for b, w in lead:
+                    self._press_and_wait(b, w)
+                screen = self._press_and_wait(button, waited)
+                if screen in looked:
+                    found = looked[screen]
+                else:
+                    found = find_player_in_game(self._connection, buttons)
+                    looked[screen] = found
+                    if new is not None:
+                        new.append((button, waited))
+                if found is None:
+                    continue
+                if best is None or len(found.buttons) > len(best[0].buttons):
+                    best = (found, (*lead, (button, waited)))
+                    self._connection.call(lambda a: a.save_state(PLAY_SLOT))
+                if len(found.buttons) >= WAY_IN_BUTTONS:
+                    break  # play after this press: waiting longer adds nothing
+        return best
+
+    def _press_and_wait(self, button: Button, steps: int) -> bytes:
+        """Hold ``button`` for one step, let go, and let the game run ``steps`` steps.
+        Returns what the screen shows then, to tell screens apart by."""
         frames = self._frames_per_step
         self._connection.call(lambda a: a.step(frames, pressed=(button,)))
         self._connection.call(lambda a: a.set_input(()))
-        self._connection.call(lambda a: a.step(steps * frames, pressed=()))
+        result = self._connection.call(
+            lambda a: a.step(steps * frames, pressed=(), screenshot=True)
+        )
+        return _screen_key(result.frame)
+
+    def _screen_now(self) -> bytes:
+        return _screen_key(self._connection.call(lambda a: a.capture_frame()))
 
     def _look_for_play(self) -> bool:
         """Called by a go at the steps it looks for the AI on the screen (T-1124): from
