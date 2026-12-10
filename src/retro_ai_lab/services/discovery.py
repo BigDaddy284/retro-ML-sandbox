@@ -35,6 +35,7 @@ from retro_ai_lab.core import ConfigurationError, EmulatorError, UnsupportedCapa
 from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.core.worklog import app_work
 from retro_ai_lab.observation.diff import ByteStats, moved_items
+from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.services.connection import (
     ConnectionService,
     EmulatorConnected,
@@ -83,7 +84,9 @@ from retro_ai_lab.understanding.unearned import Unearned
 from retro_ai_lab.understanding.variables import (
     FALLS_BY_MORE,
     RARE_RATE,
+    adopt_digit_scores,
     clock_top,
+    digit_candidates,
     find_candidates,
     flag_doubt,
     lives_doubt,
@@ -190,6 +193,16 @@ def _size_words(guesses: int, relationships: int, path: Path) -> str:
         f"{relationships:,} relationship{'s' if relationships != 1 else ''}, "
         f"{size / 1_000_000:.1f} MB"
     )
+
+
+def _reads(v: Variable, snapshot: MemorySnapshot | None) -> str:
+    """What ``v`` reads in ``snapshot``, for the log; "?" where it can't be read."""
+    if snapshot is None:
+        return "?"
+    try:
+        return f"{v.decode(snapshot):,}"
+    except Exception:
+        return "?"
 
 
 def _names(variables: list[Variable], most: int = 5) -> str:
@@ -1381,6 +1394,23 @@ class DiscoveryService:
                 candidates = find_candidates(tracker, stats=stats)
                 added = propose_candidates(k, candidates)
                 rethought = list(rethink_candidates(k, candidates))
+            with app_work.timed("review: digits"):
+                # A score held one decimal digit a byte (T-1136): the runs of digits are
+                # read from the next look on, and one that behaves like a score is taken.
+                tracker.watch_digits()
+                digits, gave_way = adopt_digit_scores(
+                    k, digit_candidates(tracker), frozenset(self._asked)
+                )
+            if digits:
+                added = (*added, *digits)
+                log.info(
+                    "The AI found the score held as decimal digits, one a byte: %s, now %s.%s",
+                    ", ".join(v.address for v in digits),
+                    ", ".join(_reads(v, self._observation.latest) for v in digits),
+                    f" Its digits were guesses of their own and give way: {_names(list(gave_way))}."
+                    if gave_way
+                    else "",
+                )
             if rethought:
                 log.info(
                     "The AI changed its mind about %d of its own guesses now that it has seen "

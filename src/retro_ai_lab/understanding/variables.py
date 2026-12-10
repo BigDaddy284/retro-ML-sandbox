@@ -32,6 +32,7 @@ from dataclasses import dataclass
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.diff import SMALL_HOP, AllStats, ByteStats, ChangeTracker
+from retro_ai_lab.observation.digits import NumberStats
 from retro_ai_lab.understanding.knowledge import (
     INPUT_LINKED,
     MOVER,
@@ -207,6 +208,7 @@ class Candidate:
     evidence: tuple[Evidence, ...]
     changes: int = 0  # how many changes of the byte the verdict rests on (T-917)
     by_one: bool = False  # the byte has fallen and is one_at_a_time: a count as lives are (T-1101)
+    length: int = 0  # bytes of a sized layout (T-1136: a run of digits); 0 for the others
 
     @property
     def weight(self) -> float:
@@ -214,7 +216,7 @@ class Candidate:
 
     @property
     def width(self) -> int:
-        return self.encoding.width
+        return self.length if self.encoding.sized else self.encoding.width
 
     def covers(self, offset: int) -> bool:
         return self.offset <= offset < self.offset + self.width
@@ -554,6 +556,136 @@ def propose_candidates(
     return tuple(added)
 
 
+DIGITS = "digits"  # evidence: a number held one decimal digit a byte (T-1136)
+DIGITS_WEIGHT = 3.0  # with "mostly-up" and "in-jumps", ahead of any score guess a byte alone makes
+
+DIGIT_VALUES = 16  # values a run of digits must have held before it is taken for the score
+STRAY_SHARE = 4  # of a score's falls, at most one in this many may land anywhere but nought
+
+
+def digit_score(stats: NumberStats) -> tuple[Evidence, ...] | None:
+    """The evidence that a run of digits holds the score, or None (T-1136).
+
+    Asked, as of a score held in one byte (T-1130): at least ``ROUND_LEAST`` rises,
+    and every byte a digit at every look; at least ``DIGIT_VALUES`` values, because
+    a run the AI takes for the score puts its other guesses there aside, and a
+    flag next to a byte that counts makes a two-digit number of a few values; at
+    most one fall for each two rises (a score falls only when a game starts again),
+    and those falls back to nought, as a new game's score is: one fall in
+    ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
+    by side read as a number that falls to all sorts (the toy racer); no more than
+    half its rises straight after another (points come a sum at a time; a clock
+    counts look after look). Every rise round adds the round-rises evidence.
+    """
+    if (
+        stats.ups < ROUND_LEAST
+        or len(stats.distinct) < DIGIT_VALUES
+        or stats.broken
+        or stats.stray_falls > max(1, stats.downs // STRAY_SHARE)
+        or 2 * stats.downs > stats.ups
+        or 2 * stats.rises_in_a_row > stats.ups
+    ):
+        return None
+    out = [
+        Evidence(
+            DIGITS, "Held as decimal digits, one a byte, as a score shows on screen.", DIGITS_WEIGHT
+        ),
+        Evidence("mostly-up", "Goes up, and down only when a game starts again.", 1.5),
+        Evidence("in-jumps", "Goes up a sum at a time, not step after step.", 1.0),
+    ]
+    if stats.round_rises == stats.ups:
+        out.append(
+            Evidence(
+                ROUND_RISES,
+                "Goes up only by round amounts (10, 20, 50, 100 ...), as points are given.",
+                1.0,
+            )
+        )
+    return tuple(out)
+
+
+def digit_candidates(tracker: ChangeTracker) -> tuple[Candidate, ...]:
+    """The runs of digits the tracker reads that hold a score (T-1136): of a run read
+    both ways round, the way that holds one, highest digit first where both do."""
+    found: dict[tuple[str, int, int], Candidate] = {}
+    for run, stats in sorted(
+        tracker.digit_numbers(),
+        key=lambda item: (item[0].region, item[0].start, not item[0].high_first),
+    ):
+        evidence = digit_score(stats)
+        if evidence is None:
+            continue
+        key = (run.region, run.start, run.length)
+        if any(
+            c.region == run.region
+            and c.offset < run.start + run.length
+            and run.start < c.offset + c.width
+            for c in found.values()
+        ):
+            continue  # one number to a place: the first way round that holds one
+        found[key] = Candidate(
+            run.region,
+            run.start,
+            run.encoding,
+            VariableKind.SCORE,
+            evidence,
+            stats.changes,
+            length=run.length,
+        )
+    return tuple(found.values())
+
+
+def adopt_digit_scores(
+    knowledge: Knowledge, candidates: tuple[Candidate, ...], keep: frozenset[str] = frozenset()
+) -> tuple[tuple[Variable, ...], tuple[Variable, ...]]:
+    """Take each run of digits that holds a score as a score guess (T-1136). The AI's
+    own guesses of single digits over its bytes give way to it: a digit of the score
+    is no value of its own. A guess a person had a say in (confirmed, named, rejected,
+    or in ``keep``: one a person's reward watches) stands, and the run is not taken.
+    Returns the guesses added and those that gave way."""
+    added: list[Variable] = []
+    dropped: list[Variable] = []
+    for c in candidates:
+        if any(
+            v.region == c.region
+            and v.offset == c.offset
+            and v.encoding is c.encoding
+            and v.width == c.width
+            for v in knowledge
+        ):
+            continue  # already a guess
+        over = [
+            v
+            for v in knowledge
+            if v.region == c.region
+            and v.offset < c.offset + c.width
+            and c.offset < v.offset + v.width
+        ]
+        if any(v.confirmed or v.rejected or v.name or v.id in keep for v in over):
+            continue
+        ids = {v.id for v in over}
+        for rel in knowledge.relationships():
+            if rel.confirmed or rel.rejected:
+                continue
+            if any(key.split(":", 1)[-1] in ids for key in (rel.cause, rel.effect)):
+                knowledge.remove_relationship(rel.id)
+        for v in over:
+            knowledge.remove(v.id)
+        dropped.extend(over)
+        added.append(
+            knowledge.propose(
+                c.region,
+                c.offset,
+                encoding=c.encoding,
+                kind=c.kind,
+                evidence=c.evidence,
+                judged=c.changes,
+                length=c.length,
+            )
+        )
+    return tuple(added), tuple(dropped)
+
+
 # The evidence kinds the classifier itself writes; a rethought guess loses these and
 # takes the fresh ones, keeping what other findings attached (T-916).
 CLASSIFIER_KINDS = frozenset(
@@ -686,6 +818,8 @@ __all__ = [
     "BIG_FALLS",
     "BOUNCE_UPS",
     "CLASSIFIER_KINDS",
+    "DIGITS",
+    "DIGITS_WEIGHT",
     "FALLS_BY_MORE",
     "FEW_VALUES",
     "HELD_KINDS",
@@ -698,7 +832,10 @@ __all__ = [
     "SELDOM",
     "SMALL_HOP",
     "Candidate",
+    "adopt_digit_scores",
     "clock_top",
+    "digit_candidates",
+    "digit_score",
     "find_candidates",
     "flag_doubt",
     "lives_bounce",

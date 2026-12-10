@@ -21,6 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.observation.digits import DigitRun, DigitWatch, NumberStats, runs_in
 from retro_ai_lab.observation.memory import MemorySnapshot
 
 
@@ -576,6 +577,7 @@ class ChangeTracker:
         self._loads = 0  # of those, the ones the game's own load made (T-1090)
         self._changed: deque[int] = deque(maxlen=USUAL_OF)  # bytes changed, last snapshots
         self._generation = 0  # moves on at every snapshot and reset (T-1093)
+        self._digits = DigitWatch()  # numbers held one decimal digit a byte (T-1136)
 
     @property
     def observed(self) -> int:
@@ -612,6 +614,7 @@ class ChangeTracker:
         self._jump_expected = False
         self._loads = 0
         self._changed.clear()
+        self._digits.clear()
 
     def expect_jump(self) -> None:
         """The next snapshot follows a restore (T-935): move on to it without counting.
@@ -651,11 +654,29 @@ class ChangeTracker:
             self._jumps += 1
             for name, data in snapshot.regions.items():
                 self._regions[name].move_on(data)
+            if len(self._digits):
+                self._digits.move_on(snapshot.regions)
         else:
             for name, data in snapshot.regions.items():
                 self._regions[name].count(data, frames)
+            if len(self._digits):
+                self._digits.count(snapshot.regions)
         self._previous = snapshot
         return diff
+
+    def watch_digits(self) -> int:
+        """Look for runs of bytes that hold one decimal digit each (T-1136) and read
+        each as a number from now on, both ways round. Returns how many are read."""
+        runs: list[DigitRun] = []
+        for name, region in self._regions.items():
+            runs.extend(runs_in(name, region.changes, region.maximum, region.minimum))
+        previous = self._previous
+        self._digits.watch(runs, None if previous is None else dict(previous.regions))
+        return len(self._digits)
+
+    def digit_numbers(self) -> list[tuple[DigitRun, NumberStats]]:
+        """The runs of digits read so far and how each one's number behaved."""
+        return self._digits.items()
 
     # ------------------------------------------------------------ queries
 
