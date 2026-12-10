@@ -125,7 +125,7 @@ end
 class MgbaScriptHost:
     """The bridge script running against stubs; ``port`` is where it listens."""
 
-    def __init__(self, *, seed: int = 0, port: int = 0) -> None:
+    def __init__(self, *, seed: int = 0, port: int | None = 0) -> None:
         self._runtime = lua54.LuaRuntime(encoding=None, unpack_returned_tuples=False)
         self._game = ToyRacer(seed)
         self._requested_port = port
