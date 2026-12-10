@@ -175,9 +175,10 @@ def test_through_the_tracker_a_number_that_stops_counting_together_is_thought_ag
     assert stale.kind is VariableKind.SCORE
     round_one = k.at("ram", 2)
     assert round_one is not None and round_one.kind is VariableKind.SCORE
-    # What other findings attach (played, the input link) put the stale one first, as
-    # on the real game.
-    k.support(stale.id, PLAYED, Evidence(INPUT_LINKED, "Moves with b.", 1.0))
+    # What other findings attach put the stale one first, as on the real game. (There
+    # it was an input link; a score guess a button moves is now seated last, T-1135, so
+    # the extra weight here is of another finding, by Boss's word, 10 Dec.)
+    k.support(stale.id, PLAYED, Evidence("test", "Planted.", 1.0))
     assert k.best(VariableKind.SCORE) == k.get(stale.id)
     # Then the low byte goes both ways, as much as before and more, the high byte by itself.
     swings = []
