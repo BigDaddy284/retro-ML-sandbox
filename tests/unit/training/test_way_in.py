@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 
 import pytest
 
 import retro_ai_lab.training.service as module
 from retro_ai_lab.core import EmulatorError
+from retro_ai_lab.core.types import Frame
 from retro_ai_lab.emulator.base import Button
 from retro_ai_lab.training import Mode
 from retro_ai_lab.understanding.knowledge import Confidence
@@ -30,6 +32,7 @@ lab = service_tests.lab  # the practice game behind the real services (pytest fi
 
 GO = 50  # steps in a go, as the fixture has it
 FRAMES = 4  # frames a step, as the fixture has it
+PRESSES = 7 * len(module.WAY_IN_WAITS)  # each of the practice pad's 7 buttons at each wait
 
 
 def finding(confidence: Confidence, buttons: tuple[str, ...], at: int = 30) -> PlayerFinding:
@@ -57,6 +60,7 @@ class Pad:
         self.where: bytes = b""  # the game where the steps since the last load began
         self.asked: list[tuple[str | None, int]] = []
         self.wheres: list[bytes] = []  # where the steps before each look began
+        self.history: list[tuple[tuple[str, ...], int]] = []  # steps since the last load
         self.seen: dict[tuple[str | None, int], bytes] = {}
         adapter = lab.adapter()
         load, step = adapter.load_state, adapter.step
@@ -64,6 +68,13 @@ class Pad:
         def loading(slot: str) -> None:
             load(slot)
             self.first, self.steps, self.frames = None, 0, 0
+            self.history = []
+
+        def picture() -> Frame:
+            # What the screen shows follows from every press since the last load: no
+            # two ways there look the same (T-1140 looks at a screen seen before once).
+            shown = repr(self.history).encode()
+            return Frame(width=len(shown), height=1, channels=1, pixels=shown)
 
         def stepping(frames: int = 1, *, pressed: Iterable[Button] | None = None, **kw: object):  # type: ignore[no-untyped-def]
             held = tuple(pressed) if pressed is not None else ()
@@ -73,10 +84,13 @@ class Pad:
                     self.first = held[0].name
             self.steps += 1
             self.frames += frames
-            return step(frames, pressed=pressed, **kw)  # type: ignore[arg-type]
+            self.history.append((tuple(b.name for b in held), frames))
+            result = step(frames, pressed=pressed, **kw)  # type: ignore[arg-type]
+            return replace(result, frame=picture()) if kw.get("screenshot") else result
 
         monkeypatch.setattr(adapter, "load_state", loading)
         monkeypatch.setattr(adapter, "step", stepping)
+        monkeypatch.setattr(adapter, "capture_frame", picture)
         monkeypatch.setattr(module, "find_player_in_game", self)
 
     def __call__(self, *_a: object, **_kw: object) -> PlayerFinding | None:
@@ -219,7 +233,7 @@ def test_where_only_a_cursor_answers_the_start_stays_and_the_goes_look(
     start = lab.adapter()._slots[harness.slot]
     assert t.step()  # the first go begins where the goes began: the title
     asked = len(pad.asked)  # the start, and each button at each wait
-    assert asked == 1 + len(lab.adapter().buttons()) * len(module.WAY_IN_WAITS)
+    assert asked == 1 + PRESSES * (1 + module.WAY_IN_DEEPER)  # and again from 3 screens
     assert harness.taken == taken
     assert lab.adapter()._slots[harness.slot] == start
     assert k.player is None
@@ -245,7 +259,7 @@ def test_where_nothing_answers_the_game_is_put_back_at_the_start(
     taken = harness.taken
     start = lab.adapter()._slots[harness.slot]
     assert t.step()
-    assert len(pad.asked) == 1 + len(lab.adapter().buttons()) * len(module.WAY_IN_WAITS)
+    assert len(pad.asked) == 1 + PRESSES * (1 + module.WAY_IN_DEEPER)
     assert all(w == pad.wheres[0] for w in pad.wheres)
     assert harness.taken == taken
     assert lab.adapter()._slots[harness.slot] == start
