@@ -668,10 +668,14 @@ class ChangeTracker:
         """Look for runs of bytes that hold one decimal digit each (T-1136) and read
         each as a number from now on, both ways round. Returns how many are read."""
         runs: list[DigitRun] = []
+        moved: dict[DigitRun, int] = {}
         for name, region in self._regions.items():
-            runs.extend(runs_in(name, region.changes, region.maximum, region.minimum))
+            found = runs_in(name, region.changes, region.maximum, region.minimum)
+            for run in found:
+                moved[run] = int(region.changes[run.start : run.start + run.length].sum())
+            runs.extend(found)
         previous = self._previous
-        self._digits.watch(runs, None if previous is None else dict(previous.regions))
+        self._digits.watch(runs, None if previous is None else dict(previous.regions), moved)
         return len(self._digits)
 
     def digit_numbers(self) -> list[tuple[DigitRun, NumberStats]]:
