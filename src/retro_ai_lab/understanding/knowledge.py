@@ -69,7 +69,11 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, i
     A life count is lost by play, not by holding a button: a lives guess that
     changes when a button is held (a shot count, a fire button's timer) comes after
     every lives guess that does not, whatever its confidence (T-1113: on Boss's PC
-    the fire button's bytes outranked Smash T.V.'s life count). Among lives guesses
+    the fire button's bytes outranked Smash T.V.'s life count). So is a score (T-1135):
+    a score guess that changes when a button is held (a shot count) comes after every
+    score guess that does not (on Boss's PC the score row paid each rise of a value
+    the fire buttons moved in every button experiment, Smash T.V.'s ram[639]). Among
+    lives guesses
     otherwise alike, the one that moved the fewest times a step while the AI played
     comes first, one never seen to move last: a life goes a few times a go, the
     timers and hit counters that look like one move more (Kung Fu's count moved
@@ -82,9 +86,10 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, i
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
+    held = lives or v.kind is VariableKind.SCORE  # earned by play, not by a button
     return (
         not v.confirmed,
-        lives and any(e.kind == INPUT_LINKED for e in v.evidence),
+        held and any(e.kind == INPUT_LINKED for e in v.evidence),
         control_rank(v) if lives else 1,
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),

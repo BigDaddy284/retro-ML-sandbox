@@ -142,12 +142,15 @@ def test_nothing_is_dropped_and_a_persons_word_comes_first() -> None:
 
 def test_other_kinds_keep_their_order() -> None:
     k = Knowledge("g")
-    # A score a button moves (a shooter's) is still ranked by its evidence.
+    # A score a button moves (a shot count) comes after one it does not, as a life
+    # count does (T-1135, by Boss's word on the card, 10 Dec: "Yes, change that test").
     shot = k.propose(
         "ram", 20, kind=VariableKind.SCORE, evidence=[Evidence("t", "", 3.0), linked("B", 1.5)]
     )
     k.propose("ram", 10, kind=VariableKind.SCORE, evidence=[Evidence("t", "", 4.0)])
-    assert k.best(VariableKind.SCORE) == k.get(shot.id)
+    assert (
+        at(k.best(VariableKind.SCORE)) == ("ram", 10) and k.get(shot.id).kind is VariableKind.SCORE
+    )
     # Progress: "played" lines do not reorder it; ties go by address.
     k.propose(
         "ram", 30, kind=VariableKind.PROGRESS, evidence=[Evidence("t", "", 3.0), *played((40, 600))]
