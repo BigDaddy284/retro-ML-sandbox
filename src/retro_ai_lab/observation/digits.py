@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 DIGIT_MOST = 9  # a byte that holds one decimal digit holds 0 to 9
 MAX_DIGITS = 8  # the most digits a score holds, as the knowledge has it (``knowledge.MAX_DIGITS``)
 LEAST_MOVED = 2  # bytes of a run that changed: one alone is no number of digits
-MOST_WATCHED = 64  # runs read at every transition, at most
+MOST_WATCHED = 512  # runs read at every transition, at most (T-1138: it was 64)
 ROUND = 10  # points come in round sums (T-1130)
 TRAILING_ZEROS = 1  # always-nought bytes taken in past the lowest digit that changed
 
@@ -177,16 +177,38 @@ class DigitWatch:
     def clear(self) -> None:
         self._runs.clear()
 
-    def watch(self, runs: list[DigitRun], regions: Mapping[str, bytes] | None = None) -> None:
-        """Read these runs from now on (those already read keep their statistics)."""
-        for run in runs:
-            if run in self._runs or len(self._runs) >= MOST_WATCHED:
-                continue
-            stats = NumberStats()
-            data = None if regions is None else regions.get(run.region)
-            if data is not None:
-                stats.move_on(run.read(data))
-            self._runs[run] = stats
+    def watch(
+        self,
+        runs: list[DigitRun],
+        regions: Mapping[str, bytes] | None = None,
+        moved: Mapping[DigitRun, int] | None = None,
+    ) -> None:
+        """Read exactly these runs from now on: the runs memory holds now (T-1138).
+
+        A run read before and still there keeps its statistics; one no longer there
+        (a byte of it went above 9, or it grew into a longer run) is read no more; a
+        new one is read from the value it holds in ``regions``. Where there are more
+        than ``MOST_WATCHED``, the runs whose bytes changed most (``moved``) are read.
+
+        Before T-1138 the first 64 runs given were read for good: on Boss's Smash
+        T.V. memory held 64 to 72, those at the lowest addresses came first, and the
+        score's run was left out; where it got in, it got in before its last digit's
+        byte counted, and was read as the score over ten.
+        """
+        chosen = list(dict.fromkeys(runs))
+        if len(chosen) > MOST_WATCHED:
+            weight = moved or {}
+            chosen = sorted(chosen, key=lambda r: -weight.get(r, 0))[:MOST_WATCHED]
+        kept: dict[DigitRun, NumberStats] = {}
+        for run in chosen:
+            stats = self._runs.get(run)
+            if stats is None:
+                stats = NumberStats()
+                data = None if regions is None else regions.get(run.region)
+                if data is not None:
+                    stats.move_on(run.read(data))
+            kept[run] = stats
+        self._runs = kept
 
     def count(self, regions: Mapping[str, bytes]) -> None:
         for run, stats in self._runs.items():
