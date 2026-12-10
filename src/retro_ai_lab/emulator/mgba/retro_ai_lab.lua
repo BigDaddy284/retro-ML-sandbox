@@ -14,7 +14,15 @@
 
 local SCRIPT_VERSION = 3  -- T-1068: in step with BizHawk's script; bumped whenever the script's answers change
 local HOST = "127.0.0.1"
-local PORT = tonumber(RETRO_AI_LAB_PORT) or 43110
+-- The port: a global set before the script runs, else the RETRO_AI_LAB_PORT
+-- environment variable (as the guide says), else 43110 (T-1142).
+local function env_port()
+  if os and os.getenv then
+    return tonumber(os.getenv("RETRO_AI_LAB_PORT"))
+  end
+  return nil
+end
+local PORT = tonumber(RETRO_AI_LAB_PORT) or env_port() or 43110
 
 -------------------------------------------------------------------- base64
 
