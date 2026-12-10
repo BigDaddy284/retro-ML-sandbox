@@ -497,7 +497,11 @@ def test_speed_and_save_states_through_the_real_script(
                 adapter._call("save", slot=bad)
             with pytest.raises(EmulatorError, match="letters, digits and underscores"):
                 adapter._call("load", slot=bad)
-        assert host.paused and adapter.is_connected
+        # The game runs on after a step until a turn of the script's loop brings no
+        # request, and is paused then (T-893): waited for, as a busy machine may not
+        # have come to that turn yet (T-1141).
+        wait_until(lambda: host.paused)
+        assert adapter.is_connected
         adapter.disconnect()
         assert host.error is None
         # The app changed the speed, so the script puts 100% back when it leaves (T-836).
