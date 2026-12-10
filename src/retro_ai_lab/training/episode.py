@@ -3757,6 +3757,24 @@ class EpisodeRunner:
                     "The AI forgets that way, and its next go begins without one.",
                     worth,
                 )
+            if (
+                self._ended_by == "stuck"
+                and self._remembered
+                and self._play_seeker is not None
+                and self._route.moves
+            ):
+                # The go played the way and the game then stood still, while the AI was
+                # still looking for itself (T-1124): the way leads to a dead end on a
+                # menu, not to play (T-1137). On Boss's Batman presses into the password
+                # screen were remembered, and every go played them back into it.
+                self._route.forget()
+                log.info(
+                    "The AI played the %d steps it remembers and the game then stood still, "
+                    "before it ever saw itself on the screen: that way leads to a dead end "
+                    "(a menu, most likely), not to play. It forgets the way, and its next go "
+                    "tries afresh from the start.",
+                    self._remembered,
+                )
         result = EpisodeResult(
             self._steps,
             self._frames,
