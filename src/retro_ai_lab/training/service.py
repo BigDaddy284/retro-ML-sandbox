@@ -405,6 +405,7 @@ class TrainingService:
         # in PLAY_SLOT, becomes the goes' start before the next go (T-1124).
         self._seek_play = False
         self._play_found: tuple[PlayerFinding, int, int] | None = None  # (it, go, step)
+        self._passed_over: int | None = None  # the go a cursor was last passed over in (T-1143)
         self._watch: ScreenWatch | None = None  # what the AI makes of the screen (T-976)
         self._can_see = False
         self._last_go: tuple[tuple[str, ...], bool] | None = None
@@ -1921,6 +1922,22 @@ class TrainingService:
             log.info("Could not look for itself on the screen: %s", exc)
             return False
         if found is None:
+            return False
+        if len(found.buttons) < WAY_IN_BUTTONS:
+            # A menu's cursor answers to the two directions of its row and a confirm
+            # button at most: it is no start of play (T-1143), and the go looks on.
+            go = self._episodes + 1
+            if self._passed_over != go:
+                self._passed_over = go
+                log.info(
+                    "%d steps into go %d something moved with %s only (%d of %d buttons): "
+                    "a menu's cursor more likely than the AI. It looks on.",
+                    runner.steps,
+                    go,
+                    ", ".join(sorted(found.buttons)),
+                    len(found.buttons),
+                    found.tried,
+                )
             return False
         self._connection.call(lambda a: a.save_state(PLAY_SLOT))
         self._play_found = (found, self._episodes + 1, runner.steps)
