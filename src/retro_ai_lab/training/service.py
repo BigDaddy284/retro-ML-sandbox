@@ -129,6 +129,14 @@ FAST_SPEED = 64.0  # EmuHawk's client.speedmode tops out at 6400% (T-836)
 PRACTISE_SLOT = "practise"  # the save-state slot of the spot the child pinned (T-508)
 ASKED_SLOT = "asked"  # where the game was when it was asked whether its start listens (T-1100)
 PLAY_SLOT = "play"  # where a go found the AI on the screen, to start the goes from (T-1124)
+# Where nothing on the screen moves with the AI's buttons at the start (a title), it
+# presses each button once and lets the game run on, looking for itself after these
+# steps (T-1139): a title's menu and a stage's card come between a press and play.
+WAY_IN_WAITS = (30, 120, 240)
+# What found after one press is taken for play: something that answers to this many
+# buttons. A menu's cursor answers to the two directions of its row or column (and a
+# confirm button at most); a player to its directions and its action buttons.
+WAY_IN_BUTTONS = 3
 WAY_FORMAT = 1  # of the file a remembered way is written down in (T-1064)
 
 
@@ -1718,9 +1726,11 @@ class TrainingService:
                 log.info(
                     "Pressing the buttons moved nothing on the screen; the AI can't see itself yet."
                 )
-                # A title or a menu, most likely: the goes look for it as they play,
-                # and start where it is found (T-1124).
-                self._seek_play = True
+                # A title or a menu, most likely: one press of a button and a wait may
+                # start the game (T-1139); else the goes look for it as they play, and
+                # start where it is found (T-1124).
+                if self._spot_pinned or not self._way_in(harness):
+                    self._seek_play = True
             return
         if sure and (found.confidence < Confidence.MEDIUM or found.colours is None):
             return  # what it had is at least as good: kept
@@ -1741,6 +1751,83 @@ class TrainingService:
         if knowledge.player != found:
             knowledge.player = found
             self._discovery.save()
+
+    def _way_in(self, harness: ExperimentHarness) -> bool:
+        """From a start where nothing moves with the AI's buttons, press each button of
+        the pad once and let the game run on (T-1139). Where, after a press and a wait,
+        something answers to ``WAY_IN_BUTTONS`` buttons or more, play has begun: the
+        goes start there from now on, and True. The press that leads to the thing
+        answering to the most buttons is taken (the first button and the shortest wait
+        among equals); a thing that answers to fewer (a menu's cursor) is waited past
+        to the longer waits. Otherwise the start is put back as it was, and False.
+
+        On Boss's Batman the goes started on the title, where one press of a button
+        begins the game. Random presses went into the password screen instead, its
+        letter cursor was taken for the AI (T-1124 takes what answers to one button),
+        and every go after started on the password screen and never played.
+        """
+        buttons = self._playing_buttons()
+        # Every button of the pad is pressed, Start and Select too: they are left out
+        # of play (the action space) but are what a title most often waits for.
+        pad = tuple(self._connection.call(lambda a: a.buttons()))
+        best: tuple[PlayerFinding, str, int] | None = None
+        try:
+            for button in pad:
+                name = button.name
+                for waited in WAY_IN_WAITS:
+                    harness.restore()
+                    self._press_and_wait(button, waited)
+                    found = find_player_in_game(self._connection, buttons)
+                    if found is None:
+                        continue
+                    if best is None or len(found.buttons) > len(best[0].buttons):
+                        best = (found, name, waited)
+                        self._connection.call(lambda a: a.save_state(PLAY_SLOT))
+                    if len(found.buttons) >= WAY_IN_BUTTONS:
+                        break  # play after this press: waiting longer adds nothing
+        except (ConfigurationError, UnsupportedCapabilityError, EmulatorError) as exc:
+            log.info("Could not try the buttons one at a time: %s", exc)
+            best = None
+        finally:
+            harness.restore()
+        if best is None or len(best[0].buttons) < WAY_IN_BUTTONS:
+            if best is not None:
+                log.info(
+                    "It pressed each button once and waited: at most %d button%s moved "
+                    "anything (%s), a menu's cursor more likely than itself. The goes look "
+                    "for it as they play.",
+                    len(best[0].buttons),
+                    "" if len(best[0].buttons) == 1 else "s",
+                    ", ".join(sorted(best[0].buttons)),
+                )
+            return False
+        finding, name, waited = best
+        self._connection.call(lambda a: a.load_state(PLAY_SLOT))
+        self._checkpoint(harness)
+        log.info(
+            "It pressed each button once and waited: after pressing %s and %d steps of "
+            "waiting it found itself. %s The goes start there from now on, where it plays.",
+            name,
+            waited,
+            finding.describe(),
+        )
+        if finding.colours is not None:
+            log.info(
+                "It knows what it looks like (%s) and will pick itself out of every screen.",
+                finding.colours.describe(),
+            )
+        knowledge = self._discovery.knowledge
+        if knowledge is not None and knowledge.player != finding:
+            knowledge.player = finding
+            self._discovery.save()
+        return True
+
+    def _press_and_wait(self, button: Button, steps: int) -> None:
+        """Hold ``button`` for one step, let go, and let the game run ``steps`` steps."""
+        frames = self._frames_per_step
+        self._connection.call(lambda a: a.step(frames, pressed=(button,)))
+        self._connection.call(lambda a: a.set_input(()))
+        self._connection.call(lambda a: a.step(steps * frames, pressed=()))
 
     def _look_for_play(self) -> bool:
         """Called by a go at the steps it looks for the AI on the screen (T-1124): from

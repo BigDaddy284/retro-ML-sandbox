@@ -2033,13 +2033,16 @@ def test_a_weak_answer_is_looked_for_once_per_start(
         t.step()
     t.stop()
     # Nothing found at the start: it is not looked for there again until the next Start.
-    # Boss chose (6 Dec, T-1124) that the go then looks as it plays, at its set steps
-    # (20 by now), for where play begins.
-    assert calls == [None, 20]
+    # Before the first go it looks once after each press of a button and each wait from
+    # the start (T-1139), and nothing is found there either. Boss chose (6 Dec, T-1124)
+    # that the go then looks as it plays, at its set steps (20 by now), for where play
+    # begins.
+    presses = [None] * (len(lab.adapter().buttons()) * len(module.WAY_IN_WAITS))
+    assert calls == [None, *presses, 20]
     t.start(Mode.INDEPENDENT)
     t.step()
     t.stop()
-    assert calls == [None, 20, None]
+    assert calls == [None, *presses, 20, None, *presses]
 
 
 # ------------------------------------------------ T-976: it looks at the screen while it plays
