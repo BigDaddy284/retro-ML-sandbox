@@ -59,6 +59,13 @@ class Finder:
         return self.answers.pop(0) if self.answers else None
 
 
+@pytest.fixture(autouse=True)
+def no_press_leads_into_play(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These goes start where one press of a button and a wait lead nowhere either
+    (T-1139: that is when the goes look as they play; tested in test_way_in.py)."""
+    monkeypatch.setattr(module.TrainingService, "_way_in", lambda self, harness: False)
+
+
 def play_goes(lab: Lab, goes: int) -> None:
     t = lab.training
     for _ in range(goes * GO * 2):
