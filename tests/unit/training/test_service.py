@@ -2027,22 +2027,23 @@ def test_a_weak_answer_is_looked_for_once_per_start(
         calls.append(None if runner is None else runner.steps)
 
     monkeypatch.setattr(module, "find_player_in_game", look)
+    # No press from the start leads into play either (T-1139 and T-1140, tested in
+    # test_way_in.py and test_way_in_twice.py): the looks counted here are the start's
+    # and the go's.
+    monkeypatch.setattr(module.TrainingService, "_way_in", lambda self, harness: False)
     t = lab.training
     t.start(Mode.INDEPENDENT)
     for _ in range(30):
         t.step()
     t.stop()
     # Nothing found at the start: it is not looked for there again until the next Start.
-    # Before the first go it looks once after each press of a button and each wait from
-    # the start (T-1139), and nothing is found there either. Boss chose (6 Dec, T-1124)
-    # that the go then looks as it plays, at its set steps (20 by now), for where play
-    # begins.
-    presses = [None] * (len(lab.adapter().buttons()) * len(module.WAY_IN_WAITS))
-    assert calls == [None, *presses, 20]
+    # Boss chose (6 Dec, T-1124) that the go then looks as it plays, at its set steps
+    # (20 by now), for where play begins.
+    assert calls == [None, 20]
     t.start(Mode.INDEPENDENT)
     t.step()
     t.stop()
-    assert calls == [None, *presses, 20, None, *presses]
+    assert calls == [None, 20, None]
 
 
 # ------------------------------------------------ T-976: it looks at the screen while it plays
