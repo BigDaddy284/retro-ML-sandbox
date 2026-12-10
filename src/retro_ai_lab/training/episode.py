@@ -332,6 +332,7 @@ class EpisodeSignals:
 
     def _on_profile(self, event: RewardProfileChanged) -> None:
         self._gone.update(event.removed)
+        self._gone.update(event.stopped)  # pointed elsewhere or switched off (T-1134)
 
     def _credit(self, key: str, name: str, amount: float) -> None:
         self._pending[key] = self._pending.get(key, 0.0) + amount
