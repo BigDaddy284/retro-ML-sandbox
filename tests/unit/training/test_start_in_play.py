@@ -119,12 +119,11 @@ def test_a_go_that_finds_itself_moves_the_start_there(
 
 
 @pytest.mark.parametrize("found", [TWO, ONE])
-def test_a_thing_that_moves_with_one_button_or_two_is_passed_over(
+def test_a_thing_that_moves_with_one_button_or_two_is_found_too(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, found: PlayerFinding
 ) -> None:
-    """Something moving with one button or two where nothing did at the start: a
-    menu's cursor, more likely than play (T-1143, which changed this test: T-1124 took
-    it). The start stays, and the goes look on."""
+    """Something moving with the buttons where nothing did at the start: play has
+    begun, however sure the AI is yet that it is itself (that it learns on)."""
     k = lab.connect()
     finder = Finder(lab, [None, found])
     monkeypatch.setattr(module, "find_player_in_game", finder)
@@ -134,8 +133,8 @@ def test_a_thing_that_moves_with_one_button_or_two_is_passed_over(
     assert harness is not None
     taken = harness.taken
     play_goes(lab, 2)
-    assert finder.steps[1:] == looks_at(GO) * 2  # looked at each of its steps in both goes
-    assert harness.taken == taken and k.player is None
+    assert finder.steps[1:] == [20]
+    assert harness.taken == taken + 1 and k.player == found
     t.stop()
 
 

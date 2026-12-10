@@ -1923,15 +1923,19 @@ class TrainingService:
             return False
         if found is None:
             return False
-        if len(found.buttons) < WAY_IN_BUTTONS:
-            # A menu's cursor answers to the two directions of its row and a confirm
-            # button at most: it is no start of play (T-1143), and the go looks on.
+        if found.still and found.alone and len(found.buttons) < WAY_IN_BUTTONS:
+            # On a screen where nothing moves by itself (a menu, a pause), a thing that
+            # moves alone and answers to one button or two is a cursor more likely than
+            # the AI: its row's two directions and a confirm. No start of play (T-1143):
+            # the go looks on. Where the game goes on by itself, or the button moves the
+            # world too (a racer's road rolls on when it speeds up), it is taken.
             go = self._episodes + 1
             if self._passed_over != go:
                 self._passed_over = go
                 log.info(
-                    "%d steps into go %d something moved with %s only (%d of %d buttons): "
-                    "a menu's cursor more likely than the AI. It looks on.",
+                    "%d steps into go %d one thing moved alone, with %s only (%d of %d "
+                    "buttons), where nothing else moves: a menu's cursor more likely than "
+                    "the AI. It looks on.",
                     runner.steps,
                     go,
                     ", ".join(sorted(found.buttons)),
