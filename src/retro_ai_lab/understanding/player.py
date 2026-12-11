@@ -77,6 +77,12 @@ class PlayerFinding:
     tried: int  # buttons tried
     confidence: Confidence
     colours: ColourSignature | None = None  # what it looks like, to find it on any screen (T-987)
+    # Nothing on the screen moved by itself where it was found: a menu or a pause, more
+    # likely than play (T-1143). Not saved: it says where it was found, not what it is.
+    still: bool = field(default=False, compare=False)
+    # Nothing else moved with its buttons: a cursor moves alone, where a held button that
+    # moves the player often moves the world too (a road, a level going by) (T-1143).
+    alone: bool = field(default=False, compare=False)
 
     def describe(self) -> str:
         names = ", ".join(sorted(self.buttons))
@@ -274,6 +280,7 @@ def find_player(
         return None
     # Most buttons first; among equals the lowest on the screen, then the leftmost.
     best = max(groups, key=lambda g: (len(g.buttons), g.start[1], -g.start[0]))
+    alone = not any(g is not best and g.buttons & best.buttons for g in groups)
     n = len(best.buttons)
     if n >= 3:
         confidence = Confidence.HIGH
@@ -288,6 +295,8 @@ def find_player(
         len(chosen),
         confidence,
         ColourSignature.learn(best.seen),
+        still,
+        alone,
     )
 
 

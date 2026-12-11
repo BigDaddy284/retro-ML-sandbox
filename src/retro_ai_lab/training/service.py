@@ -405,6 +405,7 @@ class TrainingService:
         # in PLAY_SLOT, becomes the goes' start before the next go (T-1124).
         self._seek_play = False
         self._play_found: tuple[PlayerFinding, int, int] | None = None  # (it, go, step)
+        self._passed_over: int | None = None  # the go a cursor was last passed over in (T-1143)
         self._watch: ScreenWatch | None = None  # what the AI makes of the screen (T-976)
         self._can_see = False
         self._last_go: tuple[tuple[str, ...], bool] | None = None
@@ -1921,6 +1922,26 @@ class TrainingService:
             log.info("Could not look for itself on the screen: %s", exc)
             return False
         if found is None:
+            return False
+        if found.still and found.alone and len(found.buttons) < WAY_IN_BUTTONS:
+            # On a screen where nothing moves by itself (a menu, a pause), a thing that
+            # moves alone and answers to one button or two is a cursor more likely than
+            # the AI: its row's two directions and a confirm. No start of play (T-1143):
+            # the go looks on. Where the game goes on by itself, or the button moves the
+            # world too (a racer's road rolls on when it speeds up), it is taken.
+            go = self._episodes + 1
+            if self._passed_over != go:
+                self._passed_over = go
+                log.info(
+                    "%d steps into go %d one thing moved alone, with %s only (%d of %d "
+                    "buttons), where nothing else moves: a menu's cursor more likely than "
+                    "the AI. It looks on.",
+                    runner.steps,
+                    go,
+                    ", ".join(sorted(found.buttons)),
+                    len(found.buttons),
+                    found.tried,
+                )
             return False
         self._connection.call(lambda a: a.save_state(PLAY_SLOT))
         self._play_found = (found, self._episodes + 1, runner.steps)
