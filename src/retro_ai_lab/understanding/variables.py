@@ -560,6 +560,10 @@ DIGITS = "digits"  # evidence: a number held one decimal digit a byte (T-1136)
 DIGITS_WEIGHT = 3.0  # with "mostly-up" and "in-jumps", ahead of any score guess a byte alone makes
 
 DIGIT_VALUES = 16  # values a run of digits must have held before it is taken for the score
+# ... or this many, where every rise was a round sum (T-1146): a score that stores the
+# nought the screen shows last rises only so, and goes that start from the same spot
+# pass the same few values go after go (0, 500, 1000 ...).
+ROUND_VALUES = 5
 STRAY_SHARE = 4  # of a score's falls, at most one in this many may land anywhere but nought
 
 
@@ -569,7 +573,10 @@ def digit_score(stats: NumberStats) -> tuple[Evidence, ...] | None:
     Asked, as of a score held in one byte (T-1130): at least ``ROUND_LEAST`` rises,
     and every byte a digit at every look; at least ``DIGIT_VALUES`` values, because
     a run the AI takes for the score puts its other guesses there aside, and a
-    flag next to a byte that counts makes a two-digit number of a few values; at
+    flag next to a byte that counts makes a two-digit number of a few values, though
+    where every rise was round ``ROUND_VALUES`` are enough (T-1146: such a flag's
+    number rises by one as well as by ten, and a score that stores its last nought,
+    as the panel's four do, only ever by round sums); at
     most one fall for each two rises (a score falls only when a game starts again),
     and those falls back to nought, as a new game's score is: one fall in
     ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
@@ -577,9 +584,10 @@ def digit_score(stats: NumberStats) -> tuple[Evidence, ...] | None:
     half its rises straight after another (points come a sum at a time; a clock
     counts look after look). Every rise round adds the round-rises evidence.
     """
+    round_only = stats.ups > 0 and stats.round_rises == stats.ups
     if (
         stats.ups < ROUND_LEAST
-        or len(stats.distinct) < DIGIT_VALUES
+        or len(stats.distinct) < (ROUND_VALUES if round_only else DIGIT_VALUES)
         or stats.broken
         or stats.stray_falls > max(1, stats.downs // STRAY_SHARE)
         or 2 * stats.downs > stats.ups
