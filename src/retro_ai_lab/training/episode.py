@@ -3514,7 +3514,14 @@ class EpisodeRunner:
                 steps = self._watch.take_new_ground()
                 again = self._watch.take_ground_again()  # walked before a going back
                 if steps or again:
-                    self._bus.publish(GroundCovered(self._observation.frame, steps, again))
+                    self._bus.publish(
+                        GroundCovered(
+                            self._observation.frame,
+                            steps,
+                            again,
+                            self._watch.scrolls,  # one screen or more (T-1144)
+                        )
+                    )
                 if self._stand_after and self._moments is not None and self._ways_per_go:
                     self._note_place(steps)
                 if self._moments is not None:

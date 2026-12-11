@@ -684,6 +684,8 @@ class _SpyWatch:
     def take_ground_again(self) -> int:
         return 0  # T-1028: the ScreenWatch has this now; none of these goes is put back
 
+    scrolls = False  # T-1144: the ScreenWatch says whether its screen has scrolled
+
     def look(self, frame: object, *, lost: int = 0, scored: int = 0, memory: object = None) -> None:
         assert frame is not None
         self.looks += 1
