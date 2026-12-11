@@ -52,6 +52,17 @@ class DigitRun:
     # Its lowest digit is a byte that has always held nought, taken in past the lowest
     # digit that changed: the last 0 a score shows on screen, stored (T-1146).
     nought: bool = field(default=False, compare=False)
+    # The first and last byte of it that changed (T-1147): the digits it was found by.
+    # Read the other way round, the same digits are its twin; None where not known.
+    moved: tuple[int, int] | None = field(default=None, compare=False)
+
+    def twin_of(self, other: DigitRun) -> bool:
+        """Are ``other`` and this run the same digits read the other way round (T-1147)?"""
+        if other.region != self.region or other.high_first is self.high_first:
+            return False
+        a = self.moved or (self.start, self.start + self.length - 1)
+        b = other.moved or (other.start, other.start + other.length - 1)
+        return a[0] <= b[1] and b[0] <= a[1]
 
     @property
     def encoding(self) -> Encoding:
@@ -167,7 +178,7 @@ def runs_in(
                     hi += 1
                 else:
                     break
-            out.append(DigitRun(region, lo, hi - lo + 1, high_first, nought))
+            out.append(DigitRun(region, lo, hi - lo + 1, high_first, nought, (first, last)))
     return out
 
 

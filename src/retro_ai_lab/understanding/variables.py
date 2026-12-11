@@ -615,15 +615,29 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
 
 def digit_candidates(tracker: ChangeTracker) -> tuple[Candidate, ...]:
     """The runs of digits the tracker reads that hold a score (T-1136): of a run read
-    both ways round, the way that holds one, highest digit first where both do."""
+    both ways round, the way that holds one, highest digit first where both do.
+
+    Not a way round that fell more often than the same digits read the other way
+    (T-1147): a score read the wrong way round falls at every carry (240 and 50 is
+    290 and 340; read lowest digit first, 420, 920 and 430), and read the right way
+    it falls only when a game starts again. On Boss's PC the AI took Arkanoid's score
+    the wrong way round, and in Balloon Fight's memory the wrong way round fell twice
+    where the right way never did. A twin with a byte that was no digit says nothing.
+    """
+    numbers = tracker.digit_numbers()
     found: dict[tuple[str, int, int], Candidate] = {}
     for run, stats in sorted(
-        tracker.digit_numbers(),
+        numbers,
         key=lambda item: (item[0].region, item[0].start, not item[0].high_first),
     ):
         evidence = digit_score(stats, run.nought)
         if evidence is None:
             continue
+        if any(
+            twin.twin_of(run) and not other.broken and other.downs < stats.downs
+            for twin, other in numbers
+        ):
+            continue  # the same digits read the other way round are the steadier number
         key = (run.region, run.start, run.length)
         if any(
             c.region == run.region
