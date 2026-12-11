@@ -567,16 +567,17 @@ ROUND_VALUES = 5
 STRAY_SHARE = 4  # of a score's falls, at most one in this many may land anywhere but nought
 
 
-def digit_score(stats: NumberStats) -> tuple[Evidence, ...] | None:
+def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...] | None:
     """The evidence that a run of digits holds the score, or None (T-1136).
 
     Asked, as of a score held in one byte (T-1130): at least ``ROUND_LEAST`` rises,
     and every byte a digit at every look; at least ``DIGIT_VALUES`` values, because
     a run the AI takes for the score puts its other guesses there aside, and a
     flag next to a byte that counts makes a two-digit number of a few values, though
-    where every rise was round ``ROUND_VALUES`` are enough (T-1146: such a flag's
-    number rises by one as well as by ten, and a score that stores its last nought,
-    as the panel's four do, only ever by round sums); at
+    ``ROUND_VALUES`` are enough for a run whose lowest digit is a stored nought
+    (``nought``) and whose every rise was round (T-1146: the four scores found on
+    Boss's PC all store the last 0 the screen shows; bytes side by side that only
+    happen to hold digits, as on the practice platformer, end in one that changes); at
     most one fall for each two rises (a score falls only when a game starts again),
     and those falls back to nought, as a new game's score is: one fall in
     ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
@@ -584,7 +585,7 @@ def digit_score(stats: NumberStats) -> tuple[Evidence, ...] | None:
     half its rises straight after another (points come a sum at a time; a clock
     counts look after look). Every rise round adds the round-rises evidence.
     """
-    round_only = stats.ups > 0 and stats.round_rises == stats.ups
+    round_only = nought and stats.ups > 0 and stats.round_rises == stats.ups
     if (
         stats.ups < ROUND_LEAST
         or len(stats.distinct) < (ROUND_VALUES if round_only else DIGIT_VALUES)
@@ -620,7 +621,7 @@ def digit_candidates(tracker: ChangeTracker) -> tuple[Candidate, ...]:
         tracker.digit_numbers(),
         key=lambda item: (item[0].region, item[0].start, not item[0].high_first),
     ):
-        evidence = digit_score(stats)
+        evidence = digit_score(stats, run.nought)
         if evidence is None:
             continue
         key = (run.region, run.start, run.length)

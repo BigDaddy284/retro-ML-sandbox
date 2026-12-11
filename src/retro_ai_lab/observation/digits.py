@@ -49,6 +49,9 @@ class DigitRun:
     start: int
     length: int
     high_first: bool  # the lowest address holds the highest digit
+    # Its lowest digit is a byte that has always held nought, taken in past the lowest
+    # digit that changed: the last 0 a score shows on screen, stored (T-1146).
+    nought: bool = field(default=False, compare=False)
 
     @property
     def encoding(self) -> Encoding:
@@ -146,13 +149,16 @@ def runs_in(
             continue
         for high_first in (True, False):
             lo, hi = first, last
+            nought = False
             # Past the lowest digit: an always-nought last digit (higher addresses when
             # the highest digit comes first).
             for _ in range(TRAILING_ZEROS):
                 if high_first and hi + 1 < size and still_zero[hi + 1]:
                     hi += 1
+                    nought = True
                 elif not high_first and lo > 0 and still_zero[lo - 1]:
                     lo -= 1
+                    nought = True
             # Beyond the highest digit: the noughts in front, up to eight digits.
             while hi - lo + 1 < MAX_DIGITS:
                 if high_first and lo > 0 and still_digit[lo - 1]:
@@ -161,7 +167,7 @@ def runs_in(
                     hi += 1
                 else:
                     break
-            out.append(DigitRun(region, lo, hi - lo + 1, high_first))
+            out.append(DigitRun(region, lo, hi - lo + 1, high_first, nought))
     return out
 
 
