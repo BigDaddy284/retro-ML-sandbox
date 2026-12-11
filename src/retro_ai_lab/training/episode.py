@@ -1492,7 +1492,8 @@ class EpisodeRunner:
                 "Can't see the game's memory, so there is nothing to learn from."
             )
         self._signals.start()
-        self._bus.publish(GoStarted(self._observation.frame))  # T-878
+        # T-878; a go that looks for play as it goes starts off it (T-1145)
+        self._bus.publish(GoStarted(self._observation.frame, self._play_seeker is None))
         self._state = self._sighted(self._encoder.encode(snapshot), NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._begin_route()

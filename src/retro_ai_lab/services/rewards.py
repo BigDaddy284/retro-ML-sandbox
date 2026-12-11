@@ -90,9 +90,14 @@ class WentBack:
 
 @dataclass(frozen=True, slots=True)
 class GoStarted:
-    """A go began (T-878): progress and score start earning from scratch."""
+    """A go began (T-878): progress and score start earning from scratch.
+
+    ``in_play`` is False where the go starts on a screen where nothing moves with the
+    AI's buttons (a title, a menu) and looks for play as it goes (T-1124, T-1145).
+    """
 
     frame: int
+    in_play: bool = True
 
 
 # Events that pay only past the go's best so far (T-878): a step back and forward
@@ -156,8 +161,8 @@ class RewardService:
         self._watch = RelationshipWatch()
         self._current: ExploitSuspected | None = None
         self._held: frozenset[str] = frozenset()  # the step before's buttons (T-874)
-        # Goes begun and whether any ground was covered since the game was connected
-        # (T-1089): after a whole go with none, every rise of the score pays. Ground
+        # Goes begun in play (T-1145) and whether any ground was covered since the game
+        # was connected (T-1089): after a whole go with none, every rise of the score pays. Ground
         # walked on a screen that never scrolls does not count here (T-1144): in a game
         # played on one screen the score is the game's own measure of doing well.
         self._goes = 0
@@ -471,8 +476,10 @@ class RewardService:
         return self._watch.changed(knowledge)
 
     def _on_go_started(self, event: GoStarted) -> None:
-        self._goes += 1
-        if self._goes >= 2 and not self._ground:
+        # Only goes that start in play count (T-1145): what rises on a title the AI
+        # cannot get past (a menu's counter) is no measure of playing well.
+        self._goes += int(event.in_play)
+        if event.in_play and self._goes >= 2 and not self._ground:
             self._score_by_rises()
         self._best.clear()
         self._happened.clear()

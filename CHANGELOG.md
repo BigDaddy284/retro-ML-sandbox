@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1145: the AI no longer pays itself for every rise of a "score" while its goes start on a title or menu it can't get past. Only goes that start in play count. On the panel of nine games, Excitebike was paid every go for a counter ticking on its menu, and Blaster Master for one on its intro.
 - T-1144: a score the AI finds now pays each time it goes up in a game played on one screen, even though the AI walks about the screen. Before, walking counted as covering ground, and only games with no ground at all had their score paid. On the panel of nine games, Bubble Bobble's score was found and never paid. Games whose screen scrolls are paid as before.
 - T-1143: when the goes start on a title or a menu and look for the AI as they play, a thing that moves alone, with only one or two buttons, on a screen where nothing else moves (a menu's cursor) is no longer taken for the AI. Where the game moves by itself, or the button moves the world too (a racer's road), it still is. On the panel of nine games, Blaster Master's goes had started on a pause screen after its weapon cursor was taken for the AI.
 - T-1142: the BizHawk and mGBA scripts now listen on the port named by the `RETRO_AI_LAB_PORT` environment variable, as the guides always said; before, they always used 43110, so two emulators could not run side by side.
