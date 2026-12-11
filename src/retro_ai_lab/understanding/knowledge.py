@@ -58,7 +58,7 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 )
 
 
-def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, int]:
+def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -79,6 +79,15 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, i
     timers and hit counters that look like one move more (Kung Fu's count moved
     once or twice a go, the guess that took its seat three to five times).
 
+    A score held as decimal digits, one a byte, comes before every score guess that is
+    not, whatever their evidence, and before a byte's guess moved by a button (T-1147):
+    the screen shows the score so, and the digits finder takes a run only where it
+    behaves like a score. A byte's guess gathers evidence go after go ("played" each go
+    it moved, "third value", "same places"); on Boss's PC Balloon Fight's real score
+    (digits at ram[2..9], weight 7.0) gave its seat to a byte at ram[90] (8.5) 97
+    seconds after it was found, and was paid no more. A shooter's score rises when the
+    fire button is held, so the button rule after it does not put it back.
+
     Then, among lives guesses, what the game said of the controls at their falls
     (T-1117, :func:`control_rank`): one that mostly fell as the controls went and
     came back first, whatever its confidence, and one that mostly fell while the
@@ -86,9 +95,11 @@ def belief_rank(v: Variable) -> tuple[bool, bool, int, int, float, float, str, i
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
-    held = lives or v.kind is VariableKind.SCORE  # earned by play, not by a button
+    score = v.kind is VariableKind.SCORE
+    held = lives or score  # earned by play, not by a button
     return (
         not v.confirmed,
+        score and v.encoding not in DIGIT_ENCODINGS,
         held and any(e.kind == INPUT_LINKED for e in v.evidence),
         control_rank(v) if lives else 1,
         -v.confidence.value,
@@ -223,6 +234,9 @@ class Encoding(Enum):
         order = "high first" if self in (Encoding.U16BE, Encoding.UINT_BE) else "low first"
         return f"{n} bytes, {order}"
 
+
+# One decimal digit a byte, either way round (T-1147: such a score is seated first).
+DIGIT_ENCODINGS = frozenset({Encoding.DIGITS_LE, Encoding.DIGITS_BE})
 
 _SIZED = frozenset(
     {
@@ -1110,6 +1124,7 @@ class Knowledge:
 __all__ = [
     "AI",
     "BELIEVED_PER_KIND",
+    "DIGIT_ENCODINGS",
     "INPUT_LINKED",
     "LOST_CONTROL",
     "MAX_BINARY",
