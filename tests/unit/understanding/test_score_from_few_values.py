@@ -5,10 +5,7 @@ memory: one digit a byte, the nought the screen always shows last stored as a 0 
 (Balloon Fight's lowest digit first). The goes start from the same spot, so the score
 passes the same few values go after go; T-1136 asked for 16, and where the AI scored
 seldom the score was never taken. A run whose lowest digit is that stored nought, and
-whose every rise was round, is now taken at five values. The first version asked only
-that every rise be round, and on the practice platformer took bytes side by side that
-happen to hold digits (its score's high byte, two flags and a progress byte) for the
-score: their lowest byte changes, and is no stored nought.
+whose every rise was round, is now taken at five values.
 """
 
 from __future__ import annotations

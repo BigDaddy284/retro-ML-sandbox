@@ -576,8 +576,8 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
     flag next to a byte that counts makes a two-digit number of a few values, though
     ``ROUND_VALUES`` are enough for a run whose lowest digit is a stored nought
     (``nought``) and whose every rise was round (T-1146: the four scores found on
-    Boss's PC all store the last 0 the screen shows; bytes side by side that only
-    happen to hold digits, as on the practice platformer, end in one that changes); at
+    Boss's PC all store the last 0 the screen shows, and goes from the same spot pass
+    the same few values); at
     most one fall for each two rises (a score falls only when a game starts again),
     and those falls back to nought, as a new game's score is: one fall in
     ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
