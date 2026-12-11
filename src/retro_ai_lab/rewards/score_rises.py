@@ -11,7 +11,8 @@ a go out of all it made. So after a whole go with no ground covered since the
 game was connected, where the AI's best score guess rises in separate jumps
 (:func:`in_jumps`), this row is added: every rise of that guess pays, past
 the best the go has reached. Like the ground row, it is added once, unless a
-person removed it, and is theirs to change.
+person removed it, and is theirs to change. Ground walked on a screen that never
+scrolls does not hold it back (T-1144): there the one screen is the whole game.
 """
 
 from __future__ import annotations

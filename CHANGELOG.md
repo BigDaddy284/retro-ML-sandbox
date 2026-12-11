@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1144: a score the AI finds now pays each time it goes up in a game played on one screen, even though the AI walks about the screen. Before, walking counted as covering ground, and only games with no ground at all had their score paid. On the panel of nine games, Bubble Bobble's score was found and never paid. Games whose screen scrolls are paid as before.
 - T-1143: when the goes start on a title or a menu and look for the AI as they play, a thing that moves alone, with only one or two buttons, on a screen where nothing else moves (a menu's cursor) is no longer taken for the AI. Where the game moves by itself, or the button moves the world too (a racer's road), it still is. On the panel of nine games, Blaster Master's goes had started on a pause screen after its weapon cursor was taken for the AI.
 - T-1142: the BizHawk and mGBA scripts now listen on the port named by the `RETRO_AI_LAB_PORT` environment variable, as the guides always said; before, they always used 43110, so two emulators could not run side by side.
 - T-1140: when one press of a button at the start doesn't lead into the game, the AI now presses each button again on the new screens the first presses led to (three at most), and it no longer looks twice at a screen it has already looked at. On Boss's Batman the start is a black screen before the title: one press only brings the title on, and Start on the title begins the game.

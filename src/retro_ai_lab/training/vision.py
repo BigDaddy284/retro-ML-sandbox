@@ -278,6 +278,13 @@ class ScreenWatch:
         return self._ground
 
     @property
+    def scrolls(self) -> bool:
+        """Whether the screen has been seen to scroll since the watch began (T-1144): a
+        game played on one screen never does, and its new ground is where the player
+        walked on it."""
+        return self._ground.scrolls
+
+    @property
     def follows_camera(self) -> bool:
         """Whether the camera's moves can be measured well enough on this game to
         count new ground by (T-993). Not when, of the last looks in which it moved, a

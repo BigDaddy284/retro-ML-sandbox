@@ -252,7 +252,7 @@ def test_no_row_where_ground_is_covered_or_the_score_counts_step_after_step(
     assert rewards.profile.find(SCORE_RISES_ID) is None
     # It jumps, but the AI has covered ground since the game was connected.
     _jumping(discovery, monkeypatch, (12, 0))
-    bus.publish(GroundCovered(310, 1))
+    bus.publish(GroundCovered(310, 1, scrolls=True))  # on a screen that scrolls (T-1144)
     bus.publish(GoStarted(400))
     assert rewards.profile.find(SCORE_RISES_ID) is None
     # Connected again: no ground yet, and after a whole go the row comes.

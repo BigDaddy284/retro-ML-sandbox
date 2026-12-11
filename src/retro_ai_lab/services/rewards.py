@@ -157,7 +157,9 @@ class RewardService:
         self._current: ExploitSuspected | None = None
         self._held: frozenset[str] = frozenset()  # the step before's buttons (T-874)
         # Goes begun and whether any ground was covered since the game was connected
-        # (T-1089): after a whole go with none, every rise of the score pays.
+        # (T-1089): after a whole go with none, every rise of the score pays. Ground
+        # walked on a screen that never scrolls does not count here (T-1144): in a game
+        # played on one screen the score is the game's own measure of doing well.
         self._goes = 0
         self._ground = False
         self._best: dict[str, int] = {}  # per go: the best each progress/score reached
@@ -634,7 +636,7 @@ class RewardService:
         profile = self._profile
         if not self._enabled or profile is None or (event.steps < 1 and event.again < 1):
             return
-        self._ground = True
+        self._ground = self._ground or event.scrolls
         if ensure_ground_row(profile):
             self._announce(RewardProfileChanged((GROUND_ID,), (), (), "suggestions"))
         step = GameEvent(EventKind.NEW_GROUND, event.frame, None, "a step of new ground")

@@ -77,11 +77,15 @@ class GroundCovered:
     ``again`` are steps the go had been paid for before it was put back to a saved
     moment and is covering a second time (T-1028): nothing is paid for them, and a
     go played straight through would be paid them here.
+
+    ``scrolls`` says whether the screen has been seen to scroll (T-1144). Where it
+    never has, new ground is where the player walked on the one screen.
     """
 
     frame: int
     steps: int
     again: int = 0
+    scrolls: bool = False
 
 
 class ObservationService:
