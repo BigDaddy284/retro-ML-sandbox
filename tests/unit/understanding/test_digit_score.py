@@ -183,7 +183,11 @@ def test_a_number_that_rises_in_sums_is_a_score() -> None:
     "why, kw",
     [
         ("too few rises", {"ups": 3}),
-        ("too few values", {"distinct": {10 * i for i in range(DIGIT_VALUES - 1)}}),
+        # Not every rise round: where every one is, fewer values do (T-1146).
+        (
+            "too few values",
+            {"distinct": {10 * i for i in range(DIGIT_VALUES - 1)}, "round_rises": 23},
+        ),
         ("a byte no digit", {"broken": 1}),
         ("falls as often as it rises", {"downs": 13}),
         ("falls not to nought", {"downs": 4, "stray_falls": 2}),
