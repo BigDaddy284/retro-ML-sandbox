@@ -685,6 +685,7 @@ class _SpyWatch:
         return 0  # T-1028: the ScreenWatch has this now; none of these goes is put back
 
     scrolls = False  # T-1144: the ScreenWatch says whether its screen has scrolled
+    still = False  # T-1152: ... and whether it has stood still for a good while
 
     def look(self, frame: object, *, lost: int = 0, scored: int = 0, memory: object = None) -> None:
         assert frame is not None

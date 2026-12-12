@@ -94,10 +94,15 @@ class GoStarted:
 
     ``in_play`` is False where the go starts on a screen where nothing moves with the
     AI's buttons (a title, a menu) and looks for play as it goes (T-1124, T-1145).
+
+    ``still`` says the screen has not been seen to scroll for a good while as the go
+    starts (T-1152, ``Ground.still``): there is no new ground to be got to by going
+    anywhere, whatever scrolled before.
     """
 
     frame: int
     in_play: bool = True
+    still: bool = False
 
 
 # Events that pay only past the go's best so far (T-878): a step back and forward
@@ -484,6 +489,12 @@ class RewardService:
         # cannot get past (a menu's counter) is no measure of playing well.
         self._goes += int(event.in_play)
         self._in_play = event.in_play
+        # Where the screen has stood still for a good while, the ground covered on it
+        # once is no ground to be had now (T-1152): a game of one screen that slid in
+        # a new round while the player could not be steered, or a scroller's room
+        # that stands still. The score is how to tell there, as on one screen.
+        if event.still:
+            self._ground = False
         if self._may_add_score_row():
             self._score_by_rises()
         self._best.clear()
@@ -584,7 +595,8 @@ class RewardService:
 
     def _may_add_score_row(self) -> bool:
         """In a go begun in play, after a whole go begun in play, with no ground covered
-        on a screen that scrolls (T-1089, T-1144, T-1145)."""
+        on a screen that scrolls (T-1089, T-1144, T-1145) since the screen last stood
+        still at a go's start (T-1152)."""
         return self._in_play and self._goes >= 2 and not self._ground
 
     def _score_by_rises(self) -> None:
