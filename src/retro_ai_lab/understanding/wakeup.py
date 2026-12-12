@@ -24,13 +24,17 @@ Two questions, both answered by experiment from a save state:
   game), so such a button is pressed again, a few times at most (T-851).
   Before each press again the game is let run as long again with nothing
   pressed and asked once more: a press may take longer than the wait to take
-  hold, as a level's banner that ignores every button does (T-1106).
+  hold, as a level's banner that ignores every button does (T-1106). Where no
+  button got the game going so, each button whose press changed something is
+  pressed twice a short while apart (T-1161): a title that a press brings on
+  may give way to its demo again before the wait is over, and take the press
+  that begins the game only while it shows.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -52,6 +56,9 @@ DEFAULT_SETTLE = 10  # idle frames at the end of a probe, for controller mirrors
 DEFAULT_HOLD = 8  # frames a candidate button is held
 DEFAULT_WAIT = 300  # frames to let the game settle after the press (a splash screen)
 DEFAULT_PRESSES = 3  # most presses of one button while each keeps changing something
+# How soon after the first a second press comes, as shares of the wait, where no
+# button got the game going otherwise (T-1161): 30 and 120 frames of the usual 300.
+SOON_SHARES = (0.1, 0.4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +168,7 @@ def find_wake_button(
     per_button: int = DEFAULT_PER_BUTTON,
     settle: int = DEFAULT_SETTLE,
     presses: int = DEFAULT_PRESSES,
+    soon: Sequence[int] | None = None,
 ) -> str | None:
     """Try each candidate (``first`` first) until the playing buttons matter again.
 
@@ -171,9 +179,16 @@ def find_wake_button(
     something lasting but the playing buttons still do not matter, the game is
     first let run as long again and asked once more (T-1106: a banner after the
     press may outlast the wait); then the same button is pressed again from
-    where the press left the game, up to ``presses`` times in all. Returns the
-    button's name with the game left running after its press (and any wait),
-    or None with the game back where it was.
+    where the press left the game, up to ``presses`` times in all.
+
+    Where no candidate got the game going so and ``presses`` allows two, each
+    whose first press changed something lasting is pressed twice from the start,
+    ``soon`` frames apart (each gap in turn; None: ``SOON_SHARES`` of the wait),
+    and the game is asked after the wait and once more after as long again
+    (T-1161): a title may give way to its demo again before the wait is over.
+
+    Returns the button's name with the game left running after its press (and
+    any wait), or None with the game back where it was.
     """
     names = tuple(dict.fromkeys(candidates))
     plays = tuple(dict.fromkeys(playing))
@@ -181,6 +196,7 @@ def find_wake_button(
         raise ConfigurationError("find_wake_button needs candidate and playing buttons.")
     if hold < 1 or wait < 0 or presses < 1:
         raise ConfigurationError("hold and presses must be positive and wait non-negative.")
+    gaps = _gaps(wait, soon)
     if first is not None and first in names:
         names = (first, *(n for n in names if n != first))
     known = _buttons(connection)
@@ -190,6 +206,7 @@ def find_wake_button(
     baseline = _play(connection, capture, START_SLOT, [((), hold + wait)])
     again = _play(connection, capture, START_SLOT, [((), hold + wait)])
     unstable = _differences(baseline, again)
+    changed: list[str] = []  # buttons whose first press changed something lasting
     for name in names:
         press: list[tuple[tuple[Button, ...], int]] = [((known[name],), hold), ((), wait)]
         slot, before = START_SLOT, baseline
@@ -197,6 +214,8 @@ def find_wake_button(
             after = _play(connection, capture, slot, press)
             if not (_differences(before, after) - unstable):
                 break  # the press changed nothing lasting
+            if pressed == 1:
+                changed.append(name)
             if inputs_matter(connection, plays, per_button=per_button, settle=settle):
                 label = known[name].label
                 if pressed == 1:
@@ -219,9 +238,47 @@ def find_wake_button(
                     "Pressing %s%s, and then waiting a while, gets the game going.", label, times
                 )
                 return name
+    # No button got the game going, pressed and waited for. A press may bring on a
+    # title that gives way to its demo again before the wait is over, so that the
+    # demo is what was asked each time; the press that begins the game counts only
+    # while the title shows (T-1161). Each button that changed something is pressed
+    # twice from the start, a short while apart, and the game asked as above; not
+    # where one press of a button is the most that was asked for.
+    for name in changed if presses >= 2 else ():
+        button, label = known[name], known[name].label
+        for gap in gaps:
+            twice: list[tuple[tuple[Button, ...], int]] = [
+                ((button,), hold),
+                ((), gap),
+                ((button,), hold),
+                ((), wait),
+            ]
+            _play(connection, capture, START_SLOT, twice)
+            if inputs_matter(connection, plays, per_button=per_button, settle=settle):
+                log.info("Pressing %s twice, a short while apart, gets the game going.", label)
+                return name
+            connection.call(_stepper((), hold + wait))
+            if inputs_matter(connection, plays, per_button=per_button, settle=settle):
+                log.info(
+                    "Pressing %s twice, a short while apart, and then waiting a while, "
+                    "gets the game going.",
+                    label,
+                )
+                return name
     connection.call(lambda a: a.load_state(START_SLOT))
     log.info("No button got the game going: tried %s.", ", ".join(names))
     return None
+
+
+def _gaps(wait: int, soon: Sequence[int] | None) -> tuple[int, ...]:
+    """The frames between two presses a short while apart (T-1161): those given, or
+    ``SOON_SHARES`` of the wait (none where the wait is too short for a gap)."""
+    if soon is None:
+        return tuple(dict.fromkeys(g for g in (round(wait * s) for s in SOON_SHARES) if g > 0))
+    gaps = tuple(soon)
+    if any(not isinstance(g, int) or isinstance(g, bool) or g < 1 for g in gaps):
+        raise ConfigurationError("soon must be positive whole numbers of frames.")
+    return gaps
 
 
 # ------------------------------------------------------------------ helpers
@@ -287,6 +344,7 @@ __all__ = [
     "DEFAULT_SETTLE",
     "DEFAULT_WAIT",
     "PRESS_SLOT",
+    "SOON_SHARES",
     "START_SLOT",
     "WAKE_SLOT",
     "InputProbe",
