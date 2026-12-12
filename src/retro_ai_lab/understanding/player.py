@@ -15,7 +15,12 @@ lands again still differed on the way). Things are matched across button
 runs by where they started. The player is the thing that answered to the
 most buttons. One button only is a weak answer (the whole track scrolling
 past when the racer speeds up, for instance); the player normally answers
-to two or more (left and right, up and down, jump). On a screen where nothing
+to two or more (left and right, up and down, jump). Among things that answer to
+as many buttons, the one its buttons move in more different ways is taken (T-1160):
+a player goes a different way for each direction, a gauge the same way whichever
+button fills it. The finding also says every button that moved anything at all:
+where a player answers to its directions and its other buttons move something else,
+that is how play is told from a menu. On a screen where nothing
 moves by itself it goes on moving while the button is held; a menu's cursor that
 jumps an item on and stands is no answer there (T-1126). A player standing on
 the ground is part of the ground's patch on a still screen, so it is cut
@@ -83,6 +88,16 @@ class PlayerFinding:
     # Nothing else moved with its buttons: a cursor moves alone, where a held button that
     # moves the player often moves the world too (a road, a level going by) (T-1143).
     alone: bool = field(default=False, compare=False)
+    # Every button that moved a thing on the screen there, this one or another (T-1160):
+    # a player may answer to its directions while its other buttons move a gauge, a shot
+    # or the world. Not saved: it says where it was found, not what it is.
+    answered: frozenset[str] = field(default_factory=frozenset, compare=False)
+
+    @property
+    def moving(self) -> frozenset[str]:
+        """Every button that moved something where it was found: its own, and those
+        other things answered to (T-1160). What play is told from a menu by."""
+        return self.buttons | self.answered
 
     def describe(self) -> str:
         names = ", ".join(sorted(self.buttons))
@@ -163,6 +178,18 @@ class _Outcome:
         return len(moves) >= GLIDE_SHARE * (moves[-1] - moves[0] + 1)
 
     @property
+    def way(self) -> tuple[int, int]:
+        """The way it went (T-1160): left or right (-1, 1), up or down (-1, 1), or 0
+        where it went less than ``MOVED`` that way, at the screen it was farthest from
+        where it began. A jump that lands again went up; a thing that wavers, nowhere."""
+        x0, y0 = self.start
+        dx, dy = max(
+            ((x - x0, y - y0) for x, y in self.path.values()),
+            key=lambda d: d[0] * d[0] + d[1] * d[1],
+        )
+        return (_side(dx), _side(dy))
+
+    @property
     def moved(self) -> bool:
         """It went somewhere: both its edges moved, across or up and down (T-977).
 
@@ -207,6 +234,13 @@ def _outcomes(frames: Sequence[Frame], catalogue: ObjectCatalogue) -> list[_Outc
                 if t.kind is not None:
                     kinds[t.id] = t.kind
     return [_Outcome(path, kinds.get(tid), edges[tid], screen[tid]) for tid, path in paths.items()]
+
+
+def _side(d: int) -> int:
+    """Which side of where it began: -1, 1, or 0 within ``MOVED`` of it."""
+    if abs(d) < MOVED:
+        return 0
+    return 1 if d > 0 else -1
 
 
 def _apart(a: dict[int, tuple[int, int]], b: dict[int, tuple[int, int]]) -> float | None:
@@ -269,6 +303,7 @@ def find_player(
                 group.buttons.add(button)
                 group.kind = group.kind if group.kind is not None else o.kind
                 group.on_screen = group.on_screen or o.moved_on_screen
+            group.ways.add(o.way)
             # Where it was seen moving, screen by screen: what its colours are learnt from.
             group.seen.extend((screens[i], o.box(i)) for i in sorted(o.path))
     # A thing that moved on the screen itself beats one that only seemed to move
@@ -278,8 +313,10 @@ def find_player(
         groups = [g for g in groups if g.on_screen]
     if not groups:
         return None
-    # Most buttons first; among equals the lowest on the screen, then the leftmost.
-    best = max(groups, key=lambda g: (len(g.buttons), g.start[1], -g.start[0]))
+    # Most buttons first; among equals the one its buttons move in the most different
+    # ways (T-1160: a gauge goes the same way whichever button fills it), then the
+    # lowest on the screen, then the leftmost.
+    best = max(groups, key=lambda g: (len(g.buttons), len(g.ways), g.start[1], -g.start[0]))
     alone = not any(g is not best and g.buttons & best.buttons for g in groups)
     n = len(best.buttons)
     if n >= 3:
@@ -297,6 +334,7 @@ def find_player(
         ColourSignature.learn(best.seen),
         still,
         alone,
+        frozenset().union(*(g.buttons for g in groups)),
     )
 
 
@@ -308,6 +346,7 @@ class _Group:
     buttons: set[str]
     kind: str | None
     on_screen: bool = False  # moved on the screen itself in some run
+    ways: set[tuple[int, int]] = field(default_factory=set)  # the ways its buttons moved it
     seen: list[Sample] = field(default_factory=list)  # screens and the box it moved in
 
 

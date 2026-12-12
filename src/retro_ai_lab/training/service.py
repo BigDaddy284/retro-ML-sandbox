@@ -136,9 +136,10 @@ PLAY_SLOT = "play"  # where a go found the AI on the screen, to start the goes f
 # presses each button once and lets the game run on, looking for itself after these
 # steps (T-1139): a title's menu and a stage's card come between a press and play.
 WAY_IN_WAITS = (30, 120, 240)
-# What found after one press is taken for play: something that answers to this many
-# buttons. A menu's cursor answers to the two directions of its row or column (and a
-# confirm button at most); a player to its directions and its action buttons.
+# What found after one press is taken for play: a screen where this many buttons move
+# something. A menu's cursor answers to the two directions of its row or column (and a
+# confirm button at most); a player to its directions and its action buttons, or the
+# action buttons move something else (T-1160).
 WAY_IN_BUTTONS = 3
 # Where no single press leads into play, the new screens the presses led to that are
 # pressed from again (T-1140): a black screen before a title, a title before a menu.
@@ -177,8 +178,9 @@ def _changed_share(shown: Frame | None, alone: Frame | None) -> float:
 
 
 def _plays(best: tuple[PlayerFinding, object] | None) -> bool:
-    """Whether what was found after the presses answers to enough buttons to be play."""
-    return best is not None and len(best[0].buttons) >= WAY_IN_BUTTONS
+    """Whether enough buttons move something on the screen found after the presses for
+    it to be play: the thing found and the things around it together (T-1160)."""
+    return best is not None and len(best[0].moving) >= WAY_IN_BUTTONS
 
 
 def _same_moves(written: object, space: ActionSpace) -> bool:
@@ -1789,11 +1791,13 @@ class TrainingService:
     def _way_in(self, harness: ExperimentHarness) -> bool:
         """From a start where nothing moves with the AI's buttons, press each button of
         the pad once and let the game run on (T-1139). Where, after a press and a wait,
-        something answers to ``WAY_IN_BUTTONS`` buttons or more, play has begun: the
-        goes start there from now on, and True. The press that leads to the thing
-        answering to the most buttons is taken (the first button and the shortest wait
-        among equals); a thing that answers to fewer (a menu's cursor) is waited past
-        to the longer waits. Otherwise the start is put back as it was, and False.
+        ``WAY_IN_BUTTONS`` buttons or more move something, play has begun: the goes
+        start there from now on, and True. The buttons are counted over every thing
+        that answered (T-1160): a player may answer to its directions while its other
+        buttons move a gauge, a shot or the world. The press that leads to the screen
+        where the most buttons move something is taken (the first button and the
+        shortest wait among equals); one where fewer do (a menu's cursor) is waited
+        past to the longer waits. Otherwise the start is put back as it was, and False.
 
         Where no single press leads into play, each new screen the presses led to
         (``WAY_IN_DEEPER`` at most; those the press changed most against waiting alone
@@ -1848,9 +1852,9 @@ class TrainingService:
                     "It pressed each button once and waited: at most %d button%s moved "
                     "anything (%s), a menu's cursor more likely than itself. The goes look "
                     "for it as they play.",
-                    len(best[0].buttons),
-                    "" if len(best[0].buttons) == 1 else "s",
-                    ", ".join(sorted(best[0].buttons)),
+                    len(best[0].moving),
+                    "" if len(best[0].moving) == 1 else "s",
+                    ", ".join(sorted(best[0].moving)),
                 )
             else:
                 log.info(
@@ -1919,10 +1923,10 @@ class TrainingService:
                         new.append((button, waited, share))
                 if found is None:
                     continue
-                if best is None or len(found.buttons) > len(best[0].buttons):
+                if best is None or len(found.moving) > len(best[0].moving):
                     best = (found, (*lead, (button, waited)))
                     self._connection.call(lambda a: a.save_state(PLAY_SLOT))
-                if len(found.buttons) >= WAY_IN_BUTTONS:
+                if len(found.moving) >= WAY_IN_BUTTONS:
                     break  # play after this press: waiting longer adds nothing
         return best
 
@@ -1957,12 +1961,13 @@ class TrainingService:
             return False
         if found is None:
             return False
-        if found.still and found.alone and len(found.buttons) < WAY_IN_BUTTONS:
+        if found.still and found.alone and len(found.moving) < WAY_IN_BUTTONS:
             # On a screen where nothing moves by itself (a menu, a pause), a thing that
             # moves alone and answers to one button or two is a cursor more likely than
             # the AI: its row's two directions and a confirm. No start of play (T-1143):
             # the go looks on. Where the game goes on by itself, or the button moves the
-            # world too (a racer's road rolls on when it speeds up), it is taken.
+            # world too (a racer's road rolls on when it speeds up), it is taken; and
+            # where three buttons or more move something, this thing or another (T-1160).
             go = self._episodes + 1
             if self._passed_over != go:
                 self._passed_over = go
