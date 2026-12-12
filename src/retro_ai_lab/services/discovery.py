@@ -1369,6 +1369,12 @@ class DiscoveryService:
         with self._lock:
             return 0 if self._detector is None else self._detector.falls(variable_id)
 
+    def score_odd_rises(self, variable_id: str) -> int:
+        """How many of this score's rises were no round sum (T-1159): see
+        :meth:`EventDetector.odd_rises`."""
+        with self._lock:
+            return 0 if self._detector is None else self._detector.odd_rises(variable_id)
+
     def _adopt(self, knowledge: Knowledge) -> None:
         with self._lock:
             self._knowledge = knowledge

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from retro_ai_lab.core import ConfigurationError
-from retro_ai_lab.observation.digits import in_a_run
+from retro_ai_lab.observation.digits import ROUND, in_a_run
 from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.understanding.knowledge import (
     Confidence,
@@ -257,6 +257,10 @@ class EventDetector:
         # fall but at a new game; a count of things, a timer or an animation byte
         # taken for one falls again and again. Not across a put-back or a new go.
         self._falls: dict[_Place, int] = {}
+        # How often each score rose by a sum that is no multiple of ``ROUND``, by
+        # place (T-1159): points come in round sums; a timer or a count of things
+        # taken for a score rises by ones, twos and fives. Kept as the rises are.
+        self._odd_rises: dict[_Place, int] = {}
 
     @property
     def observed(self) -> int:
@@ -295,6 +299,13 @@ class EventDetector:
         if variable_id not in self._knowledge:
             return 0
         return self._falls.get(_place(self._knowledge.get(variable_id)), 0)
+
+    def odd_rises(self, variable_id: str) -> int:
+        """How many rises of the score at this value's place, while it was watched as
+        a score, were no multiple of ``ROUND`` (T-1159)."""
+        if variable_id not in self._knowledge:
+            return 0
+        return self._odd_rises.get(_place(self._knowledge.get(variable_id)), 0)
 
     def take_home_goers(self) -> tuple[str, ...]:
         """The values found to be home-goers since last asked, each given once
@@ -341,7 +352,7 @@ class EventDetector:
             for ends in (self._low, self._high):
                 for place in [p for p in ends if self._knowledge.at(p[0], p[1]) is None]:
                     del ends[place]
-            for counts in (self._rises, self._falls):
+            for counts in (self._rises, self._falls, self._odd_rises):
                 for place in [p for p in counts if self._knowledge.at(p[0], p[1]) is None]:
                     del counts[place]
         return self._tracked_list
@@ -403,6 +414,9 @@ class EventDetector:
                 continue
             if var.kind is VariableKind.SCORE and value > watch.last:
                 score_rose.append(_place(var))
+                if (value - watch.last) % ROUND:
+                    place = _place(var)
+                    self._odd_rises[place] = self._odd_rises.get(place, 0) + 1
             elif var.kind is VariableKind.SCORE and value < watch.last:
                 place = _place(var)
                 self._falls[place] = self._falls.get(place, 0) + 1

@@ -33,6 +33,9 @@ RISES_IN_A_ROW = IN_A_ROW_ONE_IN  # as the digit finder asks (T-1156: it was 2)
 # A score falls in play fewer than once in FALLS_ONE_IN rises (T-1157): a real one falls
 # only when a new game starts, which ends a go.
 FALLS_ONE_IN = 10
+# Points come in round sums (T-1130): at most one rise in ODD_ONE_IN of a score is no
+# multiple of ten (T-1159).
+ODD_ONE_IN = 10
 SCORE_RISES_NOTE = (
     "Each time the score goes up, past the best this go. Added because the AI found no "
     "ground to cover in this game, so the score is how it can tell it is doing well."
@@ -54,6 +57,14 @@ def seldom_falls(rises: int, falls: int) -> bool:
     a go; the counters taken for them (a count of enemies, a timer, a countdown, an
     animation byte) fell again and again. Never falling is always enough."""
     return falls * FALLS_ONE_IN <= rises
+
+
+def round_sums(rises: int, odd: int) -> bool:
+    """Does a score that rose ``rises`` times, ``odd`` of them by a sum that is no
+    multiple of ten, rise in round sums (T-1159)? On Boss's PC every real score did,
+    every time; the timers and counts taken for scores rose by ones, twos, fives and
+    eights, and hardly one rise in a hundred of theirs was round."""
+    return odd * ODD_ONE_IN <= rises
 
 
 def score_rises_behaviour(score: Variable, name: str) -> Behaviour:
@@ -94,6 +105,7 @@ def ensure_score_rises_row(profile: RewardProfile, score: Variable, name: str) -
 
 __all__ = [
     "FALLS_ONE_IN",
+    "ODD_ONE_IN",
     "RISES_IN_A_ROW",
     "RISES_SEEN",
     "SCORE_RISES_ID",
@@ -101,6 +113,7 @@ __all__ = [
     "SCORE_RISES_POINTS",
     "ensure_score_rises_row",
     "in_jumps",
+    "round_sums",
     "score_rises_behaviour",
     "seldom_falls",
 ]
