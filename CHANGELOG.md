@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1153: when a go starts on a menu, the AI now keeps looking for the start of play for the whole go, every 160 steps after step 480. Before, it stopped looking at step 480. Smash T.V.'s intro runs long, so on Boss's PC no go was ever counted as being in play.
 - T-1152: a game whose screen scrolled once, such as Bubble Bobble sliding in a new round while the player can't move, is no longer treated as a scrolling game for good. When a go starts after the screen has stood still for a good while, the AI can again be paid for each rise of the score.
 - T-1151: a black screen, or a card of text shown on one (such as "ROUND 1" after a life is lost), is no longer read as the screen scrolling. On Boss's PC that misreading made Arkanoid count as a scrolling game, so its score was never paid on every rise.
 - T-1150: bytes that only sit side by side (a row of the map, a few small counters) are no longer taken for a score held as digits. A score's digits go down only when they carry into the digit above. On Boss's PC, the "scores" the AI took in Bomberman broke that rule rise after rise, and the real scores never did.
