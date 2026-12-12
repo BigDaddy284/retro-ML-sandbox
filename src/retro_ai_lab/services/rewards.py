@@ -26,6 +26,7 @@ from retro_ai_lab.rewards.score_rises import (
     SCORE_RISES_ID,
     ensure_score_rises_row,
     in_jumps,
+    round_sums,
     seldom_falls,
 )
 from retro_ai_lab.rewards.suggestions import (
@@ -45,6 +46,7 @@ from retro_ai_lab.services.observer import ButtonsHeld, GroundCovered
 from retro_ai_lab.storage.rewards import RewardStore
 from retro_ai_lab.understanding.events import EventKind, GameEvent
 from retro_ai_lab.understanding.knowledge import (
+    DIGIT_ENCODINGS,
     Variable,
     VariableKind,
     belief_rank,
@@ -608,12 +610,19 @@ class RewardService:
 
     def _paid_as_score(self, score: Variable) -> bool:
         """May the score row pay this guess (T-1157)? One a person confirmed, always;
-        else one that rose in jumps (T-1089) and fell seldom in play."""
+        else one that rose in jumps (T-1089), fell seldom in play, and rose in round
+        sums (T-1159). A guess held as decimal digits is the number as the screen
+        shows it, and a game may leave the last nought it shows out of memory: its
+        rises need not be round."""
         if score.confirmed:
             return True
         rises, in_a_row = self._discovery.score_rises(score.id)
-        return in_jumps(rises, in_a_row) and seldom_falls(
-            rises, self._discovery.score_falls(score.id)
+        if not in_jumps(rises, in_a_row):
+            return False
+        if not seldom_falls(rises, self._discovery.score_falls(score.id)):
+            return False
+        return score.encoding in DIGIT_ENCODINGS or round_sums(
+            rises, self._discovery.score_odd_rises(score.id)
         )
 
     def _score_by_rises(self) -> None:
