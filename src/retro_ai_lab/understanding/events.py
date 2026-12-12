@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.observation.digits import in_a_run
 from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.understanding.knowledge import (
     Confidence,
@@ -246,10 +247,12 @@ class EventDetector:
         # How often each score rose, and how often it did so straight after rising in
         # the snapshot before, by place (T-1089): one that rises step after step counts
         # the time or the way gone; one that rises in separate jumps marks what the
-        # player did. Kept as the lowest and highest are; ``_rose_last`` is the places
-        # that rose in the last snapshot.
+        # player did. Kept as the lowest and highest are; ``_rose_last`` is, of the
+        # places that rose in the last snapshot, how many snapshots running each has
+        # risen. Only the rises of a run longer than a sum written in parts count as
+        # straight after another (T-1154, ``in_a_run``).
         self._rises: dict[_Place, tuple[int, int]] = {}
-        self._rose_last: frozenset[_Place] = frozenset()
+        self._rose_last: dict[_Place, int] = {}
 
     @property
     def observed(self) -> int:
@@ -294,7 +297,7 @@ class EventDetector:
 
     def reset(self) -> None:
         self._watches.clear()
-        self._rose_last = frozenset()
+        self._rose_last = {}
         self._observed = 0
         self._moved = 0
 
@@ -343,7 +346,7 @@ class EventDetector:
         """
         if not isinstance(snapshot, MemorySnapshot):
             raise ConfigurationError("EventDetector.rebase needs a MemorySnapshot.")
-        self._rose_last = frozenset()  # a rise after this follows no rise of play
+        self._rose_last = {}  # a rise after this follows no rise of play
         for var in self._tracked(snapshot.region_names):
             try:
                 value = var.decode(snapshot)
@@ -413,8 +416,9 @@ class EventDetector:
             watch.last = value
         for place in score_rose:
             rises, in_a_row = self._rises.get(place, (0, 0))
-            self._rises[place] = (rises + 1, in_a_row + (place in self._rose_last))
-        self._rose_last = frozenset(score_rose)
+            running = self._rose_last.get(place, 0)
+            self._rises[place] = (rises + 1, in_a_row + in_a_run(running))
+        self._rose_last = {place: self._rose_last.get(place, 0) + 1 for place in score_rose}
         sure = any(w.variable.confidence >= RESET_SURE for w in returned_home)
         most = len(returned_home) >= RESET_SHARE * self._moved
         # ... and one of them is no home-goer: it does not come home in mid-play (T-1021).
