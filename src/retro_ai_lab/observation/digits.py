@@ -39,6 +39,10 @@ MAX_DIGITS = 8  # the most digits a score holds, as the knowledge has it (``know
 LEAST_MOVED = 2  # bytes of a run that changed: one alone is no number of digits
 MOST_WATCHED = 512  # runs read at every transition, at most (T-1138: it was 64)
 ROUND = 10  # points come in round sums (T-1130)
+# Looks a game may take to write the points of one sum (T-1154): on Boss's PC a game
+# wrote each sum in two parts a look apart. Only the rises of a longer run count as
+# straight after another.
+WRITTEN_OVER = 2
 TRAILING_ZEROS = 1  # always-nought bytes taken in past the lowest digit that changed
 
 
@@ -94,19 +98,23 @@ class NumberStats:
     downs: int = 0
     stray_falls: int = 0  # falls to anything but nought: a score falls only to a new game's 0
     round_rises: int = 0
+    # Rises of a run of more than ``WRITTEN_OVER`` rises running (T-1154, ``in_a_run``):
+    # a game may write its points in two parts a look apart; a third rise in a row is
+    # counting, and so was the run it ends.
     rises_in_a_row: int = 0
     broken: int = 0  # transitions at which a byte of the run held no digit
     # Rises no sum makes (T-1150): a digit went down and the one above it stayed.
     uncarried: int = 0
     last: int | None = None
     rose: bool = False
+    running: int = 0  # looks running at which it rose, up to the last
     distinct: set[int] = field(default_factory=set)
 
     def count(self, value: int | None) -> None:
         self.samples += 1
         if value is None:
             self.broken += 1
-            self.last, self.rose = None, False
+            self.last, self.rose = None, False  # the next look is no rise: the run ends
             return
         if len(self.distinct) < 64:
             self.distinct.add(value)
@@ -117,18 +125,28 @@ class NumberStats:
             if rose:
                 self.ups += 1
                 self.round_rises += (value - before) % ROUND == 0
-                self.rises_in_a_row += self.rose
+                self.rises_in_a_row += in_a_run(self.running)
                 self.uncarried += not carried(before, value)
             else:
                 self.downs += 1
                 self.stray_falls += value != 0
         self.rose = rose
+        self.running = self.running + 1 if rose else 0
 
     def move_on(self, value: int | None) -> None:
         """Take the value without counting a transition (a restore or a load)."""
-        self.last, self.rose = value, False
+        self.last, self.rose, self.running = value, False, 0
         if value is not None and len(self.distinct) < 64:
             self.distinct.add(value)
+
+
+def in_a_run(running: int) -> int:
+    """What a rise after ``running`` rises running adds to the rises counted as straight
+    after another (T-1154): nothing while the run is a sum written in parts; at the
+    rise that makes it longer than that, the whole run; one for each rise after."""
+    if running < WRITTEN_OVER:
+        return 0
+    return WRITTEN_OVER + 1 if running == WRITTEN_OVER else 1
 
 
 def carried(before: int, after: int) -> bool:
@@ -266,9 +284,11 @@ __all__ = [
     "LEAST_MOVED",
     "MOST_WATCHED",
     "TRAILING_ZEROS",
+    "WRITTEN_OVER",
     "DigitRun",
     "DigitWatch",
     "NumberStats",
     "carried",
+    "in_a_run",
     "runs_in",
 ]

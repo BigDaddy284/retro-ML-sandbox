@@ -82,7 +82,8 @@ def test_a_score_counting_step_after_step_rises_in_a_row() -> None:
     detector, score = _detector()
     for frame in range(21):
         detector.observe(_snapshot(frame, frame))
-    assert detector.rises(score) == (20, 19)  # each rise but the first follows one
+    # Each rise is one of a run longer than a sum written in two parts (T-1154).
+    assert detector.rises(score) == (20, 20)
     assert not in_jumps(*detector.rises(score))
 
 
@@ -95,11 +96,14 @@ def test_a_score_going_up_for_each_enemy_shot_rises_in_jumps() -> None:
         detector.observe(_snapshot(frame, value))
     assert detector.rises(score) == (12, 0)
     assert in_jumps(*detector.rises(score))
-    # Two enemies one step after the other: one rise in a row.
+    # Two enemies one step after the other: a pair, as a sum written in two parts is
+    # (T-1154), none in a row; a third straight after makes all three in a row.
     detector.observe(_snapshot(60, value))
     detector.observe(_snapshot(61, value + 100))
     detector.observe(_snapshot(62, value + 200))
-    assert detector.rises(score) == (14, 1)
+    assert detector.rises(score) == (14, 0)
+    detector.observe(_snapshot(63, value + 300))
+    assert detector.rises(score) == (15, 3)
 
 
 def test_what_does_not_count_as_a_rise() -> None:
