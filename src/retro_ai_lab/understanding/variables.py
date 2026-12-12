@@ -565,6 +565,10 @@ DIGIT_VALUES = 16  # values a run of digits must have held before it is taken fo
 # pass the same few values go after go (0, 500, 1000 ...).
 ROUND_VALUES = 5
 STRAY_SHARE = 4  # of a score's falls, at most one in this many may land anywhere but nought
+# Of its rises, fewer than one in this many may be one no sum makes (T-1150): a digit
+# went down and the one above it did not change. A look caught while the game was still
+# writing the digits can show one; bytes side by side that are no number show many.
+UNCARRIED_SHARE = 8
 
 
 def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...] | None:
@@ -583,13 +587,18 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
     ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
     by side read as a number that falls to all sorts (the toy racer); no more than
     half its rises straight after another (points come a sum at a time; a clock
-    counts look after look). Every rise round adds the round-rises evidence.
+    counts look after look); and no rise that no sum makes, a digit gone down with the
+    one above it unchanged, but one in ``UNCARRIED_SHARE`` (T-1150: on Boss's PC the
+    runs taken in Bomberman that were not its score were small counters and a map row
+    side by side, 1,121,310 then 11,121,110). Every rise round adds the round-rises
+    evidence.
     """
     round_only = nought and stats.ups > 0 and stats.round_rises == stats.ups
     if (
         stats.ups < ROUND_LEAST
         or len(stats.distinct) < (ROUND_VALUES if round_only else DIGIT_VALUES)
         or stats.broken
+        or stats.uncarried > stats.ups // UNCARRIED_SHARE
         or stats.stray_falls > max(1, stats.downs // STRAY_SHARE)
         or 2 * stats.downs > stats.ups
         or 2 * stats.rises_in_a_row > stats.ups
