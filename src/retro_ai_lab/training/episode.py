@@ -126,6 +126,17 @@ HELD_AT = 60
 # menu, and play begins somewhere on from there. Closer together early, where a menu
 # gives way to play; further apart later, where a long intro may still be playing.
 LOOK_FOR_PLAY_AT = frozenset((20, 40, 60, 80, 120, 160, 240, 320, 480))
+# Past the last of them, the go looks this often until it ends (T-1153): on Boss's PC a
+# game's intro ran past 240 steps, and at 480 its player stood between waves.
+LOOK_FOR_PLAY_EVERY = 160
+
+
+def looks_for_play_at(step: int) -> bool:
+    """Does a go that looks for play as it goes look at ``step`` (T-1124, T-1153)?"""
+    last = max(LOOK_FOR_PLAY_AT)
+    return step in LOOK_FOR_PLAY_AT or (step > last and (step - last) % LOOK_FOR_PLAY_EVERY == 0)
+
+
 NOW_SLOT = "back_now"  # where the present is saved while a search plays its tries (T-1007)
 # Steps a search wants before the step a loss was settled at (T-1031): what going back
 # ``LEAD`` steps from the counter leaves on the practice game, where the fall and the
@@ -1033,7 +1044,7 @@ class EpisodeRunner:
         self._first_step = 0
         self._still_said = False  # this go's log has said its screen stands still (T-1058)
         self._woke = False  # the step being played is a wake press (T-1123)
-        # Asked at LOOK_FOR_PLAY_AT whether the AI is on the screen now (T-1124); True
+        # Asked at looks_for_play_at whether the AI is on the screen now (T-1124); True
         # stops the asking for the go. None while nobody asks.
         self._play_seeker: Callable[[], bool] | None = None
         self._put_back_said = False  # this go's log has said a fall was the restore (T-1122)
@@ -1717,7 +1728,7 @@ class EpisodeRunner:
                 return False
             if self._steps == HELD_AT and not self._ask_held():
                 return False
-            if self._steps in LOOK_FOR_PLAY_AT and not self._look_for_play():
+            if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
             back = self._times_back
             if not self._look_ahead():
@@ -1989,7 +2000,7 @@ class EpisodeRunner:
         return True
 
     def set_play_seeker(self, look: Callable[[], bool] | None) -> None:
-        """Who to ask, at the steps in ``LOOK_FOR_PLAY_AT``, whether the AI is on the
+        """Who to ask, at the steps ``looks_for_play_at`` names, whether the AI is on the
         screen now (T-1124): ``look`` leaves the game where it was, and True from it
         ends the asking for this go. None: nobody asks."""
         if look is not None and not callable(look):
