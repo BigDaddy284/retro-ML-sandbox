@@ -285,6 +285,12 @@ class ScreenWatch:
         return self._ground.scrolls
 
     @property
+    def still(self) -> bool:
+        """Whether the camera has not been seen to move for a good while (T-1152,
+        ``Ground.still``): there is no new ground to be got to by going anywhere."""
+        return self._ground.still
+
+    @property
     def follows_camera(self) -> bool:
         """Whether the camera's moves can be measured well enough on this game to
         count new ground by (T-993). Not when, of the last looks in which it moved, a
