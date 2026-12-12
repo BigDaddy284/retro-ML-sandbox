@@ -26,6 +26,7 @@ from retro_ai_lab.rewards.score_rises import (
     SCORE_RISES_ID,
     ensure_score_rises_row,
     in_jumps,
+    seldom_falls,
 )
 from retro_ai_lab.rewards.suggestions import (
     RelationshipWatch,
@@ -43,7 +44,12 @@ from retro_ai_lab.services.discovery import DiscoveryService, DiscoveryUpdated, 
 from retro_ai_lab.services.observer import ButtonsHeld, GroundCovered
 from retro_ai_lab.storage.rewards import RewardStore
 from retro_ai_lab.understanding.events import EventKind, GameEvent
-from retro_ai_lab.understanding.knowledge import VariableKind, plain_names
+from retro_ai_lab.understanding.knowledge import (
+    VariableKind,
+    belief_rank,
+    is_mover,
+    plain_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -601,13 +607,28 @@ class RewardService:
 
     def _score_by_rises(self) -> None:
         """Pay every rise of the AI's best score guess (T-1089), once a whole go has
-        covered no ground: the row is added, or follows a new best guess."""
+        covered no ground: the row is added, or follows a new best guess. Only a guess
+        that a person confirmed or that seldom falls in play is paid (T-1157)."""
         profile = self._profile
         knowledge = self._discovery.knowledge
         if not self._enabled or profile is None or knowledge is None:
             return
-        offered = knowledge.offered()
-        scores = [v for v in offered if v.kind is VariableKind.SCORE]
+        # The first score guess in seat order that a person confirmed or that seldom
+        # falls in play (T-1157): a guess that falls again and again is a count of
+        # something else, whatever seat it holds, and the row does not follow it.
+        believed = sorted(knowledge.believed(), key=belief_rank)
+        scores = [
+            v
+            for v in believed
+            if v.kind is VariableKind.SCORE
+            and not is_mover(v)
+            and (
+                v.confirmed
+                or seldom_falls(
+                    self._discovery.score_rises(v.id)[0], self._discovery.score_falls(v.id)
+                )
+            )
+        ]
         if not scores:
             return
         score = scores[0]
@@ -625,7 +646,7 @@ class RewardService:
                 in_a_row,
             )
         had = profile.find(SCORE_RISES_ID)
-        if not ensure_score_rises_row(profile, score, plain_names(offered)[score.id]):
+        if not ensure_score_rises_row(profile, score, plain_names((score,))[score.id]):
             return
         self._ask_for_own()
         if had is None:

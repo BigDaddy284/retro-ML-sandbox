@@ -30,6 +30,9 @@ SCORE_RISES_POINTS = 5.0  # as much as a jump: each rise is the game saying "wel
 # Risen this often at least, fewer than one rise in RISES_IN_A_ROW came straight after another.
 RISES_SEEN = 10
 RISES_IN_A_ROW = IN_A_ROW_ONE_IN  # as the digit finder asks (T-1156: it was 2)
+# A score falls in play fewer than once in FALLS_ONE_IN rises (T-1157): a real one falls
+# only when a new game starts, which ends a go.
+FALLS_ONE_IN = 10
 SCORE_RISES_NOTE = (
     "Each time the score goes up, past the best this go. Added because the AI found no "
     "ground to cover in this game, so the score is how it can tell it is doing well."
@@ -43,6 +46,14 @@ def in_jumps(rises: int, in_a_row: int) -> bool:
     unit driven), which progress and ground pay for; one that rises in separate
     jumps marks something the player did."""
     return rises >= RISES_SEEN and in_a_row * RISES_IN_A_ROW < rises
+
+
+def seldom_falls(rises: int, falls: int) -> bool:
+    """Does a score that rose ``rises`` times in play and fell ``falls`` times fall
+    seldom enough to be one (T-1157)? On Boss's PC the real scores never fell within
+    a go; the counters taken for them (a count of enemies, a timer, a countdown, an
+    animation byte) fell again and again. Never falling is always enough."""
+    return falls * FALLS_ONE_IN <= rises
 
 
 def score_rises_behaviour(score: Variable, name: str) -> Behaviour:
@@ -82,6 +93,7 @@ def ensure_score_rises_row(profile: RewardProfile, score: Variable, name: str) -
 
 
 __all__ = [
+    "FALLS_ONE_IN",
     "RISES_IN_A_ROW",
     "RISES_SEEN",
     "SCORE_RISES_ID",
@@ -90,4 +102,5 @@ __all__ = [
     "ensure_score_rises_row",
     "in_jumps",
     "score_rises_behaviour",
+    "seldom_falls",
 ]

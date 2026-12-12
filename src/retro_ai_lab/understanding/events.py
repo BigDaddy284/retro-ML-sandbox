@@ -253,6 +253,10 @@ class EventDetector:
         # straight after another (T-1154, ``in_a_run``).
         self._rises: dict[_Place, tuple[int, int]] = {}
         self._rose_last: dict[_Place, int] = {}
+        # How often each score fell in play, by place (T-1157): a real score does not
+        # fall but at a new game; a count of things, a timer or an animation byte
+        # taken for one falls again and again. Not across a put-back or a new go.
+        self._falls: dict[_Place, int] = {}
 
     @property
     def observed(self) -> int:
@@ -284,6 +288,13 @@ class EventDetector:
         if variable_id not in self._knowledge:
             return (0, 0)
         return self._rises.get(_place(self._knowledge.get(variable_id)), (0, 0))
+
+    def falls(self, variable_id: str) -> int:
+        """How often the score at this value's place fell in play while it was watched
+        as a score (T-1157)."""
+        if variable_id not in self._knowledge:
+            return 0
+        return self._falls.get(_place(self._knowledge.get(variable_id)), 0)
 
     def take_home_goers(self) -> tuple[str, ...]:
         """The values found to be home-goers since last asked, each given once
@@ -330,8 +341,9 @@ class EventDetector:
             for ends in (self._low, self._high):
                 for place in [p for p in ends if self._knowledge.at(p[0], p[1]) is None]:
                     del ends[place]
-            for place in [p for p in self._rises if self._knowledge.at(p[0], p[1]) is None]:
-                del self._rises[place]
+            for counts in (self._rises, self._falls):
+                for place in [p for p in counts if self._knowledge.at(p[0], p[1]) is None]:
+                    del counts[place]
         return self._tracked_list
 
     def rebase(self, snapshot: MemorySnapshot) -> None:
@@ -391,6 +403,9 @@ class EventDetector:
                 continue
             if var.kind is VariableKind.SCORE and value > watch.last:
                 score_rose.append(_place(var))
+            elif var.kind is VariableKind.SCORE and value < watch.last:
+                place = _place(var)
+                self._falls[place] = self._falls.get(place, 0) + 1
             if value != watch.last:
                 stirred.append(watch)
                 if not watch.moved:

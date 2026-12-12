@@ -1363,6 +1363,12 @@ class DiscoveryService:
         with self._lock:
             return (0, 0) if self._detector is None else self._detector.rises(variable_id)
 
+    def score_falls(self, variable_id: str) -> int:
+        """How often this score has fallen in play (T-1157): see
+        :meth:`EventDetector.falls`."""
+        with self._lock:
+            return 0 if self._detector is None else self._detector.falls(variable_id)
+
     def _adopt(self, knowledge: Knowledge) -> None:
         with self._lock:
             self._knowledge = knowledge
