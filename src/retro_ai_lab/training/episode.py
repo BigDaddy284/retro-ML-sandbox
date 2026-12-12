@@ -529,10 +529,15 @@ class EpisodeSignals:
     def _on_reward(self, event: RewardEarned) -> None:
         if not self._listening:
             return
-        self._reward += event.amount
         cause = event.event
         # (A fall below nought reads higher than it was, and is a fall: T-1053.)
         fell = cause.kind in (EventKind.SETBACK, EventKind.DOWN)
+        if fell and cause.variable_id in self._life_jumped:
+            # The falls of a life count guess set aside as no count of lives cost nothing
+            # for the rest of the go (T-1155). The fall that set it aside is paid: on the
+            # practice racer two lives going in one step did so, and they were lives.
+            return
+        self._reward += event.amount
         if cause.variable_id is not None and (cause.delta or 0) > 0 and not fell:
             self._rose[cause.variable_id] = None
         ids = event.behaviour_ids
