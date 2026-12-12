@@ -166,6 +166,7 @@ class RewardService:
         # walked on a screen that never scrolls does not count here (T-1144): in a game
         # played on one screen the score is the game's own measure of doing well.
         self._goes = 0
+        self._in_play = False  # the go now started in play (T-1148)
         self._ground = False
         self._best: dict[str, int] = {}  # per go: the best each progress/score reached
         self._happened: set[tuple[EventKind, str | None]] = set()  # per go: switches paid
@@ -374,8 +375,10 @@ class RewardService:
             return SuggestionReport((), (), ())
         was_on = {b.id for b in profile if b.enabled}
         report = apply_suggestions(profile, knowledge)
-        if profile.find(SCORE_RISES_ID) is not None:
-            self._score_by_rises()  # the row follows the AI's best score guess
+        if profile.find(SCORE_RISES_ID) is not None or self._may_add_score_row():
+            # The row follows the AI's best score guess; and it is added as soon as the
+            # score guess has risen in jumps, not at the next go's start (T-1148).
+            self._score_by_rises()
         if not report.is_empty:
             # A person's row whose value is gone is switched off, not removed (T-1134).
             off = tuple(
@@ -424,6 +427,7 @@ class RewardService:
         self._happened.clear()
         self._forget_story()
         self._goes = 0
+        self._in_play = False
         self._ground = False
         self._enabled = event.capabilities.memory_read
         if not self._enabled:
@@ -479,7 +483,8 @@ class RewardService:
         # Only goes that start in play count (T-1145): what rises on a title the AI
         # cannot get past (a menu's counter) is no measure of playing well.
         self._goes += int(event.in_play)
-        if event.in_play and self._goes >= 2 and not self._ground:
+        self._in_play = event.in_play
+        if self._may_add_score_row():
             self._score_by_rises()
         self._best.clear()
         self._happened.clear()
@@ -577,6 +582,11 @@ class RewardService:
         row = self._profile.find(SCORE_RISES_ID)
         return row is not None and row.trigger.variable_id == game_event.variable_id
 
+    def _may_add_score_row(self) -> bool:
+        """In a go begun in play, after a whole go begun in play, with no ground covered
+        on a screen that scrolls (T-1089, T-1144, T-1145)."""
+        return self._in_play and self._goes >= 2 and not self._ground
+
     def _score_by_rises(self) -> None:
         """Pay every rise of the AI's best score guess (T-1089), once a whole go has
         covered no ground: the row is added, or follows a new best guess."""
@@ -590,6 +600,8 @@ class RewardService:
             return
         score = scores[0]
         if profile.find(SCORE_RISES_ID) is None:
+            if SCORE_RISES_ID in profile.dismissed:
+                return
             rises, in_a_row = self._discovery.score_rises(score.id)
             if not in_jumps(rises, in_a_row):
                 return
