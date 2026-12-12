@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1157: the AI no longer gets paid for a number it took for the score when that number keeps going down during play. On Boss's PC it was paid for an enemy count in Smash T.V., a timer in Batman (which has no score on screen), a countdown in Bomberman and animation counters in Balloon Fight. Real scores never went down in a go. The payment now goes to the first score guess that seldom falls, or to one a person confirmed.
 - T-1156: a score that the game writes in three parts, a frame apart, is no longer mistaken for a counter that ticks up step after step. Arkanoid writes each brick's points that way (30, then 40, then 10), so on Boss's PC its real score was still refused after T-1154. To keep refusing a distance counter like the practice racer's, a score now counts as rising in jumps only while fewer than one rise in three comes in a longer run.
 - T-1155: when the AI works out that a value it took for the lives counter isn't one (it falls by two at once), the later falls of that value no longer cost the AI a life's penalty. On Boss's PC two countdowns in Bubble Bobble cost the AI -1,785 in its first go for nothing it did.
 - T-1154: a score that the game writes in two parts, a frame apart, is no longer mistaken for a counter that ticks up step after step. Arkanoid writes each brick's points that way, so on Boss's PC its real score was refused every time.
