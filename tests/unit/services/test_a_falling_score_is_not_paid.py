@@ -194,6 +194,37 @@ def test_with_the_row_on_it_does_not_follow_a_counter(
     falls.seen[counter.id] = 3  # more than one in ten
     _told(bus, counter)
     assert _row(rewards) == score
-    falls.seen[counter.id] = 0  # one that never fell takes the row at once (T-1148)
+    falls.seen[counter.id] = 0  # one that has risen in jumps and never fell takes it
+    _told(bus, counter)
+    assert _row(rewards) == counter.id
+
+
+def test_with_the_row_on_it_waits_for_a_new_guess_to_show_itself(
+    rewards: RewardService,
+    connection: ConnectionService,
+    discovery: DiscoveryService,
+    bus: EventBus,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On the panel on this task's first version the row moved ten times in a game
+    with no score, to each counter just watched as a score: none had fallen yet. A
+    new guess takes the row as one is added: once it has risen in jumps."""
+    rises, _ = Rises(discovery, monkeypatch), Falls(discovery, monkeypatch)
+    k = _started(connection, discovery, bus, goes=2)
+    best = k.best(VariableKind.SCORE)
+    assert best is not None
+    score = best.id
+    rises.seen[score] = (RISES_SEEN, 0)
+    _told(bus, k.get(score))
+    assert _row(rewards) == score
+    counter = _find_digits(k, bus)  # takes the seat, not yet risen
+    assert _row(rewards) == score
+    rises.seen[counter.id] = (RISES_SEEN - 1, 0)
+    _told(bus, counter)
+    assert _row(rewards) == score
+    rises.seen[counter.id] = (RISES_SEEN, RISES_SEEN // 2)  # step after step
+    _told(bus, counter)
+    assert _row(rewards) == score
+    rises.seen[counter.id] = (RISES_SEEN, 0)
     _told(bus, counter)
     assert _row(rewards) == counter.id

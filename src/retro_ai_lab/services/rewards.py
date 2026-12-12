@@ -45,6 +45,7 @@ from retro_ai_lab.services.observer import ButtonsHeld, GroundCovered
 from retro_ai_lab.storage.rewards import RewardStore
 from retro_ai_lab.understanding.events import EventKind, GameEvent
 from retro_ai_lab.understanding.knowledge import (
+    Variable,
     VariableKind,
     belief_rank,
     is_mover,
@@ -605,6 +606,16 @@ class RewardService:
         still at a go's start (T-1152)."""
         return self._in_play and self._goes >= 2 and not self._ground
 
+    def _paid_as_score(self, score: Variable) -> bool:
+        """May the score row pay this guess (T-1157)? One a person confirmed, always;
+        else one that rose in jumps (T-1089) and fell seldom in play."""
+        if score.confirmed:
+            return True
+        rises, in_a_row = self._discovery.score_rises(score.id)
+        return in_jumps(rises, in_a_row) and seldom_falls(
+            rises, self._discovery.score_falls(score.id)
+        )
+
     def _score_by_rises(self) -> None:
         """Pay every rise of the AI's best score guess (T-1089), once a whole go has
         covered no ground: the row is added, or follows a new best guess. Only a guess
@@ -613,21 +624,15 @@ class RewardService:
         knowledge = self._discovery.knowledge
         if not self._enabled or profile is None or knowledge is None:
             return
-        # The first score guess in seat order that a person confirmed or that seldom
-        # falls in play (T-1157): a guess that falls again and again is a count of
-        # something else, whatever seat it holds, and the row does not follow it.
+        # The first score guess in seat order that a person confirmed, or that has risen
+        # in jumps and seldom falls in play (T-1157): a guess that falls again and again
+        # is a count of something else, whatever seat it holds, and one just watched as
+        # a score has shown nothing yet. The row is added for it, and follows only it.
         believed = sorted(knowledge.believed(), key=belief_rank)
         scores = [
             v
             for v in believed
-            if v.kind is VariableKind.SCORE
-            and not is_mover(v)
-            and (
-                v.confirmed
-                or seldom_falls(
-                    self._discovery.score_rises(v.id)[0], self._discovery.score_falls(v.id)
-                )
-            )
+            if v.kind is VariableKind.SCORE and not is_mover(v) and self._paid_as_score(v)
         ]
         if not scores:
             return
@@ -636,8 +641,6 @@ class RewardService:
             if SCORE_RISES_ID in profile.dismissed:
                 return
             rises, in_a_row = self._discovery.score_rises(score.id)
-            if not in_jumps(rises, in_a_row):
-                return
             logger.info(
                 "%s rose %d times, %d of them straight after another, and no new ground "
                 "was found in a whole go: from now on each rise of it pays.",
