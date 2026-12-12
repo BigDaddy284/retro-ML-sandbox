@@ -96,14 +96,15 @@ def test_a_score_going_up_for_each_enemy_shot_rises_in_jumps() -> None:
         detector.observe(_snapshot(frame, value))
     assert detector.rises(score) == (12, 0)
     assert in_jumps(*detector.rises(score))
-    # Two enemies one step after the other: a pair, as a sum written in two parts is
-    # (T-1154), none in a row; a third straight after makes all three in a row.
+    # Enemies one step after the other: up to three, as a sum written in parts is
+    # (T-1154, T-1156), none in a row; a fourth straight after makes all four in a row.
     detector.observe(_snapshot(60, value))
     detector.observe(_snapshot(61, value + 100))
     detector.observe(_snapshot(62, value + 200))
-    assert detector.rises(score) == (14, 0)
     detector.observe(_snapshot(63, value + 300))
-    assert detector.rises(score) == (15, 3)
+    assert detector.rises(score) == (15, 0)
+    detector.observe(_snapshot(64, value + 400))
+    assert detector.rises(score) == (16, 4)
 
 
 def test_what_does_not_count_as_a_rise() -> None:
@@ -141,10 +142,10 @@ def test_counted_by_place_through_a_new_guess_at_the_same_bytes() -> None:
 
 
 def test_in_jumps() -> None:
-    assert (RISES_SEEN, RISES_IN_A_ROW) == (10, 2)
-    assert in_jumps(10, 4) and in_jumps(100, 49)
+    assert (RISES_SEEN, RISES_IN_A_ROW) == (10, 3)  # one in three (T-1156: it was 2)
+    assert in_jumps(10, 3) and in_jumps(100, 33)
     assert not in_jumps(9, 0)  # too few to tell
-    assert not in_jumps(10, 5) and not in_jumps(100, 50) and not in_jumps(0, 0)
+    assert not in_jumps(10, 4) and not in_jumps(99, 33) and not in_jumps(0, 0)
 
 
 # -------------------------------------------------------------- the row

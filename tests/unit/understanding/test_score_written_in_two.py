@@ -37,15 +37,17 @@ def counted(values: list[int | None]) -> NumberStats:
 
 
 def test_rises_in_pairs_are_none_in_a_row() -> None:
-    assert WRITTEN_OVER == 2
+    assert WRITTEN_OVER >= 2  # T-1156: three
     s = counted(IN_TWO)
     assert (s.ups, s.rises_in_a_row) == (10, 0)
 
 
 def test_a_third_rise_running_counts_the_whole_run() -> None:
     assert counted([0, 10, 20]).rises_in_a_row == 0  # a sum written in two
-    assert counted([0, 10, 20, 30]).rises_in_a_row == 3
+    # T-1156: a run of three is a sum written in three; a fourth counts the whole run.
+    assert counted([0, 10, 20, 30]).rises_in_a_row == 0
     assert counted([0, 10, 20, 30, 40]).rises_in_a_row == 4
+    assert counted([0, 10, 20, 30, 40, 50]).rises_in_a_row == 5
     # Counting step after step: every rise.
     s = counted(list(range(0, 210, 10)))
     assert (s.ups, s.rises_in_a_row) == (20, 20)

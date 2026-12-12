@@ -39,10 +39,15 @@ MAX_DIGITS = 8  # the most digits a score holds, as the knowledge has it (``know
 LEAST_MOVED = 2  # bytes of a run that changed: one alone is no number of digits
 MOST_WATCHED = 512  # runs read at every transition, at most (T-1138: it was 64)
 ROUND = 10  # points come in round sums (T-1130)
-# Looks a game may take to write the points of one sum (T-1154): on Boss's PC a game
-# wrote each sum in two parts a look apart. Only the rises of a longer run count as
-# straight after another.
-WRITTEN_OVER = 2
+# Looks a game may take to write the points of one sum (T-1154, T-1156): on Boss's PC
+# one game wrote each sum in two parts a look apart, another in three. Only the rises
+# of a longer run count as straight after another.
+WRITTEN_OVER = 3
+# A score rises in jumps while fewer than one rise in IN_A_ROW_ONE_IN is straight after
+# another (T-1156: it was one in two). A score written in parts has no rise in a longer
+# run; a count of time or way gone runs on longer now and then, and a third of its
+# rises in such runs gives it away (the practice racer early in its first go).
+IN_A_ROW_ONE_IN = 3
 TRAILING_ZEROS = 1  # always-nought bytes taken in past the lowest digit that changed
 
 
@@ -281,6 +286,7 @@ class DigitWatch:
 
 __all__ = [
     "DIGIT_MOST",
+    "IN_A_ROW_ONE_IN",
     "LEAST_MOVED",
     "MOST_WATCHED",
     "TRAILING_ZEROS",
