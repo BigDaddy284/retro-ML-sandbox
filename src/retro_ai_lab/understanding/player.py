@@ -12,7 +12,9 @@ A thing answers to a button when, with that button held, it moved through
 the level and nothing in the hold-nothing run went the same way (a walker
 that walks whatever is pressed does the same in both runs; a jump that
 lands again still differed on the way). Things are matched across button
-runs by where they started. The player is the thing that answered to the
+runs by where they started: near each other, or the patch one run first saw
+wholly inside the patch another first saw (T-1162: a thing cut out by its
+motion may first be seen in part). The player is the thing that answered to the
 most buttons. One button only is a weak answer (the whole track scrolling
 past when the racer speeds up, for instance); the player normally answers
 to two or more (left and right, up and down, jump). On a screen where nothing
@@ -151,6 +153,12 @@ class _Outcome:
         return self.path[min(self.path)]
 
     @property
+    def patch(self) -> tuple[int, int, int, int]:
+        """The patch it was first seen as: left, top, right, bottom, placed as ``start``
+        is. A thing cut out by its motion may first be seen in part (T-1162)."""
+        return self.edges[min(self.path)]
+
+    @property
     def glides(self) -> bool:
         """It went on moving (T-1126): from the first screen it was seen to move on to
         the last, on at least ``GLIDE_SHARE`` of them and on ``GLIDES`` or more. Screens
@@ -261,12 +269,16 @@ def find_player(
         for o in _outcomes(screens, catalogue):
             if not o.moved or (still and not o.glides) or _does_the_same(o, base):
                 continue
-            group = next((g for g in groups if _same(o.start, g.start, SAME_START + MOVED)), None)
+            group = next((g for g in groups if _same_thing(o, g)), None)
             if group is None:
-                group = _Group(o.start, {button}, o.kind, o.moved_on_screen)
+                group = _Group(o.start, {button}, o.kind, o.moved_on_screen, patch=o.patch)
                 groups.append(group)
             else:
                 group.buttons.add(button)
+                if _area(o.patch) > _area(group.patch) and _inside(group.patch, o.patch):
+                    # What was seen before was a part of this: it stands where the
+                    # whole was first seen (T-1162).
+                    group.start, group.patch = o.start, o.patch
                 group.kind = group.kind if group.kind is not None else o.kind
                 group.on_screen = group.on_screen or o.moved_on_screen
             # Where it was seen moving, screen by screen: what its colours are learnt from.
@@ -308,11 +320,41 @@ class _Group:
     buttons: set[str]
     kind: str | None
     on_screen: bool = False  # moved on the screen itself in some run
+    patch: tuple[int, int, int, int] = (0, 0, 0, 0)  # the patch it was first seen as
     seen: list[Sample] = field(default_factory=list)  # screens and the box it moved in
 
 
 def _same(a: tuple[int, int], b: tuple[int, int], within: int) -> bool:
     return abs(a[0] - b[0]) <= within and abs(a[1] - b[1]) <= within
+
+
+def _same_thing(o: _Outcome, group: _Group) -> bool:
+    """Is what this run kept the thing another run kept before? Where they started near
+    each other; or where the patch one was first seen as lies wholly inside the patch
+    the other was first seen as (T-1162). A thing is cut out of the scenery by its
+    motion, and the part that moved first may be all a run sees of it at first: on
+    Boss's PC a bike was first seen whole with up or down held, and a frame earlier as
+    a patch of 4 by 6 pixels with either of its other two buttons, 7 pixels away."""
+    if _same(o.start, group.start, SAME_START + MOVED):
+        return True
+    return _inside(o.patch, group.patch) or _inside(group.patch, o.patch)
+
+
+def _inside(
+    inner: tuple[int, int, int, int], outer: tuple[int, int, int, int], slack: int = SAME_START
+) -> bool:
+    """Does the patch ``inner`` (left, top, right, bottom) lie wholly inside ``outer``,
+    give or take ``slack`` pixels at each edge?"""
+    return (
+        inner[0] >= outer[0] - slack
+        and inner[1] >= outer[1] - slack
+        and inner[2] <= outer[2] + slack
+        and inner[3] <= outer[3] + slack
+    )
+
+
+def _area(patch: tuple[int, int, int, int]) -> int:
+    return max(0, patch[2] - patch[0]) * max(0, patch[3] - patch[1])
 
 
 def emulator_run(connection: ConnectionService, slot: str, *, every: int = DEFAULT_EVERY) -> Run:
