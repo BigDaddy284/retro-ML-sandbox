@@ -96,6 +96,8 @@ class NumberStats:
     round_rises: int = 0
     rises_in_a_row: int = 0
     broken: int = 0  # transitions at which a byte of the run held no digit
+    # Rises no sum makes (T-1150): a digit went down and the one above it stayed.
+    uncarried: int = 0
     last: int | None = None
     rose: bool = False
     distinct: set[int] = field(default_factory=set)
@@ -116,6 +118,7 @@ class NumberStats:
                 self.ups += 1
                 self.round_rises += (value - before) % ROUND == 0
                 self.rises_in_a_row += self.rose
+                self.uncarried += not carried(before, value)
             else:
                 self.downs += 1
                 self.stray_falls += value != 0
@@ -126,6 +129,20 @@ class NumberStats:
         self.last, self.rose = value, False
         if value is not None and len(self.distinct) < 64:
             self.distinct.add(value)
+
+
+def carried(before: int, after: int) -> bool:
+    """Could adding points to ``before`` make ``after`` (T-1150)? A sum makes a digit
+    go down only as it wraps past nine, and then the digit above it takes the carry
+    and changes (a nine that takes a carry wraps too, and passes it on). So every
+    digit that went down has a changed one above it. Bytes that only lie side by
+    side, read as one number (a row of a map, a few counters), break this often."""
+    while before or after:
+        low_before, low_after = before % 10, after % 10
+        before, after = before // 10, after // 10
+        if low_after < low_before and before % 10 == after % 10:
+            return False
+    return True
 
 
 def runs_in(
@@ -252,5 +269,6 @@ __all__ = [
     "DigitRun",
     "DigitWatch",
     "NumberStats",
+    "carried",
     "runs_in",
 ]
