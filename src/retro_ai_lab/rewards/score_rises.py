@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from retro_ai_lab.observation.digits import IN_A_ROW_ONE_IN
 from retro_ai_lab.rewards.model import Behaviour, Category, RewardProfile, Trigger
 from retro_ai_lab.understanding.events import EventKind
 from retro_ai_lab.understanding.knowledge import Variable
@@ -28,7 +29,7 @@ SCORE_RISES_ID = "score:rises"
 SCORE_RISES_POINTS = 5.0  # as much as a jump: each rise is the game saying "well done"
 # Risen this often at least, fewer than one rise in RISES_IN_A_ROW came straight after another.
 RISES_SEEN = 10
-RISES_IN_A_ROW = 2
+RISES_IN_A_ROW = IN_A_ROW_ONE_IN  # as the digit finder asks (T-1156: it was 2)
 SCORE_RISES_NOTE = (
     "Each time the score goes up, past the best this go. Added because the AI found no "
     "ground to cover in this game, so the score is how it can tell it is doing well."

@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.diff import SMALL_HOP, AllStats, ByteStats, ChangeTracker
-from retro_ai_lab.observation.digits import NumberStats
+from retro_ai_lab.observation.digits import IN_A_ROW_ONE_IN, NumberStats
 from retro_ai_lab.understanding.knowledge import (
     INPUT_LINKED,
     MOVER,
@@ -585,12 +585,13 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
     most one fall for each two rises (a score falls only when a game starts again),
     and those falls back to nought, as a new game's score is: one fall in
     ``STRAY_SHARE`` (and one in all) may land elsewhere. Lanes, speeds and lives side
-    by side read as a number that falls to all sorts (the toy racer); no more than
-    half its rises straight after another (points come a sum at a time; a clock
-    counts look after look); and no rise that no sum makes, a digit gone down with the
-    one above it unchanged, but one in ``UNCARRIED_SHARE`` (T-1150: on Boss's PC the
-    runs taken in Bomberman that were not its score were small counters and a map row
-    side by side, 1,121,310 then 11,121,110). Every rise round adds the round-rises
+    by side read as a number that falls to all sorts (the toy racer); fewer than one
+    rise in ``IN_A_ROW_ONE_IN`` straight after another (points come a sum at a time,
+    in up to ``WRITTEN_OVER`` parts; a clock counts look after look; T-1156); and no
+    rise that no sum makes, a digit gone down with the one above it unchanged, but
+    one in ``UNCARRIED_SHARE`` (T-1150: on Boss's PC the runs taken in Bomberman that
+    were not its score were small counters and a map row side by side, 1,121,310 then
+    11,121,110). Every rise round adds the round-rises
     evidence.
     """
     round_only = nought and stats.ups > 0 and stats.round_rises == stats.ups
@@ -601,7 +602,7 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
         or stats.uncarried > stats.ups // UNCARRIED_SHARE
         or stats.stray_falls > max(1, stats.downs // STRAY_SHARE)
         or 2 * stats.downs > stats.ups
-        or 2 * stats.rises_in_a_row > stats.ups
+        or IN_A_ROW_ONE_IN * stats.rises_in_a_row >= stats.ups
     ):
         return None
     out = [

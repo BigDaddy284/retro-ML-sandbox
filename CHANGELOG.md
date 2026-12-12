@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1156: a score that the game writes in three parts, a frame apart, is no longer mistaken for a counter that ticks up step after step. Arkanoid writes each brick's points that way (30, then 40, then 10), so on Boss's PC its real score was still refused after T-1154. To keep refusing a distance counter like the practice racer's, a score now counts as rising in jumps only while fewer than one rise in three comes in a longer run.
 - T-1155: when the AI works out that a value it took for the lives counter isn't one (it falls by two at once), the later falls of that value no longer cost the AI a life's penalty. On Boss's PC two countdowns in Bubble Bobble cost the AI -1,785 in its first go for nothing it did.
 - T-1154: a score that the game writes in two parts, a frame apart, is no longer mistaken for a counter that ticks up step after step. Arkanoid writes each brick's points that way, so on Boss's PC its real score was refused every time.
 - T-1153: when a go starts on a menu, the AI now keeps looking for the start of play for the whole go, every 160 steps after step 480. Before, it stopped looking at step 480. Smash T.V.'s intro runs long, so on Boss's PC no go was ever counted as being in play.
