@@ -148,6 +148,12 @@ def _mismatch(
     return float(np.count_nonzero(differ & ok)) / votes
 
 
+def _one_colour(packed: NDArray[np.int32], say: NDArray[np.bool_]) -> bool:
+    """Do the pixels of a packed screen with a say hold one colour only (T-1151)?"""
+    colours = packed[say]
+    return bool(colours.size) and bool(np.all(colours == colours[0]))
+
+
 # The numbers a pixel with no say has, after and before, in bytes and in packed colours
 # (a packed colour is never below nought); the rim round the screen before has the latter.
 _OUT_A = {True: CODES, False: -1}
@@ -881,8 +887,17 @@ class ObjectTracker:
         telling: NDArray[np.bool_],
         reach: tuple[int, int],
     ) -> tuple[int, int]:
-        """The camera's move as the picture alone has it (T-992)."""
+        """The camera's move as the picture alone has it (T-992). None from a screen of
+        one colour, before or now (T-1151): it looks the same moved any way, so nothing
+        on it can show a move. What came onto it or went from it was drawn there or
+        taken away (a card after a life lost: a line of text along the top, a word in
+        the middle), and a shift that pushes most of that past the edge of what is
+        compared is no camera move. What differed is left unexplained, as at any look
+        read as still."""
         if not telling.any():
+            return (0, 0)
+        if _one_colour(a, va) or _one_colour(b, vb):
+            self._unexplained = _mismatch(a, b, va, vb, 0, 0) or 0.0
             return (0, 0)
         ys, xs = np.nonzero(telling)
         height, width = a.shape

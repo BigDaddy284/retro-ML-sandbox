@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1151: a black screen, or a card of text shown on one (such as "ROUND 1" after a life is lost), is no longer read as the screen scrolling. On Boss's PC that misreading made Arkanoid count as a scrolling game, so its score was never paid on every rise.
 - T-1150: bytes that only sit side by side (a row of the map, a few small counters) are no longer taken for a score held as digits. A score's digits go down only when they carry into the digit above. On Boss's PC, the "scores" the AI took in Bomberman broke that rule rise after rise, and the real scores never did.
 - T-1149: when the AI reads a score held as digits, it now counts only noughts in front of the highest digit as part of the score. Before, any digit in front that never changed was counted, so Arkanoid's score read as 2,000,160 when the screen showed 160.
 - T-1148: a score the AI finds while playing now starts paying as soon as it has risen in jumps 10 times, not from the start of the next go. On the panel of nine games, Bubble Bobble's and Arkanoid's real scores were found and never paid: Arkanoid played only two goes in ten minutes.
