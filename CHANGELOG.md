@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1149: when the AI reads a score held as digits, it now counts only noughts in front of the highest digit as part of the score. Before, any digit in front that never changed was counted, so Arkanoid's score read as 2,000,160 when the screen showed 160.
 - T-1148: a score the AI finds while playing now starts paying as soon as it has risen in jumps 10 times, not from the start of the next go. On the panel of nine games, Bubble Bobble's and Arkanoid's real scores were found and never paid: Arkanoid played only two goes in ten minutes.
 - T-1147: a score the AI finds held as digits, one a byte, now stays its score, ahead of any single byte however much evidence the byte gathers; before, a byte that moved in more goes took its place. And of the two ways to read such digits, the AI no longer takes the way that drops at every carry. On the panel of nine games Balloon Fight's real score was dropped for a byte 97 seconds after it was found, and Arkanoid's was read backwards.
 - T-1146: the AI now takes a score held as digits after seeing it at 5 different values instead of 16, where the score stores the last 0 the screen shows and every rise was a round sum. Each go starts from the same spot, so a score the AI earns seldom passes the same few values again and again. On the panel, Arkanoid's and Balloon Fight's real scores were in memory but never taken.

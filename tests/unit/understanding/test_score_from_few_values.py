@@ -67,7 +67,8 @@ def test_a_run_says_whether_its_lowest_digit_is_a_stored_nought() -> None:
         (r.start, r.length, r.high_first): r.nought for r in runs_in(RAM, changes, maximum, minimum)
     }
     # Read lowest digit first, the nought is past its highest digit: a leading nought.
-    assert runs == {(3, 4, True): True, (4, 3, False): False}
+    # The always-2 is no leading nought, and is not taken in either way (T-1149).
+    assert runs == {(4, 3, True): True, (4, 3, False): False}
 
 
 # ------------------------------------------------------------ criterion 2

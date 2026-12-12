@@ -18,7 +18,8 @@ A run is the bytes from the first that changed to the last, with what lies
 round them taken in as a number shows on screen: one byte past the lowest digit
 that has always been nought (many games show a score with a last 0 that never
 changes, as Smash T.V. does), then the bytes beyond the highest digit that have
-always held one digit, up to eight digits in all (leading noughts). Nothing
+always held nought, up to eight digits in all (leading noughts; T-1149: not other
+digits that never changed). Nothing
 about any game is named here.
 """
 
@@ -138,7 +139,6 @@ def runs_in(
     digit = maximum <= DIGIT_MOST
     moved = digit & (changes > 0)
     still_zero = (changes == 0) & (maximum == 0) & (minimum == 0)
-    still_digit = (changes == 0) & digit
     size = len(changes)
     out: list[DigitRun] = []
     offsets = np.flatnonzero(moved).tolist()
@@ -170,11 +170,14 @@ def runs_in(
                 elif not high_first and lo > 0 and still_zero[lo - 1]:
                     lo -= 1
                     nought = True
-            # Beyond the highest digit: the noughts in front, up to eight digits.
+            # Beyond the highest digit: the noughts in front, up to eight digits. Only
+            # noughts (T-1149): a score counts up from nought, and a digit in front of
+            # it that never changed and is not one belongs to something else (on Boss's
+            # PC a 2 in front of Arkanoid's score read it as 2,000,160).
             while hi - lo + 1 < MAX_DIGITS:
-                if high_first and lo > 0 and still_digit[lo - 1]:
+                if high_first and lo > 0 and still_zero[lo - 1]:
                     lo -= 1
-                elif not high_first and hi + 1 < size and still_digit[hi + 1]:
+                elif not high_first and hi + 1 < size and still_zero[hi + 1]:
                     hi += 1
                 else:
                     break
