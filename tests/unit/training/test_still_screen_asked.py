@@ -16,7 +16,7 @@ from collections.abc import Iterable
 import pytest
 
 from retro_ai_lab.core import ConfigurationError, EmulatorError
-from retro_ai_lab.emulator.fake.toy_hopper import GAME_OVER, LAYOUT, ToyHopper
+from retro_ai_lab.emulator.fake.toy_hopper import GAME_OVER, LAYOUT, WALKER_SLOTS, ToyHopper
 from retro_ai_lab.services import ButtonsHeld
 from retro_ai_lab.training import EpisodeRunner
 from retro_ai_lab.training import episode as module
@@ -32,6 +32,10 @@ LOG = "retro_ai_lab.training.episode"
 STILL = 5  # steps of nothing changing before the screen counts as standing still
 PLAYING = ("up", "down", "left", "right")  # the buttons the game is asked with
 PAUSES, NOTHING, BANNER = "pauses", "nothing", "banner"
+# The menu's cursor: a byte the practice game leaves alone while it stands (the last
+# walker slot's place on the screen), and how far each direction moves it.
+CURSOR = LAYOUT.walkers + 3 * WALKER_SLOTS - 1
+CURSOR_MOVES = {"up": 1, "down": 255, "left": 16, "right": 240}
 
 
 class Console:
@@ -41,6 +45,10 @@ class Console:
     ``BANNER``: a press of Start shows a banner for ``banner`` frames, during which
     the game runs on and takes no button. ``NOTHING``: Start does nothing in play.
     Everything else is the game's own.
+
+    ``menu`` (T-1166): the console is on a menu. The game stands, the pad moves a
+    cursor kept in a byte of memory the game does not use there, and a press of
+    Start leaves the menu (with ``BANNER``, the banner first).
     """
 
     def __init__(self, game: ToyHopper, start: str, banner: int = 0) -> None:
@@ -49,6 +57,7 @@ class Console:
         self.banner = banner
         self.paused = False
         self.banner_left = 0
+        self.menu = False
         self._was = False  # Start was held on the frame before
 
     def __getattr__(self, name: str) -> object:
@@ -58,6 +67,14 @@ class Console:
         held = frozenset(pressed)
         press = "start" in held and not self._was
         self._was = "start" in held
+        if self.menu and not self.banner_left:
+            if press:
+                self.menu = False
+                self.banner_left = self.banner if self.start == BANNER else 0
+            else:
+                moved = sum(by for name, by in CURSOR_MOVES.items() if name in held)
+                self._game._ram[CURSOR] = (self._game._ram[CURSOR] + moved) & 0xFF
+            return
         if press and self.start == PAUSES:
             self.paused = not self.paused
         if press and self.start == BANNER and not self.banner_left:
@@ -71,12 +88,15 @@ class Console:
         self._game.step(held - {"start"})
 
     def snapshot(self) -> bytes:
-        return self._game.snapshot() + struct.pack("<??H", self.paused, self._was, self.banner_left)
+        flags = struct.pack("<???H", self.paused, self._was, self.menu, self.banner_left)
+        return self._game.snapshot() + flags
 
     def restore(self, snapshot: bytes) -> None:
         plain = len(self._game.snapshot())  # a save made before the console was put in
-        self.paused, self._was, self.banner_left = (
-            struct.unpack("<??H", snapshot[plain:]) if len(snapshot) > plain else (False, False, 0)
+        self.paused, self._was, self.menu, self.banner_left = (
+            struct.unpack("<???H", snapshot[plain:])
+            if len(snapshot) > plain
+            else (False, False, False, 0)
         )
         self._game.restore(snapshot[:plain])
 
@@ -307,11 +327,12 @@ def test_with_no_wake_button_a_dead_screen_ends_the_go_stuck_as_before(lab: Lab,
     assert played == STILL and r.finish().ended_by == "stuck"
 
 
-@pytest.mark.parametrize("ask", [False, True])
-def test_a_press_the_game_listens_after_is_played_as_before(
-    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked, ask: bool
+def test_unasked_a_press_the_game_listens_after_is_played_as_before(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
 ) -> None:
-    r, route, _ = waking(lab, ask_still=ask)
+    # (Asked, it is not played in play since T-1166, and is on a menu: see
+    # test_no_wake_press_in_play.py.)
+    r, route, _ = waking(lab)
     console(lab, monkeypatch, NOTHING)
     stands(lab, 8, then=10)
     held = holding(lab)
@@ -322,21 +343,25 @@ def test_a_press_the_game_listens_after_is_played_as_before(
     assert pressed == [STILL, 2 * STILL, 3 * STILL]
     assert [n for n, move in enumerate(route.story) if move == WAKE] == pressed
     assert r.unsticks == 3 and r.played_on_still == 0
-    assert [answer for _, _, answer in asked] == ([Still(True, True)] * 3 if ask else [])
+    assert asked == []
     r.finish()
 
 
 def test_the_game_is_where_it_would_be_had_nothing_been_asked(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    console(lab, monkeypatch, NOTHING)
+    # On a menu the press is played asked or not (in play it is not, asked, since
+    # T-1166): the questions, and the note of the start, leave the game as it was.
+    box = console(lab, monkeypatch, NOTHING)
     ends = []
     for ask in (False, True):
         r, _, _ = waking(lab, ask_still=ask)
-        stands(lab, 8, then=10)
+        stands(lab, 6, then=3)
         seen = lab.observation.frame
         r.begin()
-        steps(r, 18)
+        box.menu = True
+        steps(r, 9)
+        assert r.unsticks == 1 and not box.menu
         state = lab.game.state
         counted = lab.observation.frame - seen
         ends.append((state.frame, state.x, state.lives, counted, r.steps, r.reward))
@@ -397,11 +422,13 @@ def test_without_asking_a_game_that_listens_ends_the_go_stuck(lab: Lab) -> None:
 def test_a_press_that_takes_a_while_is_played_once_the_wait_covers_it(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
 ) -> None:
+    # (From a menu, since T-1166: in play no wake press is tried at all.)
     r, route, _ = waking(lab, ask_still=True)
-    console(lab, monkeypatch, BANNER, banner=440)
+    box = console(lab, monkeypatch, BANNER, banner=440)
     stands(lab, 40)
     held = holding(lab)
     r.begin()
+    box.menu = True
     steps(r, 2 * STILL + 1)
     # Not at the first question (300 frames, the banner still up), at the second (600).
     assert [n for n, buttons in enumerate(held) if buttons == ["start"]] == [2 * STILL]
