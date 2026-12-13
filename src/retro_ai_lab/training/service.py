@@ -1568,6 +1568,9 @@ class TrainingService:
                 holding=self._holding if goes_back else None,
                 control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
                 control_answered=self._discovery.control_answered if goes_back else None,
+                # A still screen is asked about before it is woken or the go given
+                # up (T-1164), where the start is (T-1100) and saves can be made.
+                ask_still=self._ask_before_waking and self._can_save,
             )
             self._runner.set_start_listens(self._start_listens)
         self._busy = True

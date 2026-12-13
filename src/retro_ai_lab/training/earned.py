@@ -40,6 +40,18 @@ nothing, the same question at each of ``CONTROL_AFTER`` steps after it, until th
 buttons work again. A game that takes the life sooner than ``CONTROL_BEFORE`` steps
 after the fatal touch was still listening when asked, and reads as one where the
 player still played: the question cannot tell that game's lives from its clocks.
+
+:func:`still_screen` asks what a screen is on which nothing the AI sees has changed
+for a while (T-1164). That used to mean a dead screen: the wake button was pressed,
+or the go ended stuck. But an AI that believes little sees little change while the
+game plays on, and the wake button of most games is the one that pauses them. So the
+game is asked the wake-up's question where it stands: do the buttons change anything?
+Where they do and there is a wake press to make, the press is tried, the game let
+run, and the question asked again: a press after which the buttons no longer matter
+takes the controls away. Where they do not, the game is let run with nothing held
+and asked again: a game that takes its time over a lost life, or shows a banner,
+listens again by itself, and a dead screen never does. The game is put back where it
+was.
 """
 
 from __future__ import annotations
@@ -418,6 +430,121 @@ def control_at_fall(
             connection.call(lambda a: a.set_input(()))
 
 
+STILL_SLOT = "still_screen"  # where the game is kept while a still screen is asked about
+# Frames the game is let run after a tried press before it is asked again, at the
+# first, second, ... question of one standstill (T-1164): a press may take a while to
+# bring the game on (a banner that ignores the pad), and a pause never does. Also the
+# frames a screen that does not listen is let run, holding nothing, to see whether
+# its buttons work again by themselves: asked at each of them in turn.
+STILL_WAITS = (300, 600, 1200, 2400)
+
+
+@dataclass(frozen=True, slots=True)
+class Still:
+    """What the game said of a screen that stands still (T-1164)."""
+
+    listens: bool  # its buttons change something there
+    after: bool | None = None  # they do, and a press was tried: whether they still do after it
+    back: int | None = None  # they do not: the frames after which, nothing held, they do
+
+    @property
+    def dead(self) -> bool:
+        """The player's buttons change nothing, and nothing changes that while they
+        are left alone: a screen to be woken."""
+        return not self.listens and self.back is None
+
+    @property
+    def pauses(self) -> bool:
+        """The game listens, and the press tried would take that away."""
+        return self.listens and self.after is False
+
+    @property
+    def comes_back(self) -> bool:
+        """The game does not listen now and will again by itself: it is taking its
+        time over something (a life lost, a banner)."""
+        return not self.listens and self.back is not None
+
+
+def still_screen(
+    connection: ConnectionService,
+    *,
+    buttons: Sequence[str],
+    press: Sequence[str] = (),
+    frames_per_step: int,
+    wait: int = STILL_WAITS[0],
+    waits: Sequence[int] = STILL_WAITS,
+) -> Still:
+    """What the screen the game stands on is, asked of the game (T-1164).
+
+    ``buttons`` are the ones the player plays with: does holding them change anything
+    (:func:`retro_ai_lab.understanding.wakeup.inputs_matter`)?
+
+    Where it does and ``press`` names buttons, they are held together for one step of
+    ``frames_per_step`` frames, the game is let run ``wait`` frames with nothing held,
+    and the same question is asked there (``after``).
+
+    Where it does not, the game is let run with nothing held and asked again after
+    each of ``waits`` frames in turn (counted from now), until its buttons change
+    something: ``back`` is that many frames, or None where they never did.
+
+    The game is left where it was, nothing held. An emulator error is the caller's.
+    """
+    if isinstance(buttons, str) or not isinstance(buttons, Sequence) or not buttons:
+        raise ConfigurationError("Asking about a still screen needs the buttons to try.")
+    if isinstance(press, str) or not isinstance(press, Sequence):
+        raise ConfigurationError("The press to try is a list of button names.")
+    if not all(isinstance(b, str) and b for b in (*buttons, *press)):
+        raise ConfigurationError("Buttons are named by their names.")
+    if isinstance(frames_per_step, bool) or not isinstance(frames_per_step, int):
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if frames_per_step < 1:
+        raise ConfigurationError("frames_per_step must be a whole number, 1 or more.")
+    if isinstance(wait, bool) or not isinstance(wait, int) or wait < 0:
+        raise ConfigurationError("The wait after a tried press is a whole number of frames.")
+    if isinstance(waits, (str, bytes)) or not isinstance(waits, Sequence):
+        raise ConfigurationError("The waits for the buttons to come back are a list of frames.")
+    if any(isinstance(w, bool) or not isinstance(w, int) or w < 1 for w in waits):
+        raise ConfigurationError("Each wait for the buttons to come back is 1 frame or more.")
+    if list(waits) != sorted(set(waits)):
+        raise ConfigurationError("The waits for the buttons to come back grow, one to the next.")
+    known = {b.name: b for b in connection.call(lambda a: a.buttons())}
+    unknown = sorted({*buttons, *press} - known.keys())
+    if unknown:
+        raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
+    listens = inputs_matter(connection, buttons)
+    if listens and not press:
+        return Still(True)
+    held = tuple(known[n] for n in sorted(set(press)))
+    after: bool | None = None
+    back: int | None = None
+    connection.call(lambda a: a.save_state(STILL_SLOT))
+    try:
+        if listens:
+            connection.call(lambda a: a.step(frames_per_step, pressed=held))
+            connection.call(lambda a: a.set_input(()))
+            if wait:
+                connection.call(lambda a: a.step(wait))
+            after = inputs_matter(connection, buttons)
+        else:
+            connection.call(lambda a: a.set_input(()))
+            waited = 0
+            for upto in waits:
+                _let_run(connection, upto - waited)
+                waited = upto
+                if inputs_matter(connection, buttons):
+                    back = upto
+                    break
+    finally:
+        connection.call(lambda a: a.load_state(STILL_SLOT))
+        with contextlib.suppress(EmulatorError):
+            connection.call(lambda a: a.set_input(()))
+    return Still(listens, after, back)
+
+
+def _let_run(connection: ConnectionService, frames: int) -> None:
+    connection.call(lambda a: a.step(frames))
+
+
 __all__ = [
     "CONTROL_AFTER",
     "CONTROL_BEFORE",
@@ -425,12 +552,16 @@ __all__ = [
     "FALLS",
     "GAME_OVER_ANSWER",
     "PLAYING",
+    "STILL_SLOT",
+    "STILL_WAITS",
     "Control",
     "Fall",
     "Rise",
+    "Still",
     "control_at_fall",
     "ends",
     "falls",
     "fell_anyway",
     "rose_anyway",
+    "still_screen",
 ]

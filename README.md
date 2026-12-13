@@ -329,7 +329,19 @@ can ignore every button for a few seconds), remembers it for that game, and pres
 listening again. If no button works after three tries, training stops and the
 Learning panel says so: get the game going yourself, or pin a spot inside it,
 then press Start again. It checks again after a go that ended stuck or
-with the game starting over. The Discovery panel's summary says
+with the game starting over.
+Inside a go, when nothing the AI watches has changed for a while, it used to
+take the screen for dead and press that button at once. Early on it watches so
+little that this happens in the middle of play, and in most games Start
+pauses. So it asks the game first (T-1164): if its buttons still do something
+there and the press would take that away, nothing is pressed and the go plays
+on ("it takes the controls away, as a pause does" in the log). If its buttons
+do nothing, it lets the game run a few seconds off the record with nothing
+held: a game that is only taking its time, as over a lost life, listens again
+by itself, and then too nothing is pressed ("left alone they work again").
+With no such button known, a go whose game still listens, or will again by
+itself, is no longer ended as stuck. A screen that stays dead is woken exactly
+as before. The Discovery panel's summary says
 what it found ("Start gets the game going."). To practise one part of a game,
 play to it yourself and press "Pin this spot" first. Each time it checks
 whether the game listens, it also notes which values change while nobody

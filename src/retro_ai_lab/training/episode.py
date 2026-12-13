@@ -50,7 +50,14 @@ from retro_ai_lab.services.rewards import (
 )
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
-from retro_ai_lab.training.earned import CONTROL_BEFORE, control_at_fall, fell_anyway, rose_anyway
+from retro_ai_lab.training.earned import (
+    CONTROL_BEFORE,
+    STILL_WAITS,
+    control_at_fall,
+    fell_anyway,
+    rose_anyway,
+    still_screen,
+)
 from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
@@ -873,6 +880,7 @@ class EpisodeRunner:
         holding: Holding | None = None,
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
+        ask_still: bool = False,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -896,6 +904,8 @@ class EpisodeRunner:
             raise ConfigurationError("holding must be a Holding (or None).")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
+        if not isinstance(ask_still, bool):
+            raise ConfigurationError("ask_still must be true or false.")
         if not isinstance(look_ahead, bool):
             raise ConfigurationError("look_ahead must be true or false.")
         if route is not None and not isinstance(route, Route):
@@ -1039,6 +1049,16 @@ class EpisodeRunner:
         self._keeps = 0  # such searches made by this runner: each makes tries of its own
         self._keeping = False  # the way being played is one such a search found
         self._start_listens = False  # the game listens where the goes start (T-1100)
+        # A screen that stands still is asked about before it is taken for dead
+        # (T-1164): the step the standstill asked about began at, how long it must
+        # have lasted before it is asked about again, how often the game answered
+        # that it plays on, and what this go's log has said of it.
+        self._ask_still = ask_still
+        self._still_began = -1
+        self._still_next = 0
+        self._still_asks = 0
+        self._played_on_still = 0  # standstills of this go the game said were play
+        self._still_told: set[str] = set()
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
@@ -1394,6 +1414,17 @@ class EpisodeRunner:
         return tuple(order)
 
     @property
+    def ask_still(self) -> bool:
+        """Whether a screen that stands still is asked about before the wake button is
+        pressed or the go ends stuck (T-1164)."""
+        return self._ask_still
+
+    @property
+    def played_on_still(self) -> int:
+        """Standstills of this go the game said were play and no dead screen (T-1164)."""
+        return self._played_on_still
+
+    @property
     def unsticks(self) -> int:
         """Times Start was pressed because nothing was changing (a game-over screen)."""
         return self._unsticks
@@ -1470,6 +1501,9 @@ class EpisodeRunner:
         self._played_on = frozenset()
         self._from_start = False
         self._still_said = False
+        self._still_began, self._still_next, self._still_asks = -1, 0, 0
+        self._played_on_still = 0
+        self._still_told = set()
         self._put_back_said = False
         if self._moments is not None:
             self._moments.forget()  # a new go is a new story
@@ -1715,6 +1749,12 @@ class EpisodeRunner:
             if not self._seek(stood=True):
                 return False
             stuck = not self._forced
+        if stuck and not self._dead_screen():
+            # The game was asked (T-1164): it plays on where the AI sees nothing
+            # change, and a wake press would only take the controls away.
+            if self._ended_by is not None:
+                return False
+            stuck = False
         if stuck:
             names = frozenset(n for n in self._unstick_buttons if n in self._buttons)
             if not names:
@@ -1886,6 +1926,143 @@ class EpisodeRunner:
         elif not self._ask_rises(rose):
             return False
         return True
+
+    def _dead_screen(self) -> bool:
+        """Nothing the AI sees has changed for long enough to press the wake button or
+        end the go stuck: is the screen dead (T-1164)? True where nobody asks, as
+        before. False where the game says it plays on, and also where the link dropped
+        while it was asked (the go has ended "disconnected" then).
+
+        The AI sees what it believes in, and early on that is little: the game can
+        play on while nothing it sees changes. On Boss's PC the wake button, Start,
+        was pressed in the middle of play, where it pauses, and through the seconds a
+        game takes over a lost life; goes of games with no wake button ended stuck
+        in a race still on, or in the pause after a death. So the game is asked
+        (:func:`still_screen`). Where its buttons change something and there is no
+        wake press to make, the go plays on; where there is one it is tried off the
+        record, and played only if the game still listens after it. Where its buttons
+        change nothing, the game is let run with nothing held: if they work again by
+        themselves the go waits for that, and only a screen that stays deaf is dead.
+        (A go with no wake button in which nothing has changed since its first step
+        ends stuck as before: T-1100 asks about the start.)
+
+        A standstill is asked about once, and again each further ``unstick_after``
+        steps it lasts (not before the buttons are due back, where the game said when):
+        the tried press is given longer each time (``STILL_WAITS``) so that a press
+        that takes a while is told from a pause, and past the last wait it is not
+        tried again.
+        """
+        if not self._ask_still or self._unstick_after is None:
+            return True
+        press = tuple(sorted(n for n in self._unstick_buttons if n in self._buttons))
+        if not press and self._same_state >= self._steps:
+            # Nothing has changed since the go's first step and there is nothing to
+            # press: the go ends stuck, and whether the start listens is asked from
+            # the start itself, where it also settles what the goes after do (T-1100).
+            return True
+        began = self._steps - self._same_state
+        if began != self._still_began:
+            self._still_began, self._still_next, self._still_asks = began, 0, 0
+        if self._same_state < self._still_next:
+            return False  # asked a little while ago, and it plays on
+        space = self._agent.space
+        tried = press if self._still_asks < len(STILL_WAITS) else ()
+        wait = STILL_WAITS[min(self._still_asks, len(STILL_WAITS) - 1)]
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                still = still_screen(
+                    self._connection,
+                    buttons=control_buttons(space),
+                    press=tried,
+                    frames_per_step=self._frames_per_step,
+                    wait=wait,
+                )
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        if still.dead or (still.listens and tried and not still.pauses):
+            # A dead screen, or a press the game goes on listening after (a menu it
+            # gets going, or a button that does nothing here): as before.
+            self._tell_still(
+                "pressed" if still.listens else "dead",
+                logging.DEBUG,
+                "Nothing the AI sees has changed for %d steps. Asked, the game %s: %s.",
+                self._same_state,
+                "still listens, and still does after the wake press"
+                if still.listens
+                else f"does not listen to its buttons, nor {STILL_WAITS[-1]} frames on, left alone",
+                "the press is played" if press else "the go ends stuck",
+            )
+            return True
+        if self._still_next == 0:
+            self._played_on_still += 1
+        self._still_next = self._same_state + self._unstick_after
+        used_to = (
+            f"which used to mean a dead screen and a press of {' and '.join(press)}"
+            if press
+            else "which used to end the go as stuck"
+        )
+        if still.comes_back:
+            assert still.back is not None
+            # Not asked again before the buttons are due back.
+            due = -(-still.back // self._frames_per_step)
+            self._still_next = self._same_state + max(self._unstick_after, due)
+            self._tell_still(
+                "back",
+                logging.INFO,
+                "Nothing the AI sees has changed for %d steps, %s. The AI asked the game "
+                "first: its buttons do nothing here now, and left alone they work again "
+                "within %d frames (the game is taking its time, as over a lost life). So "
+                "%s and the go plays on.",
+                self._same_state,
+                used_to,
+                still.back,
+                "nothing is pressed" if press else "the go is not stuck",
+            )
+            return False
+        self._still_asks += 1
+        if press and still.pauses:
+            self._tell_still(
+                "pauses",
+                logging.INFO,
+                "Nothing the AI sees has changed for %d steps, %s. The AI asked the game "
+                "first: its buttons still change things here, and after that press they no "
+                "longer do (it takes the controls away, as a pause does). So nothing is "
+                "pressed and the go plays on.",
+                self._same_state,
+                used_to,
+            )
+        elif press:
+            self._tell_still(
+                "waited",
+                logging.INFO,
+                "Nothing the AI sees has changed for %d steps, and pressing %s took the "
+                "controls away for as long as the AI has waited for them (%d frames, more "
+                "each time it asks). It is not pressed again while this lasts: the game "
+                "still listens to its buttons, and the go plays on.",
+                self._same_state,
+                " and ".join(press),
+                STILL_WAITS[-1],
+            )
+        else:
+            self._tell_still(
+                "plays",
+                logging.INFO,
+                "Nothing the AI sees has changed for %d steps, %s. The AI asked the game "
+                "first: its buttons still change things here, so the go is not stuck and "
+                "plays on.",
+                self._same_state,
+                used_to,
+            )
+        return False
+
+    def _tell_still(self, what: str, level: int, message: str, *args: object) -> None:
+        """Say what a still screen turned out to be: once a go at ``level``, and at
+        DEBUG after that (T-1164)."""
+        log.log(level if what not in self._still_told else logging.DEBUG, message, *args)
+        self._still_told.add(what)
 
     def _doubt_way(self, from_route: bool) -> None:
         """A life went on the step just played: where it was a step of the way the AI
