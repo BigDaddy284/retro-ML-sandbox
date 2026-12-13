@@ -282,6 +282,14 @@ class EpisodeSignals:
         # values read are its guesses, and those that fell by more than one in this go.
         self._own_lives = False
         self._life_jumped: set[str] = set()
+        # A guess of the AI's own tells the game over only where the game shows a
+        # dead screen (T-1165): the guesses one has been shown since they last fell by
+        # one, the signs waiting for the game to be asked, and whether it can be.
+        # (The dead screens need no clearing between goes: a sign is only read
+        # after a fall by one in the go, and that forgets them.)
+        self._life_dead: set[str] = set()
+        self._life_sign: dict[str, _Sign] = {}
+        self._ask_first = False
         self._overs = 0  # of the restarts since the last take, those such a count told
         self._over = False
         bus.subscribe(RewardEarned, self._on_reward)
@@ -382,6 +390,7 @@ class EpisodeSignals:
         self._life_fell = set()
         self._life_out = set()
         self._life_jumped = set()
+        self._life_sign = {}
         self._overs = 0
         self._over = False
         self._listening = True
@@ -443,6 +452,7 @@ class EpisodeSignals:
         self._life_fell = set()
         self._life_out = set()
         self._life_jumped = set()
+        self._life_sign = {}
         return out
 
     def take_guess_falls(self) -> tuple[str, ...]:
@@ -652,6 +662,17 @@ class EpisodeSignals:
         Any other change of more than one says this value is no plain count of lives
         (health that is filled up, a number that is something else), and it is not
         read again in this go.
+
+        On a guess of the AI's own, where the game can be asked (:meth:`ask_first`),
+        either sign is put to the game first (T-1165). A counter that runs down by one
+        to nought and starts again from its top does all of the above, and is no lives:
+        on Boss's PC every go ended "by game over" that was looked at (seven, in four
+        games of nine) was still in play, on such a value. A game that is over shows
+        a dead screen: before it sets the count anew, or after the count has left
+        nought. So the sign counts at once only where one has been shown since the
+        count last fell by one (:meth:`dead_screen`); else it waits (:attr:`waiting`)
+        for the runner to ask the game whether this is one, and is settled by the
+        answer (:meth:`settle`).
         """
         began = self._life_began.setdefault(value, before)
         if value in self._life_out:
@@ -660,26 +681,82 @@ class EpisodeSignals:
         if abs(step) == 1:
             if step < 0:
                 self._life_fell.add(value)
+                self._life_dead.discard(value)
             return
         below = before == 0 and after > began
         anew = after == began
         if value not in self._life_fell or not (below or anew):
             self._life_out.add(value)
             return
+        how = (
+            "it fell below nought, so every life is lost"
+            if below
+            else "it was set back to what it was when the go began"
+        )
+        why = f"{self._lives[value]} went from {before} to {after}: {how} (frame {frame})"
+        sign = _Sign(value, why, life=below and not counted, restarted=restarted)
+        if self._ask_first and self._own_lives and value not in self._life_dead:
+            self._life_sign[value] = sign
+            return
+        self._count_over(sign)
+
+    def _count_over(self, sign: _Sign) -> None:
         self._resets += 1
         self._overs += 1
-        if below and not counted:
+        if sign.life:
             self._setbacks += 1
-        if not restarted:  # (the detector's own reason stands where it gave one)
-            how = (
-                "it fell below nought, so every life is lost"
-                if below
-                else "it was set back to what it was when the go began"
-            )
-            self._last_reset = (
-                f"{self._lives[value]} went from {before} to {after}: {how} (frame {frame})"
-            )
+        if not sign.restarted:  # (the detector's own reason stands where it gave one)
+            self._last_reset = sign.why
             self._last_reset_ids = ()
+
+    def ask_first(self, ask: bool) -> None:
+        """Whether a sign of the game being over on a guess of the AI's own waits for
+        the game to be asked (T-1165): the runner says so where it can ask."""
+        self._ask_first = ask
+
+    @property
+    def waiting(self) -> bool:
+        """A sign of the game being over waits for the game to be asked (T-1165)."""
+        return bool(self._life_sign)
+
+    def dead_screen(self) -> None:
+        """The game shows a dead screen: nothing changes, and the wake button is
+        pressed or the go ends stuck (T-1165). Every life count read has had one from
+        here until it next falls by one: a sign on it then is the game over at once."""
+        self._life_dead.update(self._lives)
+
+    def settle(self, dead: bool) -> None:
+        """The game was asked about the signs waiting (T-1165). ``dead``: its buttons
+        do nothing and do not come back, a dead screen, so the game is over and each
+        sign counts as it would have. Else the game plays on: the value is a counter
+        going round and no lives, and is read for the game being over no more in
+        this go."""
+        signs = [self._life_sign[value] for value in sorted(self._life_sign)]
+        self._life_sign = {}
+        for sign in signs:
+            if dead:
+                self._count_over(sign)
+                continue
+            self._life_out.add(sign.value)
+            log.info(
+                "%s, which a count of lives does when the game is over, and so does a "
+                "counter that runs down and starts again. It is the AI's own guess, so the "
+                "AI asked the game first: this is no dead screen, the game plays on. So the "
+                "game is not over, and that value is not read for it again in this go.",
+                sign.why.split(":")[0],
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _Sign:
+    """A sign of the game being over on a life count (T-1165): the value, the reason
+    the restart is given, whether the last life is counted with it, and whether the
+    detector told a restart of its own in the same update."""
+
+    value: str
+    why: str
+    life: bool
+    restarted: bool
 
 
 @dataclass(slots=True)
@@ -1154,6 +1231,7 @@ class EpisodeRunner:
         self._last_reward = 0.0
         self._bus = bus
         self._signals = EpisodeSignals(bus)
+        self._signals.ask_first(ask_still)  # a sign of the game over is asked about (T-1165)
         self._buttons: dict[str, Button] = {}
         self._state: State | None = None
         self._steps = 0
@@ -1756,6 +1834,8 @@ class EpisodeRunner:
                 return False
             stuck = False
         if stuck:
+            # A dead screen: a life count set anew after it tells the game over (T-1165).
+            self._signals.dead_screen()
             names = frozenset(n for n in self._unstick_buttons if n in self._buttons)
             if not names:
                 self._ended_by = "stuck"
@@ -1810,6 +1890,7 @@ class EpisodeRunner:
                 self._unsticks += 1
                 self._same_state = 0
                 self._woke = True
+                self._signals.dead_screen()  # it was one when the way was made (T-1165)
             else:
                 # A button the game wants pressed again and again is let go on every
                 # other step of a move held on (T-1110).
@@ -1839,6 +1920,8 @@ class EpisodeRunner:
         except EmulatorError:
             self._ended_by = "disconnected"
             self._signals.stop()
+            return False
+        if self._signals.waiting and not self._ask_over():
             return False
         if self._moments is not None:
             self._moments.did(action)  # an unstick press is a hole: it forgets them
@@ -2057,6 +2140,25 @@ class EpisodeRunner:
                 used_to,
             )
         return False
+
+    def _ask_over(self) -> bool:
+        """A life count guess of the AI's own did what a count does when the game is
+        over (T-1165): ask the game whether this is a dead screen, and settle the sign
+        by the answer. False where the link dropped (the go has ended)."""
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                still = still_screen(
+                    self._connection,
+                    buttons=control_buttons(self._agent.space),
+                    frames_per_step=self._frames_per_step,
+                )
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        self._signals.settle(still.dead)
+        return True
 
     def _tell_still(self, what: str, level: int, message: str, *args: object) -> None:
         """Say what a still screen turned out to be: once a go at ``level``, and at
