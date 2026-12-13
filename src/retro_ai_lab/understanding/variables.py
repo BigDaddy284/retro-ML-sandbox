@@ -27,7 +27,7 @@ pre-built game profiles):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from retro_ai_lab.core import ConfigurationError
@@ -668,6 +668,19 @@ def digit_candidates(tracker: ChangeTracker) -> tuple[Candidate, ...]:
     return tuple(found.values())
 
 
+def _give_way(knowledge: Knowledge, over: Sequence[Variable]) -> None:
+    """Take ``over`` out of the knowledge, with the links to them no person had a say
+    in: guesses that were a part of a number the AI now reads whole."""
+    ids = {v.id for v in over}
+    for rel in knowledge.relationships():
+        if rel.confirmed or rel.rejected:
+            continue
+        if any(key.split(":", 1)[-1] in ids for key in (rel.cause, rel.effect)):
+            knowledge.remove_relationship(rel.id)
+    for v in over:
+        knowledge.remove(v.id)
+
+
 def adopt_digit_scores(
     knowledge: Knowledge, candidates: tuple[Candidate, ...], keep: frozenset[str] = frozenset()
 ) -> tuple[tuple[Variable, ...], tuple[Variable, ...]]:
@@ -696,14 +709,7 @@ def adopt_digit_scores(
         ]
         if any(v.confirmed or v.rejected or v.name or v.id in keep for v in over):
             continue
-        ids = {v.id for v in over}
-        for rel in knowledge.relationships():
-            if rel.confirmed or rel.rejected:
-                continue
-            if any(key.split(":", 1)[-1] in ids for key in (rel.cause, rel.effect)):
-                knowledge.remove_relationship(rel.id)
-        for v in over:
-            knowledge.remove(v.id)
+        _give_way(knowledge, over)
         dropped.extend(over)
         added.append(
             knowledge.propose(
@@ -748,7 +754,9 @@ HELD_KINDS = frozenset({"told", "restarts"})
 
 
 def rethink_candidates(
-    knowledge: Knowledge, candidates: tuple[Candidate, ...]
+    knowledge: Knowledge,
+    candidates: tuple[Candidate, ...],
+    keep: frozenset[str] = frozenset(),
 ) -> tuple[Variable, ...]:
     """Change the AI's mind about its own guesses whose statistics now say another kind.
 
@@ -779,7 +787,19 @@ def rethink_candidates(
     now judges alone takes the one-byte verdict (T-1131): on Airstriker such
     guesses, found early as "only goes up", had since gone down as often as up,
     and the stale verdicts kept their seats and were paid as the score.
-    Returns the variables whose kind changed.
+
+    A score guess of one byte whose byte above now takes what it carries takes the
+    two-byte verdict (T-1163): on Airstriker the score row's guess was the low byte
+    of the game's score, 20 points a kill took it round after twelve kills, and a
+    rise pays only past the go's best, so every go paid twelve rises and no more.
+    It grows at the first review that judges the two bytes one number, without the
+    wait for its changes to double: the way back (T-1131) still waits, which bounds
+    a byte on the edge of the rule. Its id is kept, so the rows and seats that
+    follow it still do. A one-byte guess of the AI's own on the byte above gives way
+    with its unconfirmed links, as a digit of a run of digits does (T-1136); where a
+    person had a say in a guess there (confirmed, named, rejected by them, or in
+    ``keep``: one a reward watches), or a wider number starts there, nothing grows.
+    Returns the variables whose kind or width changed.
     """
     at: dict[tuple[str, int, Encoding], Variable] = {
         (v.region, v.offset, v.encoding): v for v in knowledge
@@ -787,14 +807,25 @@ def rethink_candidates(
     changed: list[Variable] = []
     for c in candidates:
         v = at.get((c.region, c.offset, c.encoding))
+        above: list[Variable] | None = None  # set where a one-byte score grows (T-1163)
         if v is None and c.encoding is Encoding.U8:
             # A score of two bytes whose low byte is judged alone now (T-1131).
             v = at.get((c.region, c.offset, Encoding.U16LE))
             if v is None or v.kind is not VariableKind.SCORE:
                 continue
-        if v is None or c.changes < 2 * v.judged or not _rethinkable(v):
+        elif v is None and c.encoding is Encoding.U16LE:
+            # A score of one byte whose byte above now takes what it carries (T-1163).
+            v = at.get((c.region, c.offset, Encoding.U8))
+            if v is None or v.kind is not VariableKind.SCORE or not _rethinkable(v):
+                continue
+            above = _above(knowledge, v, keep)
+            if above is None:
+                continue
+        if v is None or not _rethinkable(v):
             continue
-        if v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
+        if above is None and c.changes < 2 * v.judged:
+            continue
+        if above is None and v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
             continue  # the same verdict for the same reasons: nothing to rethink
         if (
             v.kind is VariableKind.LIVES
@@ -806,8 +837,30 @@ def rethink_candidates(
             # (T-1101): the classifier wants a life count mostly down, and a good
             # player's is not. It stays what it was found as.
             continue
+        if above:
+            _give_way(knowledge, above)
+            for gone in above:
+                at.pop((gone.region, gone.offset, gone.encoding), None)
         changed.append(_take(knowledge, v, c))
     return tuple(changed)
+
+
+def _above(knowledge: Knowledge, v: Variable, keep: frozenset[str]) -> list[Variable] | None:
+    """The guesses on the byte above the one-byte guess ``v`` that give way when it
+    grows into two bytes (T-1163): one-byte guesses of the AI's own. None where one
+    there stands: a person had a say in it, a reward watches it (``keep``), or it is
+    a wider number of its own."""
+    high = v.offset + 1
+    over = [
+        o
+        for o in knowledge
+        if o.id != v.id and o.region == v.region and o.offset <= high < o.offset + o.width
+    ]
+    for o in over:
+        mine = not (o.confirmed or o.name or o.id in keep or (o.rejected and not rejected_by_ai(o)))
+        if not mine or o.width != 1:
+            return None
+    return over
 
 
 def _take(knowledge: Knowledge, v: Variable, c: Candidate) -> Variable:

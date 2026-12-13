@@ -16,6 +16,7 @@ from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum
+from typing import TypeVar
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.digits import ROUND, in_a_run
@@ -184,10 +185,31 @@ def _cycles(var: Variable) -> bool:
 # Where a value is held and how it is read (T-1021): what was seen of a value is kept
 # by this and not by its id, which the next guess takes over when a guess is removed.
 _Place = tuple[str, int, Encoding, int]
+_T = TypeVar("_T")
 
 
 def _place(var: Variable) -> _Place:
     return (var.region, var.offset, var.encoding, var.length)
+
+
+def _carry(kept: dict[_Place, _T], old: _Place, new: _Place) -> None:
+    """What was kept by the place ``old`` is kept by ``new`` from now on."""
+    if old in kept:
+        kept[new] = kept.pop(old)
+
+
+def _grew(old: Variable, new: Variable) -> bool:
+    """``new`` is the guess ``old`` read with the byte above it: a score of one byte
+    that grew into two (T-1163), the same guess of the same kind at the same place.
+    Not where a person said how the value is read: that is another value (T-1021)."""
+    return (
+        old.id == new.id
+        and not new.confirmed
+        and old.kind is new.kind
+        and (old.region, old.offset) == (new.region, new.offset)
+        and old.encoding is Encoding.U8
+        and new.encoding is Encoding.U16LE
+    )
 
 
 # The kinds whose start is the lowest, and the highest, they have been seen at (T-1022).
@@ -376,6 +398,8 @@ class EventDetector:
             except ConfigurationError:
                 continue  # snapshot does not cover this variable
             watch = self._watches.get(var.id)
+            if watch is not None and watch.variable != var and _grew(watch.variable, var):
+                self._keep_watch(watch, var)  # the same number, read whole (T-1163)
             if watch is None or watch.variable != var:
                 if watch is not None and watch.moved:
                     self._moved -= 1
@@ -405,6 +429,13 @@ class EventDetector:
             except ConfigurationError:
                 continue  # snapshot does not cover this variable
             watch = self._watches.get(var.id)
+            if watch is not None and watch.variable != var and _grew(watch.variable, var):
+                # A score of one byte now read with the byte above it (T-1163): the
+                # same number. Its watch is kept, and this look, the first to read it
+                # whole, is judged no more than the first look of a new watch is.
+                self._keep_watch(watch, var)
+                watch.last = value
+                continue
             if watch is None or watch.variable != var:
                 # New (or changed) variable: start watching, no event yet.
                 if watch is not None and watch.moved:
@@ -493,6 +524,27 @@ class EventDetector:
                     self._said.add(place)
                     self._home_goers.append(watch.variable.id)
         return tuple(events)
+
+    def _keep_watch(self, watch: _Watch, var: Variable) -> None:
+        """``watch`` follows ``var`` from now on: the guess it watched, grown into two
+        bytes (T-1163). Where the watch began, whether it ever moved and its usual
+        gain stay as they were. T-1131 left growing out because a watch made anew in
+        mid-play took the score there for the score's start, and on the practice
+        hopper every level's end then read as the game starting over. What was seen
+        of the value is kept by place, and the place is read another way now: it all
+        moves with it, so the rises the score row asks for are not counted afresh.
+        A run of rises is not carried: this look counts none."""
+        old, new = _place(watch.variable), _place(var)
+        watch.variable = var
+        _carry(self._homes, old, new)
+        _carry(self._rises, old, new)
+        for count in (self._low, self._high, self._falls, self._odd_rises):
+            _carry(count, old, new)
+        for places in (self._said, self._counts_down):
+            if old in places:
+                places.discard(old)
+                places.add(new)
+        self._rose_last.pop(old, None)
 
     def _times_home(self, watch: _Watch) -> int:
         """How often this value has come to its watch's first value in mid-play."""
