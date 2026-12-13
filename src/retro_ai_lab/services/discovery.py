@@ -1405,7 +1405,9 @@ class DiscoveryService:
             with app_work.timed("review: guesses"):
                 candidates = find_candidates(tracker, stats=stats)
                 added = propose_candidates(k, candidates)
-                rethought = list(rethink_candidates(k, candidates))
+                widths = {v.id: v.width for v in k.by_kind(VariableKind.SCORE)}
+                rethought = list(rethink_candidates(k, candidates, frozenset(self._asked)))
+                grown = [v for v in rethought if v.width > widths.get(v.id, v.width)]
             with app_work.timed("review: digits"):
                 # A score held one decimal digit a byte (T-1136): the runs of digits are
                 # read from the next look on, and one that behaves like a score is taken.
@@ -1422,6 +1424,13 @@ class DiscoveryService:
                     f" Its digits were guesses of their own and give way: {_names(list(gave_way))}."
                     if gave_way
                     else "",
+                )
+            if grown:
+                # A score of one byte whose byte above takes what it carries (T-1163).
+                log.info(
+                    "The AI now reads %s as one number of two bytes: the byte above takes "
+                    "what it carries.",
+                    _names(grown),
                 )
             if rethought:
                 log.info(

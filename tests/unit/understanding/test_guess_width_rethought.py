@@ -93,15 +93,23 @@ PROGRESS = (
 )
 
 
-def test_a_one_byte_guess_judged_as_a_pairs_low_byte_does_not_grow() -> None:
-    """Growing a guess makes its watch anew in mid-play, where a score's start is not
-    known (a later task): the score byte alone still pays every rise but a roll-over."""
+def test_a_one_byte_score_judged_as_a_pairs_low_byte_grows() -> None:
+    """The later task this test waited for (T-1163): the score byte alone paid every
+    rise but a roll-over and none after it. The guess grows, the AI's guess on the byte
+    above gives way, and the event detector keeps the watch (the tests of T-1163)."""
     k = Knowledge("g")
     low = k.propose("ram", 6, kind=VariableKind.SCORE, evidence=(*ROUND, PLAYED), judged=10)
-    high = k.propose("ram", 7, kind=VariableKind.PROGRESS, evidence=PROGRESS, judged=3)
-    before = (k.get(low.id), k.get(high.id))
+    k.propose("ram", 7, kind=VariableKind.PROGRESS, evidence=PROGRESS, judged=3)
+    (changed,) = rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 99),))
+    assert changed.id == low.id and changed.encoding is Encoding.U16LE
+    assert k.at("ram", 7) is None
+
+
+def test_a_one_byte_guess_that_is_no_score_does_not_grow() -> None:
+    k = Knowledge("g")
+    low = k.propose("ram", 6, kind=VariableKind.PROGRESS, evidence=PROGRESS, judged=3)
     assert rethink_candidates(k, (pair(6, VariableKind.SCORE, (*ROUND, PAIR), 99),)) == ()
-    assert (k.get(low.id), k.get(high.id)) == before
+    assert k.get(low.id) == low
 
 
 # ------------------------------------------------------------ criterion 3
