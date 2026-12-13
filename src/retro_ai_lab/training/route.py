@@ -58,6 +58,17 @@ doubles the lead, three times at most: the AI's own play starts from further
 back each time, and arrives at the place differently. A place is told by how
 many steps in it lies, which is all the route knows of it: that holds while
 the go arrives by the way it remembers.
+
+A way the AI no longer plays to its end is not held against it for ever (T-1167).
+A go that leaves the way before its end (it saw a life going and went back into
+it) is measured against what the way was remembered for, and no go that plays
+all of it comes to put that figure right. Where nothing differs from go to go
+that never ends: on one game twelve goes running began with the same 299 steps,
+left them at the same step and were paid the same, less than the way's old
+figure. So the route notes where such a go left the way, how long its story was
+and the most it was paid, and when the next go ends the same the steps of the way
+it does not play are dropped. What is left is paid what this go was paid for it,
+and the story is measured against that.
 """
 
 from __future__ import annotations
@@ -169,6 +180,12 @@ class Route:
         # story: the go after came at the place from its first step (T-1127). Not
         # written down.
         self._bare: list[int] = []
+        # Where the last go left the way it began with, how long its story was and
+        # the most it was paid, if it left it and did no better (T-1167). Not written
+        # down.
+        self._left: tuple[int, int, float] | None = None
+        self._unplayed = 0
+        self._over = True  # no go is being played: end() has nothing to note
 
     # ------------------------------------------------------------ what is remembered
 
@@ -208,6 +225,13 @@ class Route:
         """How many steps the way lost when the last go ended, because played again
         they were paid nothing more (T-1026). 0 from the next go's beginning."""
         return self._shortened
+
+    @property
+    def unplayed(self) -> int:
+        """How many steps the way lost when the last go ended, because two goes running
+        left it at the same step for the same result and never played them (T-1167).
+        0 from the next go's beginning."""
+        return self._unplayed
 
     @property
     def start(self) -> Hashable | None:
@@ -268,6 +292,8 @@ class Route:
         self._live = False
         self._playing = 0  # and with it what the go noted of the way it began with
         self._shortened = 0
+        self._left = None
+        self._unplayed = 0
         self._start = other._start
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
@@ -300,6 +326,8 @@ class Route:
         self._again_by.clear()
         self._on_way = True
         self._shortened = 0
+        self._unplayed = 0
+        self._over = False
         if start is None:
             return ()
         if start != self._start:
@@ -521,26 +549,78 @@ class Route:
 
         Before that, a way this go played whole and was paid less for than it was
         remembered for is made again from this go (T-1026, :meth:`_paid_now`).
+
+        A go that left the way before its end and did no better is noted, and the
+        second such go running that ends the same drops the steps of the way it does
+        not play (T-1167, :meth:`_left_twice`): its story is then measured against
+        what is left.
         """
         story, paid = self._story, self._story_paid
         self._live = False
         again, again_by = self._again, self._again_by
         self._again, self._again_by = [], []  # a second end() has nothing to go by
+        first, self._over = not self._over, True
         self._paid_now(again, again_by)
         if not paid or self._start is None:
+            if first:
+                self._left = None
             return False
         best = max(paid)
         upto = paid.index(best) + 1
-        had = len(self._moves)
-        if had and story[:had] == self._moves:
-            if upto <= had or best <= paid[had - 1]:
-                return False
-        elif best <= self.paid:
+        better = self._better(best, upto)
+        if first and not better and self._left_twice(best):
+            better = self._better(best, upto)
+        elif first and better:
+            self._left = None
+        if not better:
             return False
         self._moves = story[:upto]
         self._paid = paid[:upto]
         self._by = self._story_by[:upto]
         self._shortened = 0  # whatever was dropped above, this is another way
+        return True
+
+    def _better(self, best: float, upto: int) -> bool:
+        """Whether the story, paid ``best`` at most and that after ``upto`` steps, is
+        to be the way in place of the one remembered."""
+        had = len(self._moves)
+        if had and self._story[:had] == self._moves:
+            return upto > had and best > self._story_paid[had - 1]
+        return best > self.paid
+
+    def _left_twice(self, best: float) -> bool:
+        """The go is over and did no better than the way; ``best`` is the most its
+        story was paid. Where it began with the whole way and left it before its end,
+        that is noted: the step it left at, how long its story was, and ``best``. When
+        the go before was noted with the same three, nothing differs from go to go
+        and the steps of the way after that one are never played: they are dropped,
+        the steps kept take this go's figures and end where those pay the most (no
+        way with nothing above zero), and the answer is True (T-1167).
+
+        A go that played the whole way, one whose way was cut in it (for a lost life,
+        for a reward row gone) or made again (T-1026), and one that differs from the
+        go before in any of the three is no second of a pair. Nor is the first go
+        after a better one, or after one of which no story was left: those drop the
+        note, and so every way that is not this one has.
+        """
+        had = len(self._moves)
+        at = 0
+        while at < min(had, len(self._story)) and self._story[at] == self._moves[at]:
+            at += 1
+        if not had or had != self._playing or at == had:
+            self._left = None
+            return False
+        left = (at, len(self._story), best)
+        if left != self._left:
+            self._left = left
+            return False
+        self._left = None
+        most = max(self._story_paid[:at], default=0.0)
+        keep = self._story_paid.index(most) + 1 if most > 0 else 0
+        self._unplayed = had - keep
+        self._moves = self._moves[:keep]
+        self._paid = self._story_paid[:keep]
+        self._by = self._story_by[:keep]
         return True
 
     def _paid_now(self, again: list[float], again_by: list[Parts]) -> None:

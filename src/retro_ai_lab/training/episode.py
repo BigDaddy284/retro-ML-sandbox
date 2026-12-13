@@ -4096,7 +4096,20 @@ class EpisodeRunner:
         if self._route is not None:
             self._rows_gone()
             had, worth = len(self._route.moves), self._route.paid
-            if self._route.end():
+            better = self._route.end()
+            if self._route.unplayed:
+                # The same go over and over, held against a figure none plays for
+                # any more (T-1167).
+                log.info(
+                    "Two goes running the AI left the way it remembers at the same step "
+                    "and ended the same, paid less than the %.1f points the way was "
+                    "remembered for. The %d step%s of it that it no longer plays are "
+                    "dropped, and the way is held to what it is paid now.",
+                    worth,
+                    self._route.unplayed,
+                    "" if self._route.unplayed == 1 else "s",
+                )
+            if better:
                 log.info(
                     "The AI did better than the way it remembered: it now remembers %d steps "
                     "from the start, and its next go begins by playing them again.",

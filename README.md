@@ -766,7 +766,13 @@ less than it was remembered for, the AI takes the new figures, and keeps
 the way only up to the step at which it was paid the most this time. A way
 that is paid nothing any more is forgotten. Otherwise no later go could
 ever be paid as much as the old figure, and every go would begin with a
-way that leads nowhere. The AI also keeps, for every step of the way,
+way that leads nowhere. The same holds for a way the AI no longer follows
+to its end (T-1167): when two goes running begin with it, leave it at the
+same step (to get past a danger, say) and end the same without doing
+better, the steps they did not play are dropped and the rest is paid what
+it was paid this time ("Two goes running the AI left the way it remembers
+at the same step" in the log). Before, such goes were held against the old
+figure for ever, and every go was the same go. The AI also keeps, for every step of the way,
 which of the rewards paid for it. So when a reward goes for good (the AI
 drops the guess it went by), the points it had paid are taken out of the
 way at once, to the point, and nothing has to be played again to find out:
