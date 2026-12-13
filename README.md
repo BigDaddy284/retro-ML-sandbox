@@ -341,7 +341,14 @@ held: a game that is only taking its time, as over a lost life, listens again
 by itself, and then too nothing is pressed ("left alone they work again").
 With no such button known, a go whose game still listens, or will again by
 itself, is no longer ended as stuck. A screen that stays dead is woken exactly
-as before. The Discovery panel's summary says
+as before.
+
+The same question guards "game over" (T-1165). The AI calls the game over when
+a value it has guessed to be your lives runs out and is set anew; a counter that
+runs down and starts again looks the same. So before a go ends on one of its own
+guesses, it asks the game whether the screen is really dead. If the game still
+plays, the go goes on and the log says so ("this is no dead screen, the game
+plays on"). A lives value you named yourself is trusted as before. The Discovery panel's summary says
 what it found ("Start gets the game going."). To practise one part of a game,
 play to it yourself and press "Pin this spot" first. Each time it checks
 whether the game listens, it also notes which values change while nobody
