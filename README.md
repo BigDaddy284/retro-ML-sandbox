@@ -348,7 +348,13 @@ a value it has guessed to be your lives runs out and is set anew; a counter that
 runs down and starts again looks the same. So before a go ends on one of its own
 guesses, it asks the game whether the screen is really dead. If the game still
 plays, the go goes on and the log says so ("this is no dead screen, the game
-plays on"). A lives value you named yourself is trusted as before. The Discovery panel's summary says
+plays on"). A lives value you named yourself is trusted as before.
+
+And where the game is plainly being played, that button is not pressed at all
+(T-1166). The AI notes what the pad moves where each go begins; if the pad moves
+the same things when the screen seems to have stopped, the game is in play ("the
+game answers as it does in play" in the log). On a menu, where the pad moves a
+cursor instead, the button is pressed as before. The Discovery panel's summary says
 what it found ("Start gets the game going."). To practise one part of a game,
 play to it yourself and press "Pin this spot" first. Each time it checks
 whether the game listens, it also notes which values change while nobody

@@ -68,6 +68,9 @@ class InputProbe:
     matters: bool  # holding the buttons changed where memory ended up
     self_moving: frozenset[tuple[str, int]]  # bytes that changed holding nothing, and
     # ended up the same whatever was held: a timer, an enemy, a demo; not a score
+    # The bytes that ended up different for the buttons being held (T-1166): what
+    # the buttons move here. Empty where they do not matter.
+    driven: frozenset[tuple[str, int]] = frozenset()
 
 
 def inputs_matter(
@@ -128,7 +131,7 @@ def probe_inputs(
     finally:
         connection.call(lambda a: a.load_state(WAKE_SLOT))
     alone = _differences(before, idle) - unstable - driven
-    return InputProbe(bool(driven), alone)
+    return InputProbe(bool(driven), alone, frozenset(driven))
 
 
 def _driven_alone(

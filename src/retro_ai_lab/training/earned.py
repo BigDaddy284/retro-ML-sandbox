@@ -59,13 +59,13 @@ from __future__ import annotations
 import contextlib
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from retro_ai_lab.core import Button, ConfigurationError, EmulatorError, StepResult
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.services.connection import ConnectionService
 from retro_ai_lab.understanding.knowledge import Variable, decode
-from retro_ai_lab.understanding.wakeup import inputs_matter
+from retro_ai_lab.understanding.wakeup import inputs_matter, probe_inputs
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +446,9 @@ class Still:
     listens: bool  # its buttons change something there
     after: bool | None = None  # they do, and a press was tried: whether they still do after it
     back: int | None = None  # they do not: the frames after which, nothing held, they do
+    # What its buttons change there, as (region, offset) (T-1166). Told with the
+    # answer and no part of it: two answers are the same whatever was moved.
+    moves: frozenset[tuple[str, int]] = field(default=frozenset(), compare=False)
 
     @property
     def dead(self) -> bool:
@@ -511,9 +514,10 @@ def still_screen(
     unknown = sorted({*buttons, *press} - known.keys())
     if unknown:
         raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
-    listens = inputs_matter(connection, buttons)
+    moves = probe_inputs(connection, buttons).driven
+    listens = bool(moves)
     if listens and not press:
-        return Still(True)
+        return Still(True, moves=moves)
     held = tuple(known[n] for n in sorted(set(press)))
     after: bool | None = None
     back: int | None = None
@@ -538,7 +542,24 @@ def still_screen(
         connection.call(lambda a: a.load_state(STILL_SLOT))
         with contextlib.suppress(EmulatorError):
             connection.call(lambda a: a.set_input(()))
-    return Still(listens, after, back)
+    return Still(listens, after, back, moves)
+
+
+def moves_here(connection: ConnectionService, buttons: Sequence[str]) -> frozenset[tuple[str, int]]:
+    """The memory the buttons change where the game is now (T-1166): each byte that
+    ends up different for ``buttons`` being held, as (region, offset). The game is
+    left where it was."""
+    return probe_inputs(connection, buttons).driven
+
+
+def same_answer(here: frozenset[tuple[str, int]], there: frozenset[tuple[str, int]]) -> bool:
+    """Do the buttons move the same memory in two places (T-1166)? They do where at
+    least half of the smaller of the two sets is in the other: what is moved shifts
+    a little from spot to spot (a speed, an animation), and a menu moves something
+    else altogether. An empty set is the same as nothing."""
+    if not here or not there:
+        return False
+    return 2 * len(here & there) >= min(len(here), len(there))
 
 
 def _let_run(connection: ConnectionService, frames: int) -> None:
@@ -562,6 +583,8 @@ __all__ = [
     "ends",
     "falls",
     "fell_anyway",
+    "moves_here",
     "rose_anyway",
+    "same_answer",
     "still_screen",
 ]

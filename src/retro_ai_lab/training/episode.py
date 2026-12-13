@@ -55,7 +55,9 @@ from retro_ai_lab.training.earned import (
     STILL_WAITS,
     control_at_fall,
     fell_anyway,
+    moves_here,
     rose_anyway,
+    same_answer,
     still_screen,
 )
 from retro_ai_lab.training.held import Held, Holding, held
@@ -1136,6 +1138,13 @@ class EpisodeRunner:
         self._still_asks = 0
         self._played_on_still = 0  # standstills of this go the game said were play
         self._still_told: set[str] = set()
+        # What the buttons change where this go began (T-1166): a standstill at which
+        # they change the same is play, and no place for a wake press. Empty where
+        # nobody asks, the go did not begin from the checkpoint, or nothing answered.
+        self._start_moves: frozenset[tuple[str, int]] = frozenset()
+        # The checkpoint that was noted, and what was noted there: asked once for
+        # each checkpoint, not at every go (the game's clock is the learner's time).
+        self._start_noted: tuple[tuple[str, int], frozenset[tuple[str, int]]] | None = None
         self._ways_sought = 0
         self._ways_found = 0
         self._ways_stood = 0
@@ -1588,9 +1597,11 @@ class EpisodeRunner:
             self._first_step = self._moments.steps
         self._buttons = {b.name: b for b in self._connection.call(lambda a: a.buttons())}
         self._restored = restore and self._harness is not None and self._harness.has_checkpoint
+        self._start_moves = frozenset()
         if self._restored:
             assert self._harness is not None
             self._harness.restore()
+            self._note_start()
         self._encoder.refresh()
         self._watch_deaths(self._encoder.knowledge)
         if self._holding is not None:
@@ -2065,9 +2076,16 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
-        if still.dead or (still.listens and tried and not still.pauses):
-            # A dead screen, or a press the game goes on listening after (a menu it
-            # gets going, or a button that does nothing here): as before.
+        in_play = (
+            still.listens
+            and bool(tried)
+            and not still.pauses
+            and same_answer(still.moves, self._start_moves)
+        )
+        if still.dead or (still.listens and tried and not still.pauses and not in_play):
+            # A dead screen, or a press the game goes on listening after, where its
+            # buttons do not move what they move at the go's start (a menu the press
+            # gets going): as before.
             self._tell_still(
                 "pressed" if still.listens else "dead",
                 logging.DEBUG,
@@ -2103,6 +2121,25 @@ class EpisodeRunner:
                 used_to,
                 still.back,
                 "nothing is pressed" if press else "the go is not stuck",
+            )
+            return False
+        if in_play:
+            # The buttons move here what they move where the go began (T-1166): the
+            # game is in play, and a wake press is none of its business, whatever
+            # it would do (lay a bomb, open a menu, nothing).
+            shared = len(still.moves & self._start_moves)
+            self._tell_still(
+                "in play",
+                logging.INFO,
+                "Nothing the AI sees has changed for %d steps, %s. The AI asked the game "
+                "first: its buttons change %d values here, %d of them among the %d they "
+                "change where the go began. The game answers as it does in play, so "
+                "nothing is pressed and the go plays on.",
+                self._same_state,
+                used_to,
+                len(still.moves),
+                shared,
+                len(self._start_moves),
             )
             return False
         self._still_asks += 1
@@ -2159,6 +2196,28 @@ class EpisodeRunner:
             return False
         self._signals.settle(still.dead)
         return True
+
+    def _note_start(self) -> None:
+        """Note what the buttons change where the go begins, the game just put back
+        there (T-1166): asked off the record, the game left where it is, and once
+        for each checkpoint. Only a go that asks about still screens and has a wake
+        button notes it; a link that drops leaves it without, and the next go asks
+        again."""
+        if not self._ask_still or not any(n in self._buttons for n in self._unstick_buttons):
+            return  # nobody asks, or there is no wake press to keep from being made
+        assert self._harness is not None
+        spot = (self._harness.slot, self._harness.taken)
+        if self._start_noted is not None and self._start_noted[0] == spot:
+            self._start_moves = self._start_noted[1]  # the same checkpoint as before
+            return
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._start_moves = moves_here(self._connection, control_buttons(self._agent.space))
+        except EmulatorError:
+            self._start_moves = frozenset()
+            return
+        self._start_noted = (spot, self._start_moves)
 
     def _tell_still(self, what: str, level: int, message: str, *args: object) -> None:
         """Say what a still screen turned out to be: once a go at ``level``, and at
