@@ -22,6 +22,7 @@ from tests.unit.training.test_still_screen_asked import (
     NOTHING,
     STILL,
     Asked,
+    Console,
     asked,
     console,
     game_over,
@@ -228,3 +229,47 @@ def test_wake_presses_replayed_from_the_way_count(
     assert len(said) == 1 and "the way it began with: 0 steps of it instead of" in said[0]
     assert route.story == () and route.moves == ()
     assert r.finish().ended_by == "stuck"
+
+
+def test_the_next_go_counts_its_own_presses(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, _, _ = dead_from(lab, monkeypatch, 40, ask_still=True)
+    while r.step():
+        pass
+    assert r.unsticks == DEAD_PRESSES and r.finish().ended_by == "stuck"
+    # The go after walks ten steps and meets the dead screen sooner: three presses again.
+    lab.agent.script.clear()
+    lab.agent.script.extend([lab.move("right")] * 200)
+    r.begin()
+    steps(r, 10)
+    game_over(lab)
+    while r.step():
+        pass
+    assert r.unsticks == 2 * DEAD_PRESSES  # (the runner's count runs over its goes)
+    assert r.finish().ended_by == "stuck"
+
+
+class DeafToStart(Console):
+    """A console on a menu that Start does not leave: the pad moves its cursor."""
+
+    def step(self, pressed=()) -> None:  # type: ignore[no-untyped-def]
+        super().step(frozenset(pressed) - {"start"})
+
+
+def test_a_screen_that_listens_is_pressed_on_as_before(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, _, _ = waking(lab, ask_still=True)
+    box = DeafToStart(lab.game, NOTHING)
+    monkeypatch.setattr(lab.adapter, "_game", box)
+    lab.agent.script.extend([lab.move("right")] * 10 + [lab.move()] * 400)
+    r.begin()
+    steps(r, 10)
+    box.menu = True
+    steps(r, 12 * STILL)
+    # The game listens there (the cursor moves), so each press is played as ever
+    # and nothing ends the go.
+    assert r.unsticks > DEAD_PRESSES + 2
+    assert all(answer.listens for _, _, answer in asked)
+    assert r.finish().ended_by == "stopped"

@@ -3825,7 +3825,6 @@ class EpisodeRunner:
         self._state = self._sighted(self._state, NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._same_state = 0
-        self._press_at = None  # the presses counted were another moment's (T-1169)
         self._seen = None
         if self._watch is not None:
             if self._unseen_lost:
