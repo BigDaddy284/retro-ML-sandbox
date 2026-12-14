@@ -163,6 +163,9 @@ REST_GOES = 4  # goes it leaves going back alone for, where going back has worke
 MOST_REST = 32  # and the most, however often its searches came to nothing again
 # Ways that got past other places, kept to be tried first at the next loss (T-1085).
 ELSEWHERE = 8
+# Wake presses one after another, on a screen the game says is dead and with nothing
+# the AI sees changing between them, after which the go ends (T-1169).
+DEAD_PRESSES = 3
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
@@ -1234,6 +1237,12 @@ class EpisodeRunner:
         self._restored = False
         self._unsticks = 0
         self._same_state = 0
+        # Wake presses made with nothing seen changing in between (T-1169): the step
+        # of the last, how many, and the step the screen has stood since.
+        self._press_at: int | None = None
+        self._dead_presses = 0
+        self._dead_since = 0
+        self._said_dead = False  # the game, asked at this standstill, said it is dead
         self._last_buttons: frozenset[str] = frozenset()
         self._last_action: int | None = None
         self._last_state: State | None = None
@@ -1537,6 +1546,8 @@ class EpisodeRunner:
         self._states.clear()
         self._ended_by = None
         self._same_state = 0
+        self._press_at = None
+        self._dead_presses = 0
         self._fingerprint = []
         self._setbacks = 0
         self._first_setback_step = None
@@ -1852,7 +1863,11 @@ class EpisodeRunner:
                 self._ended_by = "stuck"
                 self._signals.stop()
                 return False
+            if self._said_dead and self._pressed_in_vain() >= DEAD_PRESSES:
+                self._dead_end(names)
+                return False
             action = None
+            self._count_press()
             self._unsticks += 1
             self._same_state = 0
             self._woke = True  # the story keeps it, to be played again (T-1123)
@@ -1898,6 +1913,7 @@ class EpisodeRunner:
                 # screen going now, as a wake press is, and nobody's lesson.
                 names = frozenset(n for n in self._unstick_buttons if n in self._buttons)
                 action = None
+                self._count_press()
                 self._unsticks += 1
                 self._same_state = 0
                 self._woke = True
@@ -2046,6 +2062,7 @@ class EpisodeRunner:
         that takes a while is told from a pause, and past the last wait it is not
         tried again.
         """
+        self._said_dead = False
         if not self._ask_still or self._unstick_after is None:
             return True
         press = tuple(sorted(n for n in self._unstick_buttons if n in self._buttons))
@@ -2082,6 +2099,7 @@ class EpisodeRunner:
             and not still.pauses
             and same_answer(still.moves, self._start_moves)
         )
+        self._said_dead = still.dead
         if still.dead or (still.listens and tried and not still.pauses and not in_play):
             # A dead screen, or a press the game goes on listening after, where its
             # buttons do not move what they move at the go's start (a menu the press
@@ -2177,6 +2195,50 @@ class EpisodeRunner:
                 used_to,
             )
         return False
+
+    def _pressed_in_vain(self) -> int:
+        """How many wake presses have been made one after another with nothing the AI
+        sees changing since (T-1169): 0 where something has changed since the last."""
+        unchanged_since = self._steps - self._same_state
+        if self._press_at is None or unchanged_since > self._press_at:
+            return 0
+        return self._dead_presses
+
+    def _count_press(self) -> None:
+        """A wake press is about to be made, at a standstill or from the way (T-1169)."""
+        if not self._pressed_in_vain():
+            self._dead_presses = 0
+            self._dead_since = self._steps - self._same_state
+        self._dead_presses += 1
+        self._press_at = self._steps
+
+    def _dead_end(self, names: frozenset[str]) -> None:
+        """The game says the screen is dead and ``DEAD_PRESSES`` wake presses running
+        changed nothing the AI sees (T-1169): the go ends "stuck", and what it played
+        from a lead before the screen went dead is not remembered, nor is a way that
+        led there. On Boss's PC a go pressed on such a screen every 41 steps for 600
+        steps, and 26 goes running were that go."""
+        since = self._dead_since
+        lead = self._steps - since + LEAD + self._settled_before()
+        cut = False
+        if self._route is not None:
+            had = len(self._route.moves)
+            cut = self._route.dead_end(lead)
+        log.info(
+            "The game has stood dead since step %d: asked, its buttons change nothing, and "
+            "%d presses of %s one after another did not get it going. The go ends here, "
+            "and what the AI remembers of it ends %d steps before the screen went dead%s, "
+            "so that the next go plays on from where the game still played.",
+            since,
+            self._dead_presses,
+            " and ".join(sorted(names)),
+            lead - (self._steps - since),
+            f" (the way it began with: {len(self._route.moves)} steps of it instead of {had})"
+            if cut and self._route is not None
+            else "",
+        )
+        self._ended_by = "stuck"
+        self._signals.stop()
 
     def _ask_over(self) -> bool:
         """A life count guess of the AI's own did what a count does when the game is
@@ -3763,6 +3825,7 @@ class EpisodeRunner:
         self._state = self._sighted(self._state, NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._same_state = 0
+        self._press_at = None  # the presses counted were another moment's (T-1169)
         self._seen = None
         if self._watch is not None:
             if self._unseen_lost:
