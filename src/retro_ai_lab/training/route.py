@@ -69,6 +69,16 @@ figure. So the route notes where such a go left the way, how long its story was
 and the most it was paid, and when the next go ends the same the steps of the way
 it does not play are dropped. What is left is paid what this go was paid for it,
 and the story is measured against that.
+
+A cut for a lost life is a trial (T-1168). The way ends a lead before a loss no
+way past was found for, and before a life that went while it was being played,
+so that the next go comes at the place from further back. The steps cut were
+gone whether or not that go did any better, and cut after cut the way wore
+away: on nine games it rose for a few goes and then shrank, and the play with
+it. So the way as it was is kept aside when it is cut (:attr:`Route.aside`),
+with what it is paid now as far as the go has shown, and when the go after ends,
+whatever is remembered then is held against it: paid less, the way kept aside
+is the way again; paid as much or more, it is dropped.
 """
 
 from __future__ import annotations
@@ -185,6 +195,12 @@ class Route:
         # down.
         self._left: tuple[int, int, float] | None = None
         self._unplayed = 0
+        # The way as it was before it was cut for a lost life (its moves, pay and
+        # what paid), until the go after has shown whether it does better (T-1168).
+        # Not written down.
+        self._aside: tuple[list[int], list[float], list[Parts]] | None = None
+        self._trial = False  # this go began with a way cut for a lost life
+        self._restored = 0
         self._over = True  # no go is being played: end() has nothing to note
 
     # ------------------------------------------------------------ what is remembered
@@ -232,6 +248,25 @@ class Route:
         left it at the same step for the same result and never played them (T-1167).
         0 from the next go's beginning."""
         return self._unplayed
+
+    @property
+    def aside(self) -> tuple[int, ...]:
+        """The way as it was before it was cut for a lost life, kept until the go
+        after the cut is over (T-1168). Empty when none is kept."""
+        return tuple(self._aside[0]) if self._aside is not None else ()
+
+    @property
+    def aside_paid(self) -> float:
+        """What the way kept aside is paid now, as far as a go has shown. 0 with none."""
+        return self._aside[1][-1] if self._aside is not None else 0.0
+
+    @property
+    def restored(self) -> int:
+        """The length of the way taken back when the last go ended: it had been cut
+        for a lost life, and the go that came at the place from further back left
+        nothing remembered that is paid as much (T-1168). 0 from the next go's
+        beginning."""
+        return self._restored
 
     @property
     def start(self) -> Hashable | None:
@@ -294,6 +329,8 @@ class Route:
         self._shortened = 0
         self._left = None
         self._unplayed = 0
+        self._aside = None
+        self._restored = 0
         self._start = other._start
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
@@ -304,6 +341,7 @@ class Route:
         """Drop the remembered way: it no longer leads anywhere. Nor do the places
         noted along it, where a loss stood."""
         self._cut_way(0)
+        self._aside = None
         self._start = None
         self._stood.clear()
         self._passed.clear()
@@ -327,12 +365,16 @@ class Route:
         self._on_way = True
         self._shortened = 0
         self._unplayed = 0
+        self._restored = 0
         self._over = False
+        self._trial = False
         if start is None:
+            self._aside = None  # the go after the cut is not one from the way's start
             return ()
         if start != self._start:
             self.forget()
             self._start = start
+        self._trial = self._aside is not None
         self._playing = len(self._moves)
         return tuple(self._moves)
 
@@ -489,8 +531,31 @@ class Route:
         keep = max(0, len(self._story) - lead)
         if keep >= len(self._moves) or self._story[:keep] != self._moves[:keep]:
             return False
+        if self._aside is None:
+            self._aside = self._as_paid_now()
         self._cut_way(self._woken_whole(keep))
         return True
+
+    def _as_paid_now(self) -> tuple[list[int], list[float], list[Parts]] | None:
+        """The way as it is, to keep aside while a cut is tried (T-1168), with what it
+        is paid now as far as this go has shown. Where the go played all of it and
+        was paid less for it than it was remembered for, this go's figures, ended
+        where they pay the most (T-1026's rule); where it played the first part and
+        was paid less for that, that part's figures are this go's and the shortfall
+        comes off the rest. None where nothing of it is paid above zero."""
+        moves, paid, by = list(self._moves), list(self._paid), list(self._by)
+        played = min(len(self._again), len(moves))
+        if self._playing == len(moves) and played and self._again[played - 1] < paid[played - 1]:
+            off = paid[played - 1] - self._again[played - 1]
+            paid = self._again[:played] + [amount - off for amount in paid[played:]]
+            by = self._again_by[:played] + by[played:]
+            if played == len(moves):
+                most = max(paid)
+                keep = paid.index(most) + 1 if most > 0 else 0
+                moves, paid, by = moves[:keep], paid[:keep], by[:keep]
+        if not moves or paid[-1] <= 0:
+            return None
+        return moves, paid, by
 
     def _woken_whole(self, keep: int) -> int:
         """Where to cut the way to keep ``keep`` steps of it, no wake press after the
@@ -521,6 +586,12 @@ class Route:
             raise ConfigurationError("A reward row's id is text.")
         _take_out(self._story_paid, self._story_by, rows)
         _take_out(self._again, self._again_by, rows)
+        if self._aside is not None:
+            moves, paid, by = self._aside
+            if _take_out(paid, by, rows):
+                most = max(paid)
+                keep = paid.index(most) + 1 if most > 0 else 0
+                self._aside = (moves[:keep], paid[:keep], by[:keep]) if keep else None
         found = frozenset(_take_out(self._paid, self._by, rows))
         if found:
             most = max(self._paid)
@@ -538,6 +609,25 @@ class Route:
         del self._by[keep:]
 
     def end(self) -> bool:
+        """The go is over: :meth:`_end_go` settles what is remembered, and then a way
+        kept aside is settled (T-1168). Where this go began with a way cut for a lost
+        life, what is remembered now is held against the way as it was before the
+        cut: paid less, that way is the way again (:attr:`restored`) and the answer
+        is False; paid as much or more, the way kept aside is dropped."""
+        better = self._end_go()
+        if not self._trial or self._aside is None:
+            return better
+        moves, paid, by = self._aside
+        self._aside = None
+        if self.paid >= paid[-1]:
+            return better
+        self._moves, self._paid, self._by = moves, paid, by
+        self._restored = len(moves)
+        self._shortened = self._unplayed = 0
+        self._left = None
+        return False
+
+    def _end_go(self) -> bool:
         """The go is over. Its story, up to the step at which it had been paid the most,
         becomes the remembered way if that is more than the way was paid. True when
         it did.
