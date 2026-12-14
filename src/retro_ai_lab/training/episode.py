@@ -4097,6 +4097,18 @@ class EpisodeRunner:
             self._rows_gone()
             had, worth = len(self._route.moves), self._route.paid
             better = self._route.end()
+            if self._route.restored:
+                # The cut for a lost life was a trial, and it did no better (T-1168).
+                log.info(
+                    "The AI came at the place where a life went from further back and did "
+                    "no better than the way it had before. So it takes that way back: "
+                    "%d step%s worth %.1f points, in place of the %d it began this go "
+                    "with, and its next go begins by playing all of it.",
+                    self._route.restored,
+                    "" if self._route.restored == 1 else "s",
+                    self._route.paid,
+                    self._remembered,
+                )
             if self._route.unplayed:
                 # The same go over and over, held against a figure none plays for
                 # any more (T-1167).

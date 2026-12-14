@@ -226,20 +226,31 @@ def test_a_way_cut_for_a_lost_life_in_the_go_is_left_as_the_loss_says() -> None:
 
 
 def test_a_go_in_which_the_way_was_cut_is_no_first_of_a_pair() -> None:
-    route = remembering_way()
+    # The way's last four steps are paid for by a row that goes in the middle of a go.
+    route = Route()
     route.begin(HERE)
-    played(route, FIRST_THREE)
-    assert route.failed(1)  # the way ends before the loss: two steps of it are left
-    route.lost(2)  # and the story a step earlier still
-    assert route.end() is False
-    assert (route.moves, route.story, route.unplayed) == ((A, A), (A,), 0)
-    # The go after begins with the two steps, leaves them after one, and its story
-    # is as long and paid as much: it is the first to leave the way it began with.
-    assert route.begin(HERE) == (A, A)
-    played(route, [(A, 1.0), (B, 1.0)])
-    route.went_back(1)
+    for at, (move, _) in enumerate(REMEMBERED):
+        route.did(move, float(at + 1), [("row" if at < 2 else "clock", 1.0)])
+    assert route.end() and route.paid == 6.0
+
+    def go() -> bool:
+        route.begin(HERE)
+        route.did(A, 1.0, [("row", 1.0)])
+        route.did(B, 1.0)
+        return route.end()
+
+    route.begin(HERE)
+    route.did(A, 1.0, [("row", 1.0)])
+    route.did(B, 1.0)
+    assert route.gone(["clock"]) == {"clock"}  # the way ends where what is left pays
     assert route.end() is False
     assert (route.moves, route.paid, route.unplayed) == ((A, A), 2.0, 0)
+    # The go after begins with the two steps, leaves them after one, and its story is
+    # as long and paid as much: it is the first to leave the way it began with.
+    assert go() is False
+    assert (route.moves, route.paid, route.unplayed) == ((A, A), 2.0, 0)
+    assert go() is False  # and the one after that is the second
+    assert (route.moves, route.paid, route.unplayed) == ((A,), 1.0, 1)
 
 
 def test_a_way_made_again_in_the_go_is_not_cut_as_well() -> None:

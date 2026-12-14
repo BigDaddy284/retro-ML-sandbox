@@ -64,9 +64,19 @@ def test_a_second_loss_at_the_place_backs_off_twice_as_far(
         BACK % (SECOND, 2 * LEAD, LEAD),
         CUT % (SECOND, SECOND - 2 * LEAD, SECOND - LEAD),
     ]
-    assert route.story == tuple(way[: SECOND - 2 * LEAD]) and route.moves == route.story
-    # The third go's way ends before the second jump, so it walks into the gap before
-    # the place: 28 steps short of it is the same place still, and 120 steps before
-    # the loss is before the start.
-    assert go(FIRST) == [BACK % (FIRST, 4 * LEAD, LEAD), CUT % (FIRST, 0, SECOND - 2 * LEAD)]
-    assert route.story == () and route.moves == ()
+    assert route.story == tuple(way[: SECOND - 2 * LEAD])
+    # That go was the trial of the first cut and did no better, so the way is whole
+    # again (T-1168): the 77 steps of it that are paid for when played now.
+    assert route.moves == tuple(way[:77]) and route.restored == 77 and route.aside == ()
+    # The third go arrives by the whole way and the life goes at the same step: 120
+    # steps before the loss is before the start.
+    assert go(SECOND) == [BACK % (SECOND, 4 * LEAD, LEAD), CUT % (SECOND, 0, 77)]
+    assert route.story == () and route.moves == () and route.aside == tuple(way[:77])
+    # A go from the start that gets nowhere gives the way back again.
+    lab.agent.script.clear()
+    lab.agent.script.extend([walk] * 5)
+    r.begin()
+    assert r.remembered == 0
+    steps(r, 5)
+    r.finish()
+    assert route.moves == tuple(way[:77]) and route.restored == 77 and route.aside == ()

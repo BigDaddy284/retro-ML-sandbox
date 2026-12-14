@@ -772,7 +772,12 @@ same step (to get past a danger, say) and end the same without doing
 better, the steps they did not play are dropped and the rest is paid what
 it was paid this time ("Two goes running the AI left the way it remembers
 at the same step" in the log). Before, such goes were held against the old
-figure for ever, and every go was the same go. The AI also keeps, for every step of the way,
+figure for ever, and every go was the same go. And a way cut back for a lost
+life is not lost (T-1168): the cut is a trial. The AI keeps the way as it was
+aside, the next go comes at the place from further back, and if at its end
+nothing it remembers is paid as much as the way kept aside, it takes that way
+back whole ("it takes that way back" in the log). Before, every such cut was
+for good, and over half an hour the way wore away and the play with it. The AI also keeps, for every step of the way,
 which of the rewards paid for it. So when a reward goes for good (the AI
 drops the guess it went by), the points it had paid are taken out of the
 way at once, to the point, and nothing has to be played again to find out:
