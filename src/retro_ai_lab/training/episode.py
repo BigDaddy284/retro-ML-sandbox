@@ -53,6 +53,8 @@ from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.earned import (
     CONTROL_BEFORE,
     STILL_WAITS,
+    Still,
+    as_at_start,
     control_at_fall,
     fell_anyway,
     moves_here,
@@ -166,6 +168,9 @@ ELSEWHERE = 8
 # Wake presses one after another, on a screen the game says is dead and with nothing
 # the AI sees changing between them, after which the go ends (T-1169).
 DEAD_PRESSES = 3
+# Times running a standstill is asked about and the game answers, but not as it does
+# in play, after which the go ends (T-1170).
+NOT_PLAY_ASKS = 3
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
@@ -1243,6 +1248,10 @@ class EpisodeRunner:
         self._dead_presses = 0
         self._dead_since = 0
         self._said_dead = False  # the game, asked at this standstill, said it is dead
+        # Asks running at one standstill that the game answered, but not as in play
+        # (T-1170), and the step that standstill began at.
+        self._not_play = 0
+        self._not_play_began: int | None = None
         self._last_buttons: frozenset[str] = frozenset()
         self._last_action: int | None = None
         self._last_state: State | None = None
@@ -2185,6 +2194,8 @@ class EpisodeRunner:
                 STILL_WAITS[-1],
             )
         else:
+            if self._not_played(still):
+                return False  # the go has ended
             self._tell_still(
                 "plays",
                 logging.INFO,
@@ -2195,6 +2206,78 @@ class EpisodeRunner:
                 used_to,
             )
         return False
+
+    def _not_played(self, still: Still) -> bool:
+        """The game listens at a standstill and there is no wake press to make: is it
+        being played (T-1170)? What its buttons change is held against what they
+        change where the go began (:func:`as_at_start`; the start is noted now if it
+        was not). ``NOT_PLAY_ASKS`` answers "no" running, at one standstill, end the
+        go "stuck" with what it remembers ended before the standstill, as a dead
+        screen does (T-1169): True then. On Boss's PC goes sat out 700 steps on a
+        title screen whose cursor the buttons move."""
+        began = self._steps - self._same_state
+        if began != self._not_play_began:
+            self._not_play_began, self._not_play = began, 0
+        start = self._start_noted_late()  # nothing where the link dropped: the go has ended
+        if not start or as_at_start(start, still.moves):
+            self._not_play = 0
+            return False
+        self._not_play += 1
+        if self._not_play < NOT_PLAY_ASKS:
+            return False
+        lead = self._same_state + LEAD + self._settled_before()
+        cut = False
+        if self._route is not None:
+            had = len(self._route.moves)
+            cut = self._route.dead_end(lead)
+        log.info(
+            "Nothing the AI sees has changed since step %d, and asked %d times the game "
+            "answers, but not as it does in play: its buttons change %d values here, %d "
+            "of the %d they change where the go began. This is a screen that is not "
+            "play (a title or a menu after the game is over). The go ends here, and "
+            "what the AI remembers of it ends %d steps before that screen%s, so that "
+            "the next go plays on from where the game was still played.",
+            began,
+            self._not_play,
+            len(still.moves),
+            len(still.moves & start),
+            len(start),
+            lead - self._same_state,
+            f" (the way it began with: {len(self._route.moves)} steps of it instead of {had})"
+            if cut and self._route is not None
+            else "",
+        )
+        self._ended_by = "stuck"
+        self._signals.stop()
+        return True
+
+    def _start_noted_late(self) -> frozenset[tuple[str, int]]:
+        """What the buttons change where the go began, noted now if it was not at the
+        go's beginning (T-1170: a go with no wake button notes nothing there, T-1166).
+        The present is saved, the checkpoint loaded, the buttons asked and the present
+        put back; once for each checkpoint. Nothing for a go that was not begun from
+        the checkpoint. A link that drops ends the go "disconnected"."""
+        if self._start_moves or self._harness is None or not self._restored:
+            return self._start_moves
+        spot = (self._harness.slot, self._harness.taken)
+        if self._start_noted is not None and self._start_noted[0] == spot:
+            self._start_moves = self._start_noted[1]
+            return self._start_moves
+        slot = self._harness.slot
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                self._connection.call(lambda a: a.load_state(slot))
+                moves = moves_here(self._connection, control_buttons(self._agent.space))
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return frozenset()
+        self._start_moves = moves
+        self._start_noted = (spot, moves)
+        return moves
 
     def _pressed_in_vain(self) -> int:
         """How many wake presses have been made one after another with nothing the AI
