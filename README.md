@@ -777,7 +777,12 @@ life is not lost (T-1168): the cut is a trial. The AI keeps the way as it was
 aside, the next go comes at the place from further back, and if at its end
 nothing it remembers is paid as much as the way kept aside, it takes that way
 back whole ("it takes that way back" in the log). Before, every such cut was
-for good, and over half an hour the way wore away and the play with it. The AI also keeps, for every step of the way,
+for good, and over half an hour the way wore away and the play with it.
+One cut is for good: where the game stands dead (asked, its buttons change
+nothing) and three presses of the button that gets it going have changed
+nothing the AI sees, the go ends there and the way ends a little before the
+screen went dead (T-1169, "The game has stood dead since step N" in the log).
+A way that leads onto such a screen leaves the go nothing to play. The AI also keeps, for every step of the way,
 which of the rewards paid for it. So when a reward goes for good (the AI
 drops the guess it went by), the points it had paid are taken out of the
 way at once, to the point, and nothing has to be played again to find out:

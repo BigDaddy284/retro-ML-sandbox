@@ -536,6 +536,29 @@ class Route:
         self._cut_way(self._woken_whole(keep))
         return True
 
+    def dead_end(self, lead: int) -> bool:
+        """The game has stood dead since ``lead`` steps ago and no press got it going
+        (T-1169): the story ends there, as after :meth:`lost`, and a way that led there
+        ends there too, as after :meth:`failed`. True when the way was cut.
+
+        This cut is no trial (T-1168): nothing is kept aside, and a way kept aside
+        that begins with the steps the story has left leads onto the same screen and
+        is dropped. What is paid on a dead screen is worth nothing. Nothing while the
+        story is over.
+        """
+        _whole(lead, "The lead")
+        if not self._live:
+            return False
+        keep = max(0, len(self._story) - lead)
+        cut = keep < len(self._moves) and self._story[:keep] == self._moves[:keep]
+        if cut:
+            self._cut_way(self._woken_whole(keep))
+        if self._aside is not None and self._aside[0][:keep] == self._story[:keep]:
+            self._aside = None
+        self._cut_story(keep)
+        self._live = False
+        return cut
+
     def _as_paid_now(self) -> tuple[list[int], list[float], list[Parts]] | None:
         """The way as it is, to keep aside while a cut is tried (T-1168), with what it
         is paid now as far as this go has shown. Where the go played all of it and
