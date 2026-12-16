@@ -110,8 +110,12 @@ def test_none_where_it_cannot_tell(hopper: Hopper) -> None:
     # The time up before the first question.
     times = iter([0.0, 10.0, 10.0, 10.0, 10.0])
     assert ask(hopper, [right] * first, seconds=5.0, clock=lambda: next(times)) is None
-    # The time up after an answer of "still playing": known all the same.
+    # The time up after "still playing" before the fall: it is asked again at the
+    # fall (T-1172), and that is begun only within the time. Not known.
     times = iter([0.0, 0.0, 10.0, 10.0, 10.0])
+    got = ask(hopper, [right] * (first - 20), seconds=5.0, clock=lambda: next(times))
+    assert got is None
+    times = iter([0.0, 0.0, 0.0, 10.0, 10.0])
     got = ask(hopper, [right] * (first - 20), seconds=5.0, clock=lambda: next(times))
     assert got == Control(True, None)
     # The time up after "the controls were gone", before they were seen back: not known.
@@ -132,10 +136,13 @@ def test_where_it_asks(hopper: Hopper, monkeypatch: pytest.MonkeyPatch) -> None:
         (at_spot + (fell[0] - CONTROL_BEFORE) * FRAMES, False),
         (at_spot + (fell[0] + CONTROL_AFTER[0]) * FRAMES, True),
     ]
-    # Still playing: once, before.
+    # Still playing: before, and again at the fall (T-1172).
     counting.asked.clear()
     ask(hopper, [right] * 20)
-    assert counting.asked == [(at_spot + (20 - CONTROL_BEFORE) * FRAMES, True)]
+    assert counting.asked == [
+        (at_spot + (20 - CONTROL_BEFORE) * FRAMES, True),
+        (at_spot + 20 * FRAMES, True),
+    ]
     # The game over: before, and at every point after.
     counting.asked.clear()
     ask(hopper, [right] * fell[2])
