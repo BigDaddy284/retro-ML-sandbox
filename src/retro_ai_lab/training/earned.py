@@ -418,7 +418,7 @@ def control_at_fall(
         play(held[: len(held) - CONTROL_BEFORE])
         connection.call(lambda a: a.set_input(()))
         before = inputs_matter(connection, buttons)
-        if before and not in_time():
+        if not in_time():
             return None
         play(held[len(held) - CONTROL_BEFORE :])
         connection.call(lambda a: a.set_input(()))
