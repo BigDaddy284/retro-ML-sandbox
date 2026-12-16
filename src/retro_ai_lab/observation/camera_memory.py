@@ -125,7 +125,8 @@ class CameraMemory:
                 f"{was.size} bytes and {now.size}."
             )
         # The short way round a byte's roll-over: 250 to 6 is 12 on.
-        return (now - was + HALF - 1) % 256 - (HALF - 1)
+        change: NDArray[np.int16] = (now - was + HALF - 1) % 256 - (HALF - 1)
+        return change
 
     def _byte(self, way: int) -> int | None:
         moving, still = (int(n) for n in self._looks[way])
