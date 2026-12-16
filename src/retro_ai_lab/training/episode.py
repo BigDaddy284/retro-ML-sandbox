@@ -300,6 +300,9 @@ class EpisodeSignals:
         self._life_dead: set[str] = set()
         self._life_sign: dict[str, _Sign] = {}
         self._ask_first = False
+        # Signs the game answered with "plays on", kept while their value does not
+        # change again: a standstill that is not play says they were right (T-1171).
+        self._life_later: dict[str, _Sign] = {}
         self._overs = 0  # of the restarts since the last take, those such a count told
         self._over = False
         bus.subscribe(RewardEarned, self._on_reward)
@@ -401,6 +404,7 @@ class EpisodeSignals:
         self._life_out = set()
         self._life_jumped = set()
         self._life_sign = {}
+        self._life_later = {}
         self._overs = 0
         self._over = False
         self._listening = True
@@ -463,6 +467,7 @@ class EpisodeSignals:
         self._life_out = set()
         self._life_jumped = set()
         self._life_sign = {}
+        self._life_later = {}
         return out
 
     def take_guess_falls(self) -> tuple[str, ...]:
@@ -686,6 +691,8 @@ class EpisodeSignals:
         """
         began = self._life_began.setdefault(value, before)
         if value in self._life_out:
+            # It changed again: a counter going round, and no sign of anything (T-1171).
+            self._life_later.pop(value, None)
             return
         step = after - before
         if abs(step) == 1:
@@ -748,6 +755,7 @@ class EpisodeSignals:
                 self._count_over(sign)
                 continue
             self._life_out.add(sign.value)
+            self._life_later[sign.value] = sign
             log.info(
                 "%s, which a count of lives does when the game is over, and so does a "
                 "counter that runs down and starts again. It is the AI's own guess, so the "
@@ -755,6 +763,32 @@ class EpisodeSignals:
                 "game is not over, and that value is not read for it again in this go.",
                 sign.why.split(":")[0],
             )
+
+    @property
+    def put_off(self) -> bool:
+        """A sign of the game being over that the game answered with "plays on" is
+        kept: its value has not changed since (T-1171)."""
+        return bool(self._life_later)
+
+    def over_after_all(self, how: str) -> bool:
+        """The game has stopped being played with signs put off (T-1171): ``how`` says
+        what it does now. A count that ran out, did not change again and is followed
+        by a screen that is not play was the last life going: each sign counts as it
+        would have on a dead screen. On Boss's PC the last life in one game was asked
+        about in the step it went, the level still on the screen, and the go then ran
+        on over the game over screen with that life uncounted. False with none."""
+        signs = [self._life_later[value] for value in sorted(self._life_later)]
+        self._life_later = {}
+        for sign in signs:
+            self._count_over(sign)
+            log.info(
+                "%s earlier in this go, and the game, asked then, still played on. That "
+                "value has not changed since, and now the game %s. So that was the last "
+                "life going: the game is over, and the go ends.",
+                sign.why.split(":")[0],
+                how,
+            )
+        return bool(signs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2110,6 +2144,11 @@ class EpisodeRunner:
         )
         self._said_dead = still.dead
         if still.dead or (still.listens and tried and not still.pauses and not in_play):
+            self._signals.over_after_all(
+                "does not listen to its buttons"
+                if still.dead
+                else "answers its buttons, but not as it does where the go began"
+            )
             # A dead screen, or a press the game goes on listening after, where its
             # buttons do not move what they move at the go's start (a menu the press
             # gets going): as before.
@@ -2222,6 +2261,10 @@ class EpisodeRunner:
         if not start or as_at_start(start, still.moves):
             self._not_play = 0
             return False
+        if self._signals.over_after_all(
+            "answers its buttons, but not as it does where the go began"
+        ):
+            return False  # the game is over: the go ends as this step is settled
         self._not_play += 1
         if self._not_play < NOT_PLAY_ASKS:
             return False

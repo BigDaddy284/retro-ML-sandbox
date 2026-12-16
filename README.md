@@ -789,6 +789,11 @@ against what they change where its goes start, and at the third time running tha
 it is not half the same, with nothing it sees changing in between, the go ends and
 what it remembers ends a little before that screen (T-1170, "This is a screen that
 is not play" in the log).
+Where the AI's own count of lives ran out a little before such a screen, or
+before a dead one, and has not changed since, the go ends as a game over with
+the last life counted (T-1171, "So that was the last life going" in the log):
+asked in the very step the last life goes, a game still shows the level and
+plays on, so that sign is kept until the game stops being played.
 A way that leads onto such a screen leaves the go nothing to play. The AI also keeps, for every step of the way,
 which of the rewards paid for it. So when a reward goes for good (the AI
 drops the guess it went by), the points it had paid are taken out of the
