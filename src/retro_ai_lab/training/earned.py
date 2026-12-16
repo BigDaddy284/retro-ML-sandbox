@@ -562,6 +562,18 @@ def same_answer(here: frozenset[tuple[str, int]], there: frozenset[tuple[str, in
     return 2 * len(here & there) >= min(len(here), len(there))
 
 
+def as_at_start(start: frozenset[tuple[str, int]], here: frozenset[tuple[str, int]]) -> bool:
+    """Is the game being played here as it is where the goes start (T-1170)? It is
+    where at least half of the memory the buttons move at the start is moved here
+    too. Stricter than :func:`same_answer`: a title screen shares the few bytes
+    that mirror the controller with any place in play, and that is half of the
+    little it moves, not half of what play moves. Nothing moved at the start is
+    nothing to go by: False."""
+    if not start:
+        return False
+    return 2 * len(here & start) >= len(start)
+
+
 def _let_run(connection: ConnectionService, frames: int) -> None:
     connection.call(lambda a: a.step(frames))
 
@@ -579,6 +591,7 @@ __all__ = [
     "Fall",
     "Rise",
     "Still",
+    "as_at_start",
     "control_at_fall",
     "ends",
     "falls",

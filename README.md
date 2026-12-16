@@ -782,6 +782,13 @@ One cut is for good: where the game stands dead (asked, its buttons change
 nothing) and three presses of the button that gets it going have changed
 nothing the AI sees, the go ends there and the way ends a little before the
 screen went dead (T-1169, "The game has stood dead since step N" in the log).
+A screen that does answer its buttons, but not as the game does in play (a title
+or a menu the game goes to when it is over), ends the go too when there is no
+button to press that gets a game going: the AI holds what its buttons change there
+against what they change where its goes start, and at the third time running that
+it is not half the same, with nothing it sees changing in between, the go ends and
+what it remembers ends a little before that screen (T-1170, "This is a screen that
+is not play" in the log).
 A way that leads onto such a screen leaves the go nothing to play. The AI also keeps, for every step of the way,
 which of the rewards paid for it. So when a reward goes for good (the AI
 drops the guess it went by), the points it had paid are taken out of the
