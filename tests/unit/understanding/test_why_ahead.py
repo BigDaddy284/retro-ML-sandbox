@@ -19,9 +19,9 @@ from retro_ai_lab.understanding.knowledge import (
     Evidence,
     Variable,
     VariableKind,
-    belief_rank,
     lost_control_words,
     played_words,
+    rank_among,
     why_ahead,
 )
 
@@ -129,7 +129,7 @@ WORDS = (
     "you confirmed it",
     "it is held as decimal digits",
     "a button moves the other",
-    "the game said more for it",
+    ("the game said more for it", "the game clearly said"),  # T-1176: by clear verdicts
     "the AI is surer of it",
     "it has more evidence",
     ("it moved less often", "it moved less than half", "lives are counted on it already"),
@@ -156,6 +156,8 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
                 (moved(7, 500), LOST),
                 (COUNTED,),
                 (COUNTED, moved(3, 500)),
+                (LOST, LOST, LOST),
+                (COUNTED, ON, ON, ON),
             ),
             (False, True),
         )
@@ -167,7 +169,8 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
     ]
     seen = set()
     for first, second in itertools.permutations(made, 2):
-        a, b = belief_rank(first), belief_rank(second)
+        rank = rank_among((first, second))  # T-1176: read as the two stand together
+        a, b = rank(first), rank(second)
         why = why_ahead(first, second)
         if a >= b:
             assert why == ""

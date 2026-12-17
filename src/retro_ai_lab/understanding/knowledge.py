@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -58,7 +58,9 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 )
 
 
-def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, bool, str, int]:
+def belief_rank(
+    v: Variable, counting: bool = False
+) -> tuple[bool, bool, bool, int, int, float, float, bool, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -99,6 +101,11 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
     one that the address alone would put first. On Boss's PC 11 of 24 changes of the
     value lives were counted on were made by those last parts (4.1 against 5.0 times in
     1000 steps; the address), and each throws away the lives counted so far in the go.
+
+    While lives are counted on one of the guesses compared (``counting``, which
+    :func:`rank_among` finds out), the controls are read by clear verdicts only
+    (T-1176, :func:`control_place`): one answer more or less is no finding, and the
+    count holds its place until the game clearly says more for another.
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
@@ -111,7 +118,7 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
         not v.confirmed,
         score and v.encoding not in DIGIT_ENCODINGS,
         held and any(e.kind == INPUT_LINKED for e in v.evidence),
-        control_rank(v) if lives else 1,
+        (control_place(v) if counting else control_rank(v)) if lives else 1,
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
         (float("inf") if moved is None else moved) if lives else 0.0,
@@ -146,7 +153,8 @@ def why_ahead(first: Variable, second: Variable) -> str:
     before ``second``, with the figures of both (T-1173); "" where it does not come
     before it. For the log: on Boss's PC the value lives were counted on changed 37
     times in six games' runs, and no line said which part of the order moved it."""
-    ahead, behind = belief_rank(first), belief_rank(second)
+    rank = rank_among((first, second))
+    ahead, behind = rank(first), rank(second)
     if ahead >= behind:
         return ""
     part = next(i for i, (a, b) in enumerate(zip(ahead, behind, strict=True)) if a != b)
@@ -157,11 +165,21 @@ def why_ahead(first: Variable, second: Variable) -> str:
     if part == 2:
         return "a button moves the other when it is held, and does not move this one"
     if part == 3:
-        return (
-            "the game said more for it when asked about the controls: "
+        figures = (
             f"{_controls_said(first)} of its falls asked about came as the controls went, "
             f"against {_controls_said(second)}"
         )
+        if counted_on(second) and ahead[3] == 0:
+            return (
+                "the game clearly said more for it than for the one counted on when asked "
+                f"about the controls: {figures}"
+            )
+        if counted_on(second):
+            return (
+                "the game clearly said against the one counted on when asked about the "
+                f"controls: {figures}"
+            )
+        return f"the game said more for it when asked about the controls: {figures}"
     if part == 4:
         return f"the AI is surer of it ({first.confidence.label} against {second.confidence.label})"
     if part == 5:
@@ -201,6 +219,37 @@ def control_rank(v: Variable) -> int:
     lost = sum(e.kind == LOST_CONTROL for e in v.evidence)
     on = sum(e.kind == PLAYED_ON for e in v.evidence)
     return 0 if lost > on else (2 if on > lost else 1)
+
+
+CONTROL_CLEAR = 3  # answers more one way than the other that make a clear verdict (T-1176)
+
+
+def control_place(v: Variable) -> int:
+    """What the game said of the controls at a lives guess's falls, read while lives
+    are counted on one of the guesses compared (T-1176): 0 where the game clearly said
+    more for it (``CONTROL_CLEAR`` more falls as the controls went than while the
+    player could still play), 2 where it said more against it, 1 otherwise. For the
+    guess counted on (``COUNTED_ON``) "against" must be as clear: it stays at 1 until
+    then. :func:`control_rank` is the reading where nothing is counted on yet.
+
+    The answers come one at a time, and one more or less is no finding. On Boss's PC
+    Bomberman's life count gave way 12 times in six goes as a rival's answers went
+    1 of 1, 1 of 2, 3 of 6 against its own 0 of 1 and 2 of 6, and came back each time;
+    in three more games one answer moved the count to a guess dropped soon after.
+    Each change throws away the go's count."""
+    lost = sum(e.kind == LOST_CONTROL for e in v.evidence)
+    on = sum(e.kind == PLAYED_ON for e in v.evidence)
+    if lost - on >= CONTROL_CLEAR:
+        return 0
+    against = on - lost >= CONTROL_CLEAR if counted_on(v) else on > lost
+    return 2 if against else 1
+
+
+def rank_among(variables: Iterable[Variable]) -> Callable[[Variable], tuple[Any, ...]]:
+    """:func:`belief_rank` as a sort key for these guesses together (T-1176): where
+    lives are counted on one of them, the controls are read by clear verdicts only."""
+    counting = any(v.kind is VariableKind.LIVES and counted_on(v) for v in variables)
+    return lambda v: belief_rank(v, counting)
 
 
 PLAYED = "played"  # evidence: the byte moved a few times in a go the AI played (T-870)
@@ -827,7 +876,7 @@ class Knowledge:
         candidates = self.by_kind(kind)
         if not candidates:
             return None
-        return min(candidates, key=belief_rank)
+        return min(candidates, key=rank_among(candidates))
 
     def confident(self, at_least: Confidence = Confidence.MEDIUM) -> tuple[Variable, ...]:
         with self._lock:
@@ -887,7 +936,8 @@ class Knowledge:
                 and at_least <= v.confidence
                 and (wanted is None or v.region in wanted)
             ]
-        candidates.sort(key=lambda item: belief_rank(item[1]))
+        rank = rank_among([v for _, v in candidates])
+        candidates.sort(key=lambda item: rank(item[1]))
         return tuple(candidates)
 
     @staticmethod
@@ -1218,6 +1268,7 @@ class Knowledge:
 __all__ = [
     "AI",
     "BELIEVED_PER_KIND",
+    "CONTROL_CLEAR",
     "DIGIT_ENCODINGS",
     "INPUT_LINKED",
     "LOST_CONTROL",
@@ -1243,6 +1294,7 @@ __all__ = [
     "address_text",
     "belief_rank",
     "confidence_from_evidence",
+    "control_place",
     "control_rank",
     "counted_on",
     "decode",
@@ -1251,6 +1303,7 @@ __all__ = [
     "plain_names",
     "played_rate",
     "played_words",
+    "rank_among",
     "rejected_by_ai",
     "why_ahead",
 ]

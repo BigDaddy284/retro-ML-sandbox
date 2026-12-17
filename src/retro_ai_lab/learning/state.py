@@ -52,6 +52,7 @@ from retro_ai_lab.understanding.knowledge import (
     VariableKind,
     belief_rank,
     is_mover,
+    rank_among,
 )
 
 DEFAULT_BINS = 8
@@ -481,7 +482,7 @@ def _choose(believed: list[Variable], most: int | None) -> list[Variable]:
         return believed
     order = (*KIND_RANK, *(k for k in VariableKind if k not in KIND_RANK))
     queues: dict[VariableKind, list[Variable]] = {k: [] for k in order}
-    for v in sorted(believed, key=belief_rank):
+    for v in sorted(believed, key=rank_among(believed)):
         queues[v.kind].append(v)
     chosen: list[Variable] = []
     while len(chosen) < most:
