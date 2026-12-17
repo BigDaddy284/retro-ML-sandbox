@@ -71,7 +71,7 @@ from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
 from retro_ai_lab.training.ways import carry
 from retro_ai_lab.understanding.events import EventKind
-from retro_ai_lab.understanding.knowledge import Knowledge, Variable, VariableKind
+from retro_ai_lab.understanding.knowledge import Knowledge, Variable, VariableKind, why_ahead
 
 log = logging.getLogger(__name__)
 
@@ -1098,6 +1098,8 @@ class EpisodeRunner:
         self._watched_setbacks = watched_setbacks  # the values a person penalises (T-964)
         self._deaths = deaths  # what the AI saw before it died (T-968)
         self._watched_last: frozenset[str] | None = None
+        # The AI's own guess last counted on, a kind: its id and its name then (T-1173).
+        self._counted_on: dict[VariableKind, tuple[str, str]] = {}
         self._deaths_from: tuple[int, frozenset[str]] | None = None  # T-1114
         self._watch = watch  # looks at the screen every few steps (T-976)
         self._look_every = look_every
@@ -4200,6 +4202,11 @@ class EpisodeRunner:
         else:
             best = (knowledge.best(VariableKind.LIVES), knowledge.best(VariableKind.HEALTH))
             ids = frozenset(v.id for v in best if v is not None)
+        if yours:
+            self._counted_on = {}  # the person's choice: nothing of the AI's gives way
+            gave_way = []
+        else:
+            gave_way = self._gave_way(knowledge)
         self._signals.watch_setbacks(ids)
         # The game being over is read from the same values, health left out: that is
         # filled up again in play (T-1050).
@@ -4222,6 +4229,32 @@ class EpisodeRunner:
             if yours
             else "the AI's best life count and health guesses",
         )
+        for line in gave_way:
+            log.info("%s", line)
+
+    def _gave_way(self, knowledge: Knowledge) -> list[str]:
+        """Which of the AI's own guesses that lives or health were counted on gave way
+        to another now, and why, a line each (T-1173); notes the ones counted on now."""
+        lines = []
+        for kind in (VariableKind.LIVES, VariableKind.HEALTH):
+            new = knowledge.best(kind)
+            was = self._counted_on.pop(kind, None)
+            if new is None:
+                continue
+            self._counted_on[kind] = (new.id, _named(new))
+            if was is None or was[0] == new.id:
+                continue
+            old = knowledge.get(was[0]) if was[0] in knowledge else None
+            if old is None:
+                why = "the AI no longer has that guess"
+            elif old.rejected:
+                why = "that guess was dropped"
+            elif old.kind is not kind:
+                why = f"the AI now takes that for {old.kind.label.lower()}"
+            else:
+                why = why_ahead(new, old)
+            lines.append(f"{_named(new)} takes the place of {was[1]}: {why}.")
+        return lines
 
     # ------------------------------------------------------------ learning (T-963)
 

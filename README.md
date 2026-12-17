@@ -962,7 +962,9 @@ a life goes, some a moment after the hit and some in the very step of it; a
 clock or an ammunition count falls while the player plays on. The answers
 show on the guess ("Fell as the controls went; they came back 8 steps
 after." or "Fell while the player could still play."), and the guess with
-more of the first is the one lives are counted on. When the AI cannot find a counter on its own (a life
+more of the first is the one lives are counted on. When the value lives are
+counted on changes, the log says which gave way and why (T-1173, "takes the
+place of" in the log). When the AI cannot find a counter on its own (a life
 count changes too rarely for it to be sure), tell it: the "Tell the AI:" row
 has "I just lost a life", "I just got further" and "My score just went up".
 Press one right after it happens; the AI keeps only the bytes that moved the
