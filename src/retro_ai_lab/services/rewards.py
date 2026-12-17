@@ -49,9 +49,9 @@ from retro_ai_lab.understanding.knowledge import (
     DIGIT_ENCODINGS,
     Variable,
     VariableKind,
+    belief_rank,
     is_mover,
     plain_names,
-    rank_among,
 )
 
 logger = logging.getLogger(__name__)
@@ -637,8 +637,7 @@ class RewardService:
         # in jumps and seldom falls in play (T-1157): a guess that falls again and again
         # is a count of something else, whatever seat it holds, and one just watched as
         # a score has shown nothing yet. The row is added for it, and follows only it.
-        seated = knowledge.believed()
-        believed = sorted(seated, key=rank_among(seated))
+        believed = sorted(knowledge.believed(), key=belief_rank)
         scores = [
             v
             for v in believed

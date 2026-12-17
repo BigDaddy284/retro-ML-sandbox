@@ -301,3 +301,12 @@ def test_the_seats_follow_the_count() -> None:
     assert [v.id for v in k.believed(per_kind=1) if v.kind is LIVES] == [count.id]
     order = sorted(k.believed(), key=rank_among(k.believed()))
     assert next(v.id for v in order if v.kind is LIVES) == count.id
+
+
+def test_the_brains_slots_follow_the_count() -> None:
+    from retro_ai_lab.learning.state import _choose
+
+    count, rival = guess(9, MARK), guess(5, LOST)
+    score = guess(1, kind=VariableKind.SCORE)
+    assert [v.offset for v in _choose([rival, count, score], 2)] == [9, 1]
+    assert [v.offset for v in _choose([rival, guess(9), score], 2)] == [5, 1]
