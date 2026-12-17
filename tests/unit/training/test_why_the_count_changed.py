@@ -133,9 +133,8 @@ def test_no_line_for_what_the_person_penalises(lab: Lab, caplog: pytest.LogCaptu
             "ram", LAYOUT.timer, kind=VariableKind.COUNTER, name="Mine", evidence=[]
         )
         asked.add(mine.id)
-        steps(r)
-        # The AI's best guess changes while the person's is counted on, and the
-        # person's penalty goes: the AI's is counted on, and nothing gave way to it.
+        # The AI's best guess changes in the step the person's penalty comes, and
+        # then the penalty goes: the AI's is counted on, and nothing gave way to it.
         heavier(lab, LAYOUT.coins)
         steps(r)
         asked.clear()

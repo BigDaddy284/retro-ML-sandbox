@@ -97,6 +97,11 @@ def test_how_often_it_moved_in_play() -> None:
         "it moved less often while the AI played (2.0 times in 1000 steps against "
         "15.0 times in 1000 steps)"
     )
+    still = guess(3, moved(0, 500))  # played, and it did not move: not "never seen"
+    assert why_ahead(still, seldom) == (
+        "it moved less often while the AI played (0.0 times in 1000 steps against "
+        "2.0 times in 1000 steps)"
+    )
     assert why_ahead(often, never) == (
         "it moved less often while the AI played (15.0 times in 1000 steps against "
         "never seen to move)"
