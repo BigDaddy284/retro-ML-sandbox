@@ -102,7 +102,7 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
-    counted = v.kind in COUNTED_KINDS and any(e.kind == COUNTED_ON for e in v.evidence)
+    counted = counted_on(v)
     if moved is not None and counted:
         moved /= 2
     score = v.kind is VariableKind.SCORE
@@ -115,7 +115,7 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
         (float("inf") if moved is None else moved) if lives else 0.0,
-        v.kind in COUNTED_KINDS and not counted,
+        not counted,
         v.region,
         v.offset,
     )
