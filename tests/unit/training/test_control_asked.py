@@ -25,7 +25,13 @@ from retro_ai_lab.training.episode import NOW_SLOT, EpisodeRunner, EpisodeSignal
 from retro_ai_lab.training.moments import EVERY, Moments
 from retro_ai_lab.training.records import Mode
 from retro_ai_lab.understanding.events import EventKind
-from retro_ai_lab.understanding.knowledge import LOST_CONTROL, PLAYED_ON, Evidence, VariableKind
+from retro_ai_lab.understanding.knowledge import (
+    LOST_CONTROL,
+    PLAYED_ON,
+    Evidence,
+    VariableKind,
+    control_rank,
+)
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training import test_going_back_in_training as in_training
 from tests.unit.training.test_falls_asked import lives_of, setback
@@ -346,7 +352,11 @@ def test_through_the_real_services(lab: Lab, caplog: pytest.LogCaptureFixture) -
     kinds = [e.kind for e in lab.knowledge.get(lives.id).evidence]
     assert kinds.count(LOST_CONTROL) == 1 and PLAYED_ON not in kinds
     clocked = [e.kind for e in lab.knowledge.get(clock.id).evidence]
-    assert clocked.count(PLAYED_ON) >= 2 and LOST_CONTROL not in clocked
+    # Its one fall inside the lost life came as the controls were gone (T-1172: that
+    # is asked at the fall). The falls in play are the more: it still counts against.
+    assert clocked.count(PLAYED_ON) >= 2 and clocked.count(LOST_CONTROL) == 1
+    assert control_rank(lab.knowledge.get(clock.id)) == 2
+    assert control_rank(lab.knowledge.get(lives.id)) == 0
     # The count is still the life count.
     assert lives_of(lab).id == lives.id
     lines = [r.getMessage() for r in caplog.records if "asked the game" in r.getMessage()]

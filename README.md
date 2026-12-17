@@ -955,7 +955,14 @@ on with any you named or answered. Nobody needs to check the rest; tick
 lines containing what you type (a name, an address such as `ram[12]`, or
 "Confirmed by you"), and the box next to it sorts by address, by name or
 "Most sure first", which puts what you confirmed at the top and what you
-rejected at the bottom. When the AI cannot find a counter on its own (a life
+rejected at the bottom. Between its own guesses at the life count the AI also
+asks the game: at a fall of such a value, could the player still play just
+before it, and at the fall itself (T-1172)? A game takes the controls away as
+a life goes, some a moment after the hit and some in the very step of it; a
+clock or an ammunition count falls while the player plays on. The answers
+show on the guess ("Fell as the controls went; they came back 8 steps
+after." or "Fell while the player could still play."), and the guess with
+more of the first is the one lives are counted on. When the AI cannot find a counter on its own (a life
 count changes too rarely for it to be sure), tell it: the "Tell the AI:" row
 has "I just lost a life", "I just got further" and "My score just went up".
 Press one right after it happens; the AI keeps only the bytes that moved the

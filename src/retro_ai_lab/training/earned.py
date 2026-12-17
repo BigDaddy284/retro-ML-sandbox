@@ -38,8 +38,11 @@ steps before it, and the game is asked there the wake-up's own question: do the
 buttons change anything from here? Then on to the fall, and from there, holding
 nothing, the same question at each of ``CONTROL_AFTER`` steps after it, until the
 buttons work again. A game that takes the life sooner than ``CONTROL_BEFORE`` steps
-after the fatal touch was still listening when asked, and reads as one where the
-player still played: the question cannot tell that game's lives from its clocks.
+after the fatal touch was still listening when asked: so where the buttons did
+change something there, the question is asked again at the fall (T-1172), and only
+where they change something there too did the player play through it. (A real
+game's own count read "played on" at every fall and was dropped for it.) The
+question holds the buttons for some frames: a pause over within those is not seen.
 
 :func:`still_screen` asks what a screen is on which nothing the AI sees has changed
 for a while (T-1164). That used to mean a dead screen: the wake button was pressed,
@@ -356,9 +359,11 @@ def control_at_fall(
     the value fell on. They are played again but the last ``CONTROL_BEFORE``, and
     the game is asked there whether holding ``buttons`` changes anything
     (:func:`retro_ai_lab.understanding.wakeup.inputs_matter`, which leaves the game
-    where it was); where it does, the player was still playing. Where it does not,
-    the rest of the moves are played, and then, holding nothing, the game is asked
-    again at each of ``CONTROL_AFTER`` steps after the fall, until it does.
+    where it was). The rest of the moves are played. Where it did, the same is
+    asked at the fall (T-1172: a life may go at the touch): it does there too where
+    the player played through the fall. Where it did not, before or at the fall,
+    the game is asked again, holding nothing, at each of ``CONTROL_AFTER`` steps
+    after the fall, until it does.
 
     None where the moves are fewer than ``CONTROL_BEFORE``, or where with
     ``seconds`` that long has passed on ``clock`` before the answer is known (each
@@ -412,10 +417,15 @@ def control_at_fall(
         connection.call(lambda a: a.load_state(slot))
         play(held[: len(held) - CONTROL_BEFORE])
         connection.call(lambda a: a.set_input(()))
-        if inputs_matter(connection, buttons):
-            return Control(True, None)
+        before = inputs_matter(connection, buttons)
+        if not in_time():
+            return None
         play(held[len(held) - CONTROL_BEFORE :])
         connection.call(lambda a: a.set_input(()))
+        # Still listening that far before: a game may take the life at the touch, so
+        # it is asked again at the fall (T-1172).
+        if before and inputs_matter(connection, buttons):
+            return Control(True, None)  # played through the fall
         played = 0
         for after in CONTROL_AFTER:
             if not in_time():
