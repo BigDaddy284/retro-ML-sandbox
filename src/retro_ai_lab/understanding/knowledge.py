@@ -58,7 +58,7 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 )
 
 
-def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, str, int]:
+def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, bool, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -92,9 +92,19 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
     (T-1117, :func:`control_rank`): one that mostly fell as the controls went and
     came back first, whatever its confidence, and one that mostly fell while the
     player could still play after every one not asked about.
+
+    The guess lives lost (or health) are counted on is marked (T-1174, ``COUNTED_ON``),
+    and keeps its place against a guess no better: among lives and health guesses alike
+    in all the above, its rate of moving counts as half, and it comes before an unmarked
+    one that the address alone would put first. On Boss's PC 11 of 24 changes of the
+    value lives were counted on were made by those last parts (4.1 against 5.0 times in
+    1000 steps; the address), and each throws away the lives counted so far in the go.
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
+    counted = v.kind in COUNTED_KINDS and any(e.kind == COUNTED_ON for e in v.evidence)
+    if moved is not None and counted:
+        moved /= 2
     score = v.kind is VariableKind.SCORE
     held = lives or score  # earned by play, not by a button
     return (
@@ -105,9 +115,19 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
         (float("inf") if moved is None else moved) if lives else 0.0,
+        v.kind in COUNTED_KINDS and not counted,
         v.region,
         v.offset,
     )
+
+
+COUNTED_ON = "counted-on"  # evidence: lives lost (or health) are counted on this guess (T-1174)
+COUNTED_ON_WORDS = "The AI counts lives lost on it."
+
+
+def counted_on(v: Variable) -> bool:
+    """Whether this is the guess of its kind that lives lost are counted on (T-1174)."""
+    return v.kind in COUNTED_KINDS and any(e.kind == COUNTED_ON for e in v.evidence)
 
 
 def _controls_said(v: Variable) -> str:
@@ -150,10 +170,17 @@ def why_ahead(first: Variable, second: Variable) -> str:
             f"{sum(e.weight for e in second.evidence):.1f})"
         )
     if part == 6:
-        return (
-            "it moved less often while the AI played "
-            f"({_rate_said(first)} against {_rate_said(second)})"
-        )
+        rates = f"({_rate_said(first)} against {_rate_said(second)})"
+        if counted_on(first):
+            return (
+                "lives are counted on it already, and the other did not move less than "
+                f"half as often {rates}"
+            )
+        if counted_on(second):
+            return f"it moved less than half as often as the one counted on {rates}"
+        return f"it moved less often while the AI played {rates}"
+    if part == 7:
+        return "it is the one counted on already, and the two are otherwise alike"
     return "the two are alike, and it comes first in the game's memory"
 
 
@@ -312,6 +339,10 @@ class VariableKind(Enum):
     @property
     def label(self) -> str:
         return self.value.replace("_", " ").capitalize()
+
+
+# The kinds lives lost are counted on, one guess of each (T-1174).
+COUNTED_KINDS = (VariableKind.LIVES, VariableKind.HEALTH)
 
 
 @dataclass(frozen=True, slots=True)
@@ -992,6 +1023,22 @@ class Knowledge:
         with self._lock:
             return self.update(var_id, evidence=self.get(var_id).evidence + tuple(evidence))
 
+    def count_on(self, var_id: str) -> Variable:
+        """Mark this guess as the one of its kind that lives lost are counted on, and
+        take the mark from the others (T-1174); a life count and a health guess are
+        each marked. Changes nothing, the version included, where it alone has it."""
+        with self._lock:
+            chosen = self.get(var_id)
+            other = tuple(k for k in COUNTED_KINDS if k is not chosen.kind)
+            for v in tuple(self._variables.values()):
+                marked = any(e.kind == COUNTED_ON for e in v.evidence)
+                if v.id == var_id:
+                    if not marked:
+                        self.support(var_id, Evidence(COUNTED_ON, COUNTED_ON_WORDS, 0.0))
+                elif marked and v.kind not in other:
+                    self.update(v.id, evidence=tuple(e for e in v.evidence if e.kind != COUNTED_ON))
+            return self.get(var_id)
+
     def confirm(self, var_id: str, *, by: str = "user") -> Variable:
         """A person says the belief is right."""
         proof = Evidence("user", f"Confirmed by {by}.", weight=0.0)
@@ -1197,6 +1244,7 @@ __all__ = [
     "belief_rank",
     "confidence_from_evidence",
     "control_rank",
+    "counted_on",
     "decode",
     "is_mover",
     "lost_control_words",

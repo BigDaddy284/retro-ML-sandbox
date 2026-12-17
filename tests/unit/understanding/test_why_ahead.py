@@ -10,6 +10,7 @@ import itertools
 from dataclasses import replace
 
 from retro_ai_lab.understanding.knowledge import (
+    COUNTED_ON,
     INPUT_LINKED,
     LOST_CONTROL,
     PLAYED,
@@ -41,6 +42,7 @@ def guess(offset: int = 5, *evidence: Evidence, weight: float = 3.0, **kw: objec
 LOST = Evidence(LOST_CONTROL, lost_control_words(8), 0.0)
 ON = Evidence(PLAYED_ON, "", 0.0)
 BUTTON = Evidence(INPUT_LINKED, "", 0.0)
+COUNTED = Evidence(COUNTED_ON, "", 0.0)  # lives are counted on it (T-1174)
 
 
 def moved(times: int, steps: int) -> Evidence:
@@ -130,7 +132,8 @@ WORDS = (
     "the game said more for it",
     "the AI is surer of it",
     "it has more evidence",
-    "it moved less often",
+    ("it moved less often", "it moved less than half", "lives are counted on it already"),
+    "it is the one counted on already",  # T-1174: the key has this part since
     "the two are alike",
     "the two are alike",
 )
@@ -151,6 +154,8 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
                 (LOST, ON, ON),
                 (moved(1, 500),),
                 (moved(7, 500), LOST),
+                (COUNTED,),
+                (COUNTED, moved(3, 500)),
             ),
             (False, True),
         )
@@ -170,4 +175,4 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
         part = next(i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
         assert why.startswith(WORDS[part]), (part, why)
         seen.add(part)
-    assert seen == {0, 1, 2, 3, 4, 5, 6, 8}  # every part but the region: all are in one
+    assert seen == {0, 1, 2, 3, 4, 5, 6, 7, 9}  # every part but the region: all are in one

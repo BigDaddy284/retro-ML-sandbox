@@ -4207,6 +4207,7 @@ class EpisodeRunner:
             gave_way = []
         else:
             gave_way = self._gave_way(knowledge)
+            self._deaths_from = (knowledge.version, asked)  # the marks are this choice's own
         self._signals.watch_setbacks(ids)
         # The game being over is read from the same values, health left out: that is
         # filled up again in play (T-1050).
@@ -4242,6 +4243,7 @@ class EpisodeRunner:
             if new is None:
                 continue
             self._counted_on[kind] = (new.id, _named(new))
+            knowledge.count_on(new.id)  # it keeps its place against one no better (T-1174)
             if was is None or was[0] == new.id:
                 continue
             old = knowledge.get(was[0]) if was[0] in knowledge else None
