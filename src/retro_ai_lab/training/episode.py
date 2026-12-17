@@ -4207,6 +4207,8 @@ class EpisodeRunner:
             gave_way = []
         else:
             gave_way = self._gave_way(knowledge)
+            # The marks are this choice's own: they are no reason to choose again.
+            self._deaths_from = (knowledge.version, asked)
         self._signals.watch_setbacks(ids)
         # The game being over is read from the same values, health left out: that is
         # filled up again in play (T-1050).
@@ -4243,6 +4245,7 @@ class EpisodeRunner:
                 continue
             self._counted_on[kind] = (new.id, _named(new))
             if was is None or was[0] == new.id:
+                knowledge.count_on(new.id)
                 continue
             old = knowledge.get(was[0]) if was[0] in knowledge else None
             if old is None:
@@ -4254,6 +4257,9 @@ class EpisodeRunner:
             else:
                 why = why_ahead(new, old)
             lines.append(f"{_named(new)} takes the place of {was[1]}: {why}.")
+            # Marked once the reason is worded: it keeps its place against one no
+            # better from here (T-1174).
+            knowledge.count_on(new.id)
         return lines
 
     # ------------------------------------------------------------ learning (T-963)
