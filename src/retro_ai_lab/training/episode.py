@@ -171,6 +171,15 @@ DEAD_PRESSES = 3
 # Times running a standstill is asked about and the game answers, but not as it does
 # in play, after which the go ends (T-1170).
 NOT_PLAY_ASKS = 3
+# With a sign of the game being over put off (T-1171), the game is asked what its
+# buttons move every so many steps, whether or not anything stands still (T-1175): a
+# title's cycle and a demo keep what the AI sees changing. This many answers running
+# that are not as where the go began say the game is over after all: at 4 frames a
+# step that is 8 seconds of no play, more than a card between levels takes. And no
+# more questions than this for one go's signs.
+OVER_ASK_EVERY = 40
+OVER_NOES = 3
+OVER_ASKS_MOST = 8
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
@@ -1178,6 +1187,11 @@ class EpisodeRunner:
         # that it plays on, and what this go's log has said of it.
         self._ask_still = ask_still
         self._still_began = -1
+        # A sign put off is asked about again (T-1175): the step it was first seen put
+        # off at, the questions asked since, and the answers against running.
+        self._over_since: int | None = None
+        self._over_asked = 0
+        self._over_noes = 0
         self._still_next = 0
         self._still_asks = 0
         self._played_on_still = 0  # standstills of this go the game said were play
@@ -1645,6 +1659,7 @@ class EpisodeRunner:
         self._from_start = False
         self._still_said = False
         self._still_began, self._still_next, self._still_asks = -1, 0, 0
+        self._over_since, self._over_asked, self._over_noes = None, 0, 0
         self._played_on_still = 0
         self._still_told = set()
         self._put_back_said = False
@@ -1925,6 +1940,8 @@ class EpisodeRunner:
             if self._steps == HELD_AT and not self._ask_held():
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
+                return False
+            if not self._over_asked_again():
                 return False
             back = self._times_back
             if not self._look_ahead():
@@ -2294,6 +2311,54 @@ class EpisodeRunner:
         )
         self._ended_by = "stuck"
         self._signals.stop()
+        return True
+
+    def _over_asked_again(self) -> bool:
+        """With a sign of the game being over put off, ask the game now and then whether
+        it is still played (T-1175). False if the link dropped.
+
+        T-1171 believes the sign at a standstill that is dead or is not play. On Boss's
+        PC a title's cycle moved what the AI sees every 64 steps and a demo more often
+        still: in 600 steps after the last life the game was asked once, or never. So
+        every ``OVER_ASK_EVERY`` steps the buttons are asked what they move here, off
+        the record, and that is held against what they move where the go began.
+        ``OVER_NOES`` answers running that are not as at the start: the game is over
+        after all, and the go ends as this step is settled. An answer as at the start
+        begins the count again. ``OVER_ASKS_MOST`` questions at most in a go.
+        """
+        if not self._signals.put_off:
+            self._over_since, self._over_noes = None, 0
+            return True
+        if self._over_since is None:
+            self._over_since = self._steps
+        if self._over_asked >= OVER_ASKS_MOST:
+            return True
+        if (self._steps - self._over_since) % OVER_ASK_EVERY or self._steps == self._over_since:
+            return True
+        start = self._start_noted_late()
+        if self._ended_by is not None:
+            return False
+        if not start:
+            return True  # nothing to hold the answer against
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                moves = moves_here(self._connection, control_buttons(self._agent.space))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        self._over_asked += 1
+        if as_at_start(start, moves):
+            self._over_noes = 0
+            return True
+        self._over_noes += 1
+        if self._over_noes >= OVER_NOES:
+            self._signals.over_after_all(
+                "answers its buttons, but not as it does where the go began"
+                if moves
+                else "does not listen to its buttons"
+            )
         return True
 
     def _start_noted_late(self) -> frozenset[tuple[str, int]]:
