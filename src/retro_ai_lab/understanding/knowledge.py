@@ -110,6 +110,53 @@ def belief_rank(v: Variable) -> tuple[bool, bool, bool, int, int, float, float, 
     )
 
 
+def _controls_said(v: Variable) -> str:
+    lost = sum(e.kind == LOST_CONTROL for e in v.evidence)
+    asked = lost + sum(e.kind == PLAYED_ON for e in v.evidence)
+    return f"{lost} of {asked}"
+
+
+def _rate_said(v: Variable) -> str:
+    moved = played_rate(v)
+    return "never seen to move" if moved is None else f"{1000 * moved:.1f} times in 1000 steps"
+
+
+def why_ahead(first: Variable, second: Variable) -> str:
+    """In plain words, the first part of :func:`belief_rank` in which ``first`` comes
+    before ``second``, with the figures of both (T-1173); "" where it does not come
+    before it. For the log: on Boss's PC the value lives were counted on changed 37
+    times in six games' runs, and no line said which part of the order moved it."""
+    ahead, behind = belief_rank(first), belief_rank(second)
+    if ahead >= behind:
+        return ""
+    part = next(i for i, (a, b) in enumerate(zip(ahead, behind, strict=True)) if a != b)
+    if part == 0:
+        return "you confirmed it"
+    if part == 1:
+        return "it is held as decimal digits, as a score is shown"
+    if part == 2:
+        return "a button moves the other when it is held, and does not move this one"
+    if part == 3:
+        return (
+            "the game said more for it when asked about the controls: "
+            f"{_controls_said(first)} of its falls asked about came as the controls went, "
+            f"against {_controls_said(second)}"
+        )
+    if part == 4:
+        return f"the AI is surer of it ({first.confidence.label} against {second.confidence.label})"
+    if part == 5:
+        return (
+            f"it has more evidence ({sum(e.weight for e in first.evidence):.1f} against "
+            f"{sum(e.weight for e in second.evidence):.1f})"
+        )
+    if part == 6:
+        return (
+            "it moved less often while the AI played "
+            f"({_rate_said(first)} against {_rate_said(second)})"
+        )
+    return "the two are alike, and it comes first in the game's memory"
+
+
 LOST_CONTROL = "lost-control"  # evidence: it fell as the controls went and came back (T-1117)
 PLAYED_ON = "played-on"  # evidence: it fell while the player could still play (T-1117)
 PLAYED_ON_WORDS = "Fell while the player could still play."
@@ -1157,4 +1204,5 @@ __all__ = [
     "played_rate",
     "played_words",
     "rejected_by_ai",
+    "why_ahead",
 ]
