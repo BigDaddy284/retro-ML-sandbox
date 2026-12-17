@@ -4207,6 +4207,8 @@ class EpisodeRunner:
             gave_way = []
         else:
             gave_way = self._gave_way(knowledge)
+            # The marks are this choice's own: they are no reason to choose again.
+            self._deaths_from = (knowledge.version, asked)
         self._signals.watch_setbacks(ids)
         # The game being over is read from the same values, health left out: that is
         # filled up again in play (T-1050).

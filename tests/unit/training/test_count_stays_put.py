@@ -38,14 +38,19 @@ def alike(lab: Lab) -> str:
     return v.id
 
 
-def test_the_first_choice_is_marked(lab: Lab) -> None:
+def test_the_first_choice_is_marked(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
     r = go(lab)
     first = lab.knowledge.best(LIVES)
     assert first is not None and first.offset == LAYOUT.lives and counted_on(first)
     assert marked(lab) == {first.id}
     version = lab.knowledge.version
-    step(r, lab, 3)
-    assert lab.knowledge.version == version  # marked once, and not chosen again for it
+    chosen: list[object] = []
+    monkeypatch.setattr(r, "_watch_deaths", chosen.append)
+    for _ in range(3):
+        assert r.step()  # type: ignore[attr-defined]
+    # Marked once, and the mark is no reason to choose again: what a caller set to be
+    # watched after the go began stands.
+    assert lab.knowledge.version == version and chosen == []
 
 
 def test_a_rival_alike_does_not_take_the_count(lab: Lab, caplog: pytest.LogCaptureFixture) -> None:
