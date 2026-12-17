@@ -13,8 +13,8 @@ import logging
 import pytest
 
 from retro_ai_lab.services import DiscoveryUpdated
-from retro_ai_lab.understanding import VariableKind
-from retro_ai_lab.understanding.knowledge import COUNTED_ON, counted_on
+from retro_ai_lab.understanding import Evidence, VariableKind
+from retro_ai_lab.understanding.knowledge import COUNTED_ON, counted_on, played_words
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_count_followed import go, heavier, step, watched
 from tests.unit.training.test_going_back import LAYOUT, SURE, Lab
@@ -119,3 +119,26 @@ def test_nothing_is_marked_while_a_persons_penalty_is_counted_on(lab: Lab) -> No
     for _ in range(2):
         assert r.step()  # type: ignore[attr-defined]
     assert watched(r) == frozenset({other.id}) and marked(lab) == {other.id}
+
+
+def test_the_line_says_what_moved_the_one_counted_on(
+    lab: Lab, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The reason is worded while the one that gives way still has its mark."""
+    r = go(lab)
+    step(r, lab, 2)
+    with caplog.at_level(logging.INFO, logger=LOG):
+        v = lab.knowledge.propose(
+            "ram",
+            LAYOUT.on_ground,
+            kind=LIVES,
+            name="Rival",
+            evidence=[*SURE, Evidence("played", played_words(2, 1000), 0.0)],
+        )
+        lab.bus.publish(DiscoveryUpdated((v,), (), (), ()))
+        step(r, lab, 2)
+    assert [m for m in said(caplog) if "takes the place of" in m] == [
+        f"Rival at ram[{LAYOUT.on_ground}] takes the place of Lives at ram[{LAYOUT.lives}]: it "
+        "moved less than half as often as the one counted on (2.0 times in 1000 steps against "
+        "never seen to move)."
+    ]

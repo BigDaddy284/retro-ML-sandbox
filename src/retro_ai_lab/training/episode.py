@@ -4244,8 +4244,8 @@ class EpisodeRunner:
             if new is None:
                 continue
             self._counted_on[kind] = (new.id, _named(new))
-            knowledge.count_on(new.id)  # it keeps its place against one no better (T-1174)
             if was is None or was[0] == new.id:
+                knowledge.count_on(new.id)
                 continue
             old = knowledge.get(was[0]) if was[0] in knowledge else None
             if old is None:
@@ -4257,6 +4257,9 @@ class EpisodeRunner:
             else:
                 why = why_ahead(new, old)
             lines.append(f"{_named(new)} takes the place of {was[1]}: {why}.")
+            # Marked once the reason is worded: it keeps its place against one no
+            # better from here (T-1174).
+            knowledge.count_on(new.id)
         return lines
 
     # ------------------------------------------------------------ learning (T-963)
