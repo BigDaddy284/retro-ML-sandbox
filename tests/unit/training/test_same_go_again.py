@@ -289,6 +289,20 @@ def test_nothing_before_any_go() -> None:
     assert route.end() is False and route.again_cut == 0
 
 
+def test_a_go_that_hardly_played_on_is_no_go_of_a_pair() -> None:
+    route = remembering_way()
+    again(route, after=31)
+    again(route, after=31)
+    again(route, after=31)
+    assert (len(route.moves), route.again_cut, route.aside) == (LONG, 0, ())
+    again(route, after=32)
+    again(route, after=31)  # drops the note
+    again(route, after=32)
+    assert route.again_cut == 0
+    again(route, after=32)
+    assert route.again_cut == 32
+
+
 # ------------------------------------------------------------------ 5: the edges
 
 
@@ -341,41 +355,59 @@ def said_at_the_end(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [rec.getMessage() for rec in caplog.records if rec.name == EPISODE]
 
 
-def test_the_runner_says_so(lab: Lab, caplog: pytest.LogCaptureFixture) -> None:
-    r, route, _harness = remembering(lab)
-    back = lab.move("left")
+class Reporting(Route):
+    """A route that reports, at a go's end, what the test tells it to: the practice
+    game pays a little for whatever a go does after the way, so two goes running
+    that do no better are not to be had from it. What the route itself does is
+    tested above; this is for what the runner says of it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.report: dict[str, object] = {}
+
+    def end(self) -> bool:
+        super().end()
+        for name, value in self.report.items():
+            setattr(self, name, value)
+        return False
+
+
+def test_the_runner_says_what_the_route_reports(lab: Lab, caplog: pytest.LogCaptureFixture) -> None:
+    route = Reporting()
+    r, _route, _harness = remembering(lab, route=route)
     r.begin()
     steps(r, DIED_AT)  # walks into the gap; goes back and finds the way
     across(lab, r)
     r.finish()
-    whole, worth = len(route.moves), route.paid
-    assert whole > 23 and worth > 0
+    whole = len(route.moves)
+    assert whole > 23 and route.paid > 0
 
-    def go(script: list[int]) -> list[str]:
+    def go(**report: object) -> list[str]:
+        route.report = report
         r.begin()
-        began = len(route.moves)
-        assert r.remembered == began
-        lab.agent.script.extend(script)
-        steps(r, began + len(script))
+        assert r.remembered == whole
+        steps(r, whole)
         caplog.clear()
         with caplog.at_level(logging.INFO, logger=EPISODE):
             r.finish()
         return said_at_the_end(caplog)
 
-    fro = [back] * 5  # no new ground: nothing more is paid
-    assert go(fro) == [] and (len(route.moves), route.paid) == (whole, worth)
-    cut = min(whole, 32)
-    assert go(fro) == [
+    assert go() == []
+    assert go(_again_cut=32) == [
         "Two goes running the AI played all of the way it remembers, did no better "
         "after it and ended after the same number of steps. Its next go leaves the way "
-        f"{cut} steps before its end and plays on from there itself; the way as it was "
-        "is kept, and taken back if that does no better."
+        "32 steps before its end and plays on from there itself; the way as it was is "
+        "kept, and taken back if that does no better."
     ]
-    assert len(route.moves) == whole - cut and len(route.aside) == whole
-    # The trial: from there the go walks back and gets nowhere.
-    assert go([back] * 3) == [
+    assert "leaves the way 1 step before its end" in go(_again_cut=1)[0]
+    took_back = (
         "The AI left the way it remembers before its end and did no better than with "
-        f"all of it. So it takes that way back: {whole} steps worth {worth:.1f} points, "
-        f"in place of the {whole - cut} it began this go with."
-    ]
-    assert len(route.moves) == whole and route.restored == whole
+        f"all of it. So it takes that way back: {whole} steps worth {route.paid:.1f} "
+        f"points, in place of the {whole} it began this go with."
+    )
+    assert go(_restored=whole, _earlier=True) == [took_back]
+    # Taken back after a cut for a lost life, the words are T-1168's.
+    said = go(_restored=whole, _earlier=False)
+    assert len(said) == 1 and said[0].startswith(
+        "The AI came at the place where a life went from further back"
+    )

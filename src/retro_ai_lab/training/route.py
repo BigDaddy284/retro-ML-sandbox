@@ -84,8 +84,8 @@ A way played whole for the same result is left earlier (T-1177). Where what
 follows the way's end never pays more (it runs into the last life, or the AI's
 own play from there is the same each time), every go is the same go: on one
 game six goes running played 1,534 remembered steps and 600 more for nothing.
-So the route notes a go that played the whole way and did no better, by the
-length of its story, and the next such go as long cuts the end of the way as
+So the route notes a go that played the whole way, at least 32 steps more, and
+did no better, by the length of its story, and the next such go as long cuts the end of the way as
 such a trial, twice as far for each cut since the way was last bettered: the
 next go plays on from an earlier moment.
 """
@@ -751,7 +751,8 @@ class Route:
         neither noted nor counted, so a way taken back and played whole for the same
         length again is cut at once, further back. A go that did not play the whole
         way (it left it, the way was cut or made again in it, its story was cut
-        short) drops the note.
+        short), or played fewer than ``AGAIN_LEAD`` steps on after it (somebody
+        stopped it there), drops the note.
         """
         if better:
             self._same, self._same_cuts = None, 0
@@ -761,6 +762,9 @@ class Route:
         had = len(self._moves)
         if not had or had != self._playing or self._story[:had] != self._moves:
             self._same = None
+            return
+        if len(self._story) - had < AGAIN_LEAD:
+            self._same = None  # it hardly played on: that says nothing of what follows
             return
         if self._same != len(self._story):
             self._same = len(self._story)
