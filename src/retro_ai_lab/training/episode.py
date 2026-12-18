@@ -4389,7 +4389,18 @@ class EpisodeRunner:
             self._rows_gone()
             had, worth = len(self._route.moves), self._route.paid
             better = self._route.end()
-            if self._route.restored:
+            if self._route.restored and self._route.earlier:
+                # The cut for the same go over again was a trial, and did no better.
+                log.info(
+                    "The AI left the way it remembers before its end and did no better "
+                    "than with all of it. So it takes that way back: %d step%s worth "
+                    "%.1f points, in place of the %d it began this go with.",
+                    self._route.restored,
+                    "" if self._route.restored == 1 else "s",
+                    self._route.paid,
+                    self._remembered,
+                )
+            elif self._route.restored:
                 # The cut for a lost life was a trial, and it did no better (T-1168).
                 log.info(
                     "The AI came at the place where a life went from further back and did "
@@ -4412,6 +4423,17 @@ class EpisodeRunner:
                     worth,
                     self._route.unplayed,
                     "" if self._route.unplayed == 1 else "s",
+                )
+            if self._route.again_cut:
+                # The whole way and nothing more, go after go (T-1177).
+                log.info(
+                    "Two goes running the AI played all of the way it remembers, did no "
+                    "better after it and ended after the same number of steps. Its next "
+                    "go leaves the way %d step%s before its end and plays on from there "
+                    "itself; the way as it was is kept, and taken back if that does no "
+                    "better.",
+                    self._route.again_cut,
+                    "" if self._route.again_cut == 1 else "s",
                 )
             if better:
                 log.info(
