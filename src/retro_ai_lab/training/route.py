@@ -87,7 +87,10 @@ game six goes running played 1,534 remembered steps and 600 more for nothing.
 So the route notes a go that played the whole way, at least 32 steps more, and
 did no better, by the length of its story, and the next such go as long cuts the end of the way as
 such a trial, twice as far for each cut since the way was last bettered: the
-next go plays on from an earlier moment.
+next go plays on from an earlier moment. And T-1167's pair of goes that leave the
+way at the same step need no longer be paid the same: what a go is paid drifts
+from go to go as rewards come and go, and where it left and how long it was say
+that the rest of the way is not played.
 """
 
 from __future__ import annotations
@@ -200,10 +203,10 @@ class Route:
         # story: the go after came at the place from its first step (T-1127). Not
         # written down.
         self._bare: list[int] = []
-        # Where the last go left the way it began with, how long its story was and
-        # the most it was paid, if it left it and did no better (T-1167). Not written
-        # down.
-        self._left: tuple[int, int, float] | None = None
+        # Where the last go left the way it began with and how long its story was, if
+        # it left it and did no better (T-1167; what it was paid is no part of it since
+        # T-1177). Not written down.
+        self._left: tuple[int, int] | None = None
         self._unplayed = 0
         # The way as it was before it was cut for a lost life (its moves, pay and
         # what paid), until the go after has shown whether it does better (T-1168).
@@ -715,7 +718,7 @@ class Route:
         best = max(paid)
         upto = paid.index(best) + 1
         better = self._better(best, upto)
-        if first and not better and self._left_twice(best):
+        if first and not better and self._left_twice():
             better = self._better(best, upto)
         elif first and better:
             self._left = None
@@ -777,18 +780,21 @@ class Route:
         self._same_cuts += 1
         self._cut_way(keep)
 
-    def _left_twice(self, best: float) -> bool:
-        """The go is over and did no better than the way; ``best`` is the most its
-        story was paid. Where it began with the whole way and left it before its end,
-        that is noted: the step it left at, how long its story was, and ``best``. When
-        the go before was noted with the same three, nothing differs from go to go
-        and the steps of the way after that one are never played: they are dropped,
+    def _left_twice(self) -> bool:
+        """The go is over and did no better than the way. Where it began with the
+        whole way and left it before its end,
+        that is noted: the step it left at and how long its story was. When the go
+        before was noted with the same two, the steps of the way after that one are
+        never played, whatever the two goes were paid (T-1177: what a go is paid
+        drifts as rewards come and go, and on one game three goes running left a way
+        of 374 steps at step 140 for stories of 740 steps, paid 157, 88 and 163 at
+        most, and nothing was dropped): they are dropped,
         the steps kept take this go's figures and end where those pay the most (no
         way with nothing above zero), and the answer is True (T-1167).
 
         A go that played the whole way, one whose way was cut in it (for a lost life,
         for a reward row gone) or made again (T-1026), and one that differs from the
-        go before in any of the three is no second of a pair. Nor is the first go
+        go before in either is no second of a pair. Nor is the first go
         after a better one, or after one of which no story was left: those drop the
         note, and so every way that is not this one has.
         """
@@ -799,7 +805,7 @@ class Route:
         if not had or had != self._playing or at == had:
             self._left = None
             return False
-        left = (at, len(self._story), best)
+        left = (at, len(self._story))
         if left != self._left:
             self._left = left
             return False

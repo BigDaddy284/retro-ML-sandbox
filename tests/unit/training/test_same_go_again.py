@@ -303,6 +303,34 @@ def test_a_go_that_hardly_played_on_is_no_go_of_a_pair() -> None:
     assert route.again_cut == 32
 
 
+# ------------------------------------------------------------------ a way left early
+
+
+@pytest.mark.parametrize(("second", "worth"), [(4.0, 4.0), (6.0, 6.0), (5.0, 5.0)])
+def test_goes_that_leave_the_way_at_the_same_step_need_not_be_paid_the_same(
+    second: float, worth: float
+) -> None:
+    """T-1167's pair, without what the goes were paid: on Boss's PC three goes of
+    Bomberman running left a way of 374 steps at step 140 for stories of 740 steps,
+    paid 157, 88 and 163 at most, and nothing was dropped."""
+    route = Route()
+    route.begin(HERE)
+    played(route, [(A, 1.0), (A, 2.0), (B, 3.0), (B, 4.0), (B, 29.0), (B, 30.0)])
+    assert route.end()
+
+    def leaves(most: float) -> bool:
+        route.begin(HERE)
+        played(route, [(A, 1.0), (A, 2.0), (B, 3.0)])
+        route.went_back(1)
+        played(route, [(A, 2.0), (A, most), (B, most)])
+        return route.end()
+
+    assert leaves(5.0) is False
+    assert (len(route.moves), route.paid, route.unplayed) == (6, 30.0, 0)
+    assert leaves(second) is True
+    assert (route.moves, route.paid, route.unplayed) == ((A, A, A, A), worth, 4)
+
+
 # ------------------------------------------------------------------ 5: the edges
 
 

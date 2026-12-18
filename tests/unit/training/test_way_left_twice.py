@@ -136,10 +136,9 @@ def test_goes_that_leave_at_the_first_step_leave_their_story_where_it_was_paid()
     "other",
     [
         [(C, 2.0), (C, 5.0)],  # a shorter story
-        [(C, 2.0), (C, 4.0), (A, 4.0)],  # paid less at most
-        [(C, 2.0), (C, 6.0), (A, 6.0)],  # paid more at most
+        [(C, 2.0), (C, 5.0), (A, 5.0), (A, 5.0)],  # a longer one
     ],
-    ids=["length", "less", "more"],
+    ids=["shorter", "longer"],  # T-1177: what it was paid no longer makes it differ
 )
 def test_a_second_go_that_differs_changes_nothing_and_is_a_first(
     other: list[tuple[int, float]],
