@@ -778,6 +778,11 @@ aside, the next go comes at the place from further back, and if at its end
 nothing it remembers is paid as much as the way kept aside, it takes that way
 back whole ("it takes that way back" in the log). Before, every such cut was
 for good, and over half an hour the way wore away and the play with it.
+The same trial is made where the AI plays all of its way and nothing after it
+pays more (T-1177): when two goes running do that and are as long, the next
+go leaves the way 32 steps before its end and plays on from there itself,
+and further back each time the way is taken back and played the same again
+("Two goes running the AI played all of the way it remembers" in the log).
 One cut is for good: where the game stands dead (asked, its buttons change
 nothing) and three presses of the button that gets it going have changed
 nothing the AI sees, the go ends there and the way ends a little before the
