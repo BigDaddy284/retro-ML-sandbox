@@ -11,6 +11,8 @@ import pytest
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.core.types import Button
+from retro_ai_lab.training.episode import EpisodeResult
+from retro_ai_lab.training.records import EpisodeRecord, Mode
 from retro_ai_lab.understanding import Encoding, VariableKind
 from tests.real_games import bench
 from tests.real_games.bench import (
@@ -362,3 +364,64 @@ def test_the_command_takes_the_start_and_the_report_says_it(
     assert "started from power on" in capsys.readouterr().out
     assert bench.main(["stub", "--minutes", "1"]) == 0
     assert told[-1] == "game" and made[-1] == ("stub", "game")
+
+
+# ------------------------------------------------- the AI's own goes, apart (T-1181)
+
+
+def test_the_report_puts_the_ai_s_own_goes_in_thirds_apart() -> None:
+    report = Report("stub", 1.0, 4)
+    report.goes = [
+        (1000, Played(points=20, lost=1, frames=900)),
+        (1300, Played(points=40, lost=2, frames=300)),
+        (3599, Played(points=100, lost=1, frames=1000)),
+    ]
+    report.own = [report.goes[1], report.goes[2]]
+    first, second, third = report.own_thirds()
+    assert first == ()
+    assert second == (Played(points=40, lost=2, frames=300),)
+    assert third == (Played(points=100, lost=1, frames=1000),)
+    text = report.text()
+    heading = "On its own (nothing remembered, no going back):"
+    assert heading in text
+    after = text.split(heading)[1].splitlines()[1:4]
+    assert after == [
+        f"  third 1: 0 goes, {Played().describe()}",
+        f"  third 2: 1 goes, {Played(points=40, lost=2, frames=300).describe()}",
+        f"  third 3: 1 goes, {Played(points=100, lost=1, frames=1000).describe()}",
+    ]
+    d = report.to_dict()
+    assert d["own_thirds"] == [
+        {"goes": 0, "points": 0, "lost": 0, "frames": 0, "games": 0},
+        {"goes": 1, "points": 40, "lost": 2, "frames": 300, "games": 0},
+        {"goes": 1, "points": 100, "lost": 1, "frames": 1000, "games": 0},
+    ]
+    assert (
+        Report("stub", 1.0, 4).to_dict()["own_thirds"]
+        == [{"goes": 0, "points": 0, "lost": 0, "frames": 0, "games": 0}] * 3
+    )
+
+
+class _MadeUpGoes(bench.TrainingService):
+    """Training that ends a made-up go every four steps, every fifth of them the AI's
+    own, moving the console on 40 frames a step: what the bench's loop reads."""
+
+    def step(self) -> bool:
+        adapter = self._connection.adapter
+        assert isinstance(adapter, CoreAdapter)
+        adapter.advance_frames(40)
+        self._made = getattr(self, "_made", 0) + 1
+        if self._made % 4 == 0:
+            self._episodes += 1
+            own = self._episodes % 5 == 0
+            result = EpisodeResult(10, 400, 0.0, "max_steps", 10, own=own)
+            self._history.append(EpisodeRecord(self._episodes, Mode.INDEPENDENT, result, 0))
+        return True
+
+
+def test_a_run_reports_the_goes_whose_record_says_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "TrainingService", _MadeUpGoes)
+    report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=0)
+    assert len(report.goes) >= 10
+    assert report.own == [report.goes[i] for i in range(4, len(report.goes), 5)]
+    assert "On its own (nothing remembered, no going back):" in report.text()

@@ -420,6 +420,8 @@ class Report:
     ai: tuple[Played, ...] = ()
     random: tuple[Played, ...] = ()
     start: str = ""  # where the console was when the app first saw it (T-1098)
+    # Of ``goes``, those the AI played on its own: nothing remembered, no going back (T-1181).
+    own: list[tuple[int, Played]] = field(default_factory=list)
 
     @property
     def limit(self) -> int:
@@ -427,8 +429,15 @@ class Report:
 
     def thirds(self) -> tuple[tuple[Played, ...], ...]:
         """The goes of each third of the run, by when they ended."""
+        return self._in_thirds(self.goes)
+
+    def own_thirds(self) -> tuple[tuple[Played, ...], ...]:
+        """The goes the AI played on its own, of each third of the run (T-1181)."""
+        return self._in_thirds(self.own)
+
+    def _in_thirds(self, goes: Sequence[tuple[int, Played]]) -> tuple[tuple[Played, ...], ...]:
         out: tuple[list[Played], ...] = ([], [], [])
-        for frame, played in self.goes:
+        for frame, played in goes:
             out[min(2, 3 * frame // max(1, self.limit))].append(played)
         return tuple(tuple(part) for part in out)
 
@@ -455,6 +464,7 @@ class Report:
             "steps": self.steps,
             "loads": self.loads,
             "thirds": [played(part) for part in self.thirds()],
+            "own_thirds": [played(part) for part in self.own_thirds()],
             "ai": played(self.ai),
             "random": played(self.random),
         }
@@ -467,6 +477,9 @@ class Report:
             "The goes as played (what a rewind undid is not counted):",
         ]
         for number, part in enumerate(self.thirds(), start=1):
+            lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
+        lines.append("On its own (nothing remembered, no going back):")
+        for number, part in enumerate(self.own_thirds(), start=1):
             lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
         if self.ai or self.random:
             lines.append(
@@ -556,6 +569,8 @@ def run(
                     start, fresh = adapter.count.played, False
                 if training.episodes != go:
                     report.goes.append((adapter.frames, adapter.count.played - start))
+                    if training.history and training.history[-1].result.own:
+                        report.own.append(report.goes[-1])  # T-1181
                     go, fresh = training.episodes, True
                     _set_values(rewards, values)
             report.loads = adapter.loads
