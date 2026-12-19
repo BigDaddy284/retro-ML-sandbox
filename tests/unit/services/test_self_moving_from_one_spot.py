@@ -107,7 +107,7 @@ def test_a_knowledge_taken_in_anew_starts_with_no_spots_noted(
 ) -> None:
     from pathlib import Path
 
-    k, vid = score_guess(discovery, connection)
+    _, vid = score_guess(discovery, connection)
     discovery.doubt_self_moving(MOVED, start=A)  # doubted, from A
     shared = Path(str(tmp_path)) / "shared.json"
     discovery.export_to(shared)
