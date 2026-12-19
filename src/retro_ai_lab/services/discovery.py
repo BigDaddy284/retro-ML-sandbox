@@ -26,7 +26,7 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -287,6 +287,8 @@ class DiscoveryService:
         self._unlost = Unearned()  # T-1108: the answers about falls; likewise
         self._game_overs: dict[str, int] = {}  # T-1117: answers that were the game over
         self._played_on: dict[str, list[Evidence]] = {}  # T-1118: held back, see below
+        # T-1188: the starts each guess was seen moving by itself from; likewise.
+        self._alone_from: dict[str, set[Hashable]] = {}
         self._finder: RelationshipFinder | None = None
         self._events = EventLog()
         # Snapshots arrive from the play clock's worker and from the GUI thread
@@ -442,7 +444,11 @@ class DiscoveryService:
             return tuple(changed)
 
     def doubt_self_moving(
-        self, locations: Iterable[tuple[str, int]], *, frame: int | None = None
+        self,
+        locations: Iterable[tuple[str, int]],
+        *,
+        frame: int | None = None,
+        start: Hashable | None = None,
     ) -> tuple[Variable, ...]:
         """These bytes changed while nobody pressed anything (T-855).
 
@@ -452,6 +458,15 @@ class DiscoveryService:
         above one of them when that byte is the top of a clock (T-996,
         :func:`clock_top`): it counts the roll-overs of something that ticks by
         itself. Returns the variables changed.
+
+        ``start`` is the spot the game was played from with nothing pressed (T-1188).
+        The game plays the same from the same spot, so a second look from it is the
+        first again: a guess is dropped only where it was doubted from another start.
+        Seen from the same one, or with no start noted for the doubt (an earlier
+        session's), the doubt stands and the start is noted. On Boss's PC Smash T.V.'s
+        score rose from the spot goes started from with nothing pressed, for something
+        under way when the spot was saved, and two looks from it dropped the score
+        the AI was being paid for. With no ``start`` every second look drops, as before.
         """
         moved = frozenset(locations)
         if not moved:
@@ -488,10 +503,16 @@ class DiscoveryService:
                     )
                 else:
                     continue
+                seen = self._alone_from.setdefault(v.id, set())
                 if any(e.kind == kind for e in v.evidence):
+                    if start is not None and (start in seen or not seen):
+                        seen.add(start)
+                        continue  # the same look again, or one from an unknown start
                     k.support(v.id, Evidence(kind, again, 0.0, frame))
                     lists[1].append(k.reject(v.id, by=AI))
                 else:
+                    if start is not None:
+                        seen.add(start)
                     lists[0].append(k.support(v.id, Evidence(kind, first, 0.0, frame)))
             changed = (*alone[0], *alone[1], *clocks[0], *clocks[1])
             for (doubted, dropped), what in (
@@ -1378,6 +1399,7 @@ class DiscoveryService:
     def _adopt(self, knowledge: Knowledge) -> None:
         with self._lock:
             self._knowledge = knowledge
+            self._alone_from = {}
             self._detector = EventDetector(knowledge)
             self._detector.ask(self._asked)
             self._finder = RelationshipFinder(knowledge, window=self._event_window)

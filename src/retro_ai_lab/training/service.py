@@ -1749,7 +1749,11 @@ class TrainingService:
             # score included: nothing the probe saw says anything about play (T-868).
             return False
         try:  # the same probe shows what moves by itself: doubt those guesses (T-855)
-            self._discovery.doubt_self_moving(probe.self_moving, frame=self._observation.frame)
+            self._discovery.doubt_self_moving(
+                probe.self_moving,
+                frame=self._observation.frame,
+                start=(harness.slot, harness.taken),  # the spot it was played from (T-1188)
+            )
         except (ConfigurationError, UnsupportedCapabilityError) as exc:
             log.info("Could not note the values that move by themselves: %s", exc)
         return True
