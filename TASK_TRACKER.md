@@ -3244,6 +3244,11 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   8. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
 - **Expected changes:** `src/retro_ai_lab/training/service.py`, `src/retro_ai_lab/training/curve.py`, `src/retro_ai_lab/ui/context.py`, `tests/real_games/bench.py`, `tests/unit/training/test_own_goes_in_training.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
 - **Test plan:** the service over the practice hopper behind the real services, as the remembered-way training tests build it (criteria 1 to 6); `describe_own` on made-up records (criterion 5); the context's service (criterion 7). Deliberate breaks, each on a copy of the source and each to fail a test: every go own; the schedule off by one; own goes where it cannot go back; the setting ignored; the doomed-start check fed by own goes; the log line not saying so; `describe_own` counting route-led goes; the app not passing it; a bad value accepted.
+- **Results (19 Dec):**
+  - The new tests: 17 of 17 pass. Each of the 10 deliberate breaks fails at least one test.
+  - `ruff format`, `ruff check` and `mypy` pass; the training, real-game bench, curve and context tests pass here; the whole suite runs on CI.
+  - The real-game bench (Airstriker, seeds 0 and 1, 30 console minutes, against main 74165ea): line for line the same as main. Goes run until the game is over there, and only 3 and 2 goes fit in 30 minutes, so neither run reached its fifth go. What the bench's last check says again: the AI's best move alone scores 6.9 and 5.7 points a life, random buttons 46.0 and 46.7. That is the gap stage 3 is for.
+  - Changed from the plan: `own_every` is off by default and passed by the app's context and the real-game bench, as `keeps_per_go` and `ask_before_waking` are, so the tests that pin runs of five goes or more are unchanged rather than edited. The practice bench does not pass it (it measures the remembered way on fixed levels).
 
 ### T-1179 – A go the AI plays on its own: nothing remembered, no going back
 - **Status:** In progress
