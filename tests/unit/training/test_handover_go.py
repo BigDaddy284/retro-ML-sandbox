@@ -15,7 +15,7 @@ from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.training.episode import EpisodeResult
 from retro_ai_lab.training.route import WAKE
 from tests.unit.training import test_going_back as going_back
-from tests.unit.training.test_going_back import DIED_AT, Lab, steps
+from tests.unit.training.test_going_back import Lab, steps
 from tests.unit.training.test_own_go import WAY, as_it_is, with_a_way
 from tests.unit.training.test_remembered_way import planted, remembering
 
