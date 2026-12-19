@@ -863,6 +863,8 @@ class EpisodeResult:
     # Of the searches after a life lost that found no way: those that kept the change
     # that got furthest and played on from it (T-1060).
     parts_kept: int = 0
+    # Played by the brain alone: nothing remembered, no going back (T-1179).
+    own: bool = False
 
     @property
     def succeeded(self) -> bool:
@@ -873,6 +875,10 @@ class EpisodeResult:
         if self.pressed_on == 0:
             return ""
         return f", pressed on {'once' if self.pressed_on == 1 else f'{self.pressed_on} times'}"
+
+    def describe_own(self) -> str:
+        """ ", played on its own" for a go the brain played alone (T-1179), else ""."""
+        return ", played on its own" if self.own else ""
 
     def describe_remembered(self) -> str:
         """ ", began with the 187 steps it remembered", or "" when it began with none (T-1014)."""
@@ -939,6 +945,7 @@ class EpisodeResult:
             "ways_ahead": self.ways_ahead,
             "ways_ahead_found": self.ways_ahead_found,
             "parts_kept": self.parts_kept,
+            "own": self.own,
         }
 
     @classmethod
@@ -962,6 +969,7 @@ class EpisodeResult:
                 int(data.get("ways_ahead", 0)),
                 int(data.get("ways_ahead_found", 0)),
                 int(data.get("parts_kept", 0)),
+                bool(data.get("own", False)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1250,7 +1258,8 @@ class EpisodeRunner:
         self._press_after = press_after
         self._press_for = press_for
         # The best way played, to begin a go with (T-1014, T-1015).
-        self._route = route
+        self._route_kept = route  # seen as self._route, but for a go of its own (T-1179)
+        self._own = False  # this go is the brain's alone (T-1179)
         self._route_left = 0  # moves of it still waiting to be played this go
         self._from_memory = 0  # steps this go has played from it (T-1015)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
@@ -1530,7 +1539,19 @@ class EpisodeRunner:
     @property
     def route(self) -> Route | None:
         """The way this runner remembers from go to go, if it keeps one (T-1014)."""
-        return self._route
+        return self._route_kept
+
+    @property
+    def _route(self) -> Route | None:
+        """The way as this go sees it: none in a go of the brain's own (T-1179), which
+        plays nothing of it and tells it nothing."""
+        return None if self._own else self._route_kept
+
+    @property
+    def own(self) -> bool:
+        """Whether this go is the brain's alone: nothing remembered is played, nothing
+        is gone back for and nothing pressed on for it (T-1179)."""
+        return self._own
 
     @property
     def remembered(self) -> int:
@@ -1590,14 +1611,22 @@ class EpisodeRunner:
         """The time going back is timed on (T-1084): the clock given, or real time."""
         return time.monotonic() if self._way_clock is None else self._way_clock()
 
-    def begin(self, *, restore: bool = True) -> State:
+    def begin(self, *, restore: bool = True, own: bool = False) -> State:
         """Start an episode: restore the checkpoint if there is one, read the first state.
 
         ``restore=False`` carries on from wherever the game is, even with a checkpoint
         (when the child is the one playing).
+
+        ``own`` makes this go the brain's alone (T-1179): the way remembered is neither
+        played nor told anything (it is as it was for the goes after), and nothing goes
+        back after a loss, at a standstill or ahead of one, keeps a life by the count,
+        or presses on. The brain chooses every move but a wake press. For this go only.
         """
         if self.running:
             raise ConfigurationError("An episode is already running.")
+        if not isinstance(own, bool):
+            raise ConfigurationError("own must be true or false.")
+        self._own = own
         self._steps = 0
         self._frames = 0
         self._reward = 0.0
@@ -1625,12 +1654,12 @@ class EpisodeRunner:
                     "The AI left going back alone for a while, after its searches kept "
                     "finding nothing. From this go on it goes back after a life lost again."
                 )
-        self._ways_left = 0 if self._gave_up else self._ways_per_go
-        self._keeps_left = self._keeps_per_go
+        self._ways_left = 0 if self._gave_up or own else self._ways_per_go
+        self._keeps_left = 0 if own else self._keeps_per_go
         self._keeps_missed = 0
         self._keeping = False
         self._stood_left = self._ways_per_go
-        looks = self._looks_ahead and not self._ahead_gave_up
+        looks = self._looks_ahead and not self._ahead_gave_up and not own
         self._ahead_left = self._ways_per_go if looks else 0
         self._ways_ahead = 0
         self._ways_ahead_found = 0
@@ -4508,6 +4537,7 @@ class EpisodeRunner:
             self._ways_ahead,
             self._ways_ahead_found,
             self._parts_kept,
+            self._own,
         )
         self._state = None
         return result

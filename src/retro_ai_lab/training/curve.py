@@ -19,6 +19,8 @@ IMPROVING = "improving"
 SLIPPING = "slipping"
 STEADY = "steady"
 NOTICEABLE = 0.1  # a change smaller than this share of the rewards' spread is noise
+OWN_WINDOW = 5  # the AI's own goes, latest against the ones before (T-1180)
+OWN_HEAD = "On its own, with nothing remembered and no going back, the AI's "
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +159,44 @@ def describe_survival(goes: Sequence[EpisodeRecord], window: int = DEFAULT_WINDO
         f"(was {per_go(earlier):.1f} over the {window} before); the first life lost after "
         f"{first_loss(latest)} on average (was {first_loss(earlier)}). Points per go "
         f"{points(latest):+,.1f} (was {points(earlier):+,.1f}){describe_cost(latest, earlier)}."
+    )
+
+
+def describe_own(goes: Sequence[EpisodeRecord], window: int = OWN_WINDOW) -> str:
+    """How the goes the AI played on its own are doing (T-1180), in plain words.
+
+    Only those goes count (``result.own``): steps, lives lost and pay a go on average,
+    of all of them while there are fewer than two windows, and from then on the last
+    ``window`` against the ``window`` before. "" before the first.
+    """
+    if window < 1:
+        raise ConfigurationError("window must be at least 1.")
+    own = [g for g in goes if g.result.own]
+    if not own:
+        return ""
+
+    def average(part: Sequence[EpisodeRecord]) -> tuple[float, float, float]:
+        n = len(part)
+        return (
+            sum(g.result.steps for g in part) / n,
+            sum(g.result.setbacks for g in part) / n,
+            sum(g.result.reward for g in part) / n,
+        )
+
+    if len(own) < 2 * window:
+        steps, lives, paid = average(own)
+        count = f"{len(own)} go" if len(own) == 1 else f"{len(own)} goes"
+        return (
+            f"{OWN_HEAD}first {count}: {steps:.0f} steps, {lives:.1f} lives lost and "
+            f"{paid:.1f} paid a go on average."
+        )
+    steps, lives, paid = average(own[-window:])
+    was_steps, was_lives, was_paid = average(own[-2 * window : -window])
+    count = f"{window} go" if window == 1 else f"{window} goes"
+    return (
+        f"{OWN_HEAD}last {count}: {steps:.0f} steps, {lives:.1f} lives lost and "
+        f"{paid:.1f} paid a go on average (the {window} before: {was_steps:.0f} steps, "
+        f"{was_lives:.1f} lives, {was_paid:.1f} paid)."
     )
 
 

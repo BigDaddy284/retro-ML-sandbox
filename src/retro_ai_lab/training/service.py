@@ -63,7 +63,12 @@ from retro_ai_lab.services.rewards import RewardService
 from retro_ai_lab.storage.brains import BrainStore
 from retro_ai_lab.storage.ways import WayStore
 from retro_ai_lab.training.brain import Brain
-from retro_ai_lab.training.curve import DEFAULT_WINDOW, LearningCurve, describe_survival
+from retro_ai_lab.training.curve import (
+    DEFAULT_WINDOW,
+    LearningCurve,
+    describe_own,
+    describe_survival,
+)
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.episode import (
     DEFAULT_FRAMES_PER_STEP,
@@ -213,6 +218,9 @@ WAY_SECONDS = 15.0  # the longest a search may hold a step up, on any machine
 # the most, so a go may make many: on the real game it was tried on, a go lost a
 # life twenty times and kept eighteen of them.
 KEEPS_PER_GO = 30
+# One go in so many is the AI's own in the app: nothing remembered, no going back
+# (T-1180), so how well it plays by itself is seen apart from the way it remembers.
+OWN_EVERY = 5
 GIVE_UP_AFTER = 8  # searches in a row for nothing before it stops going back in a game
 # Steps a go may be paid nothing before it presses on with its best-paid button, where
 # it goes back (T-1011): one short of the unchanged steps that end a go as stuck.
@@ -298,6 +306,7 @@ class TrainingService:
         look_ahead: bool = False,
         ways: WayStore | None = None,
         keeps_per_go: int = 0,
+        own_every: int = 0,
         ask_before_waking: bool = False,
     ) -> None:
         _check_algorithm(algorithm)
@@ -311,6 +320,13 @@ class TrainingService:
             raise ConfigurationError("ways_per_go must be a whole number, 0 or more.")
         if isinstance(keeps_per_go, bool) or not isinstance(keeps_per_go, int) or keeps_per_go < 0:
             raise ConfigurationError("keeps_per_go must be a whole number, 0 or more.")
+        if (
+            isinstance(own_every, bool)
+            or not isinstance(own_every, int)
+            or own_every < 0
+            or own_every == 1
+        ):
+            raise ConfigurationError("own_every must be 0 or a whole number of at least 2.")
         if isinstance(stand_after, bool) or not isinstance(stand_after, int) or stand_after < 0:
             raise ConfigurationError("stand_after must be a whole number, 0 or more.")
         if way_seconds is not None and (
@@ -350,6 +366,7 @@ class TrainingService:
         # Going back by the life count alone where the AI has not found itself on the
         # screen (T-1099). The app asks for it too; without, a service trains as before.
         self._keeps_per_go = keeps_per_go
+        self._own_every = own_every  # one go in so many is the brain's alone (T-1180)
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         # Before anything is pressed to wake a game, it is asked whether it listens at
@@ -619,6 +636,23 @@ class TrainingService:
         """Whether a game that looks as if it ignored the AI is first asked, at the spot
         the goes start from, if it listens there (T-1100): what the service was made with."""
         return self._ask_before_waking
+
+    @property
+    def own_every(self) -> int:
+        """One go in this many is played by the AI on its own, where it can go back;
+        0 for none (T-1180)."""
+        return self._own_every
+
+    @property
+    def next_go_own(self) -> bool:
+        """Whether the next go is the AI's own: nothing remembered, no going back (T-1180)."""
+        return (
+            self._own_every > 0
+            and self._mode.ai_plays
+            and self._can_save
+            and self._ways_per_go > 0
+            and (self._episodes + 1) % self._own_every == 0
+        )
 
     @property
     def keeps_per_go(self) -> int:
@@ -1602,7 +1636,7 @@ class TrainingService:
                     self._move_start_past_loss(suspect)
             seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
             self._runner.set_play_seeker(self._look_for_play if seeking else None)
-            self._runner.begin(restore=self._mode.ai_plays)
+            self._runner.begin(restore=self._mode.ai_plays, own=self.next_go_own)
             self._discovery.begin_go()  # what moves from here on was moved by play (T-870)
         except EmulatorError:
             return None
@@ -2140,13 +2174,14 @@ class TrainingService:
         why = self._runner.last_reset if self._runner is not None else ""
         earners = describe_earned(result.earned, most=None)  # the whole breakdown (T-877)
         log.info(
-            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s",
+            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s%s",
             self._episodes,
             result.ended_by,
             result.steps,
             result.frames,
             result.reward,
             f", from {earners}" if earners else "",
+            result.describe_own(),  # the brain's alone (T-1180)
             result.describe_remembered(),  # the way it began with (T-1015)
             result.describe_losses(),  # survival in the log (T-934)
             result.describe_ways(),  # and what going back came to (T-1009)
@@ -2164,6 +2199,8 @@ class TrainingService:
                 self._encoder.describe(),
             )
         self._history.append(record)
+        if result.own:
+            log.info("%s", describe_own(self._history))  # T-1180
         # Every tenth go from the twentieth: is the AI surviving longer? (T-934)
         if self._episodes >= 2 * DEFAULT_WINDOW and self._episodes % DEFAULT_WINDOW == 0:
             log.info("%s", describe_survival(tuple(self._history), DEFAULT_WINDOW))
@@ -2251,6 +2288,8 @@ class TrainingService:
     def _note_doomed_start(self, result: EpisodeResult) -> None:
         """Three restored goes in a row losing their first life at the same early step:
         the spot they start from may lose it by itself; check at the next go (T-961)."""
+        if result.own:
+            return  # the brain's own go: no way back, so its losses say nothing here (T-1180)
         runner = self._runner
         step = result.first_setback_step
         if (
