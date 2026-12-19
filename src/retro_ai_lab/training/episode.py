@@ -2104,11 +2104,18 @@ class EpisodeRunner:
             back = self._times_back
             if not self._ask_falls(fell):
                 return False
-            if not self._fell_anyway:
+            # A go handed over part of the way along (T-1187): the brain takes over at
+            # the step drawn, not at a life the way loses on its way there; the way it
+            # remembers passed that life too. On Boss's PC every Balloon Fight go handed
+            # over past step 801 was the brain's from the life lost there.
+            handing = bool(self._handover) and playing is not None
+            if not self._fell_anyway and not handing:
                 # Asked first (T-1121): a life that went whatever was played is no
                 # reason to doubt the way that was being played when it went.
                 self._doubt_way(from_route)
-            if self._fell_anyway:
+            if handing:
+                self._play_on(playing)
+            elif self._fell_anyway:
                 # The game said nothing played changes it (T-1119): there is no way
                 # past to look for, and the way remembered is not to blame.
                 log.info(
@@ -4576,7 +4583,9 @@ class EpisodeRunner:
             self._ways_ahead_found,
             self._parts_kept,
             self._own,
-            self._handover,
+            # The way's steps played, not the step drawn (T-1187): a go can end, or a
+            # wake press stop the way, before the brain was to take over.
+            self._from_memory if self._handover else 0,
         )
         self._state = None
         return result
