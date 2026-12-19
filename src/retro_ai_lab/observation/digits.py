@@ -204,6 +204,8 @@ def runs_in(
             # Past the lowest digit: an always-nought last digit (higher addresses when
             # the highest digit comes first).
             for _ in range(TRAILING_ZEROS):
+                if hi - lo + 1 >= MAX_DIGITS:
+                    break  # no room: a score is at most eight digits (T-1182)
                 if high_first and hi + 1 < size and still_zero[hi + 1]:
                     hi += 1
                     nought = True
