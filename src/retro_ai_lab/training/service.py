@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import random
 import threading
 import time
 from collections import deque
@@ -66,6 +67,7 @@ from retro_ai_lab.training.brain import Brain
 from retro_ai_lab.training.curve import (
     DEFAULT_WINDOW,
     LearningCurve,
+    describe_handover,
     describe_own,
     describe_survival,
 )
@@ -90,7 +92,7 @@ from retro_ai_lab.training.insights import (
 )
 from retro_ai_lab.training.moments import Moments
 from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
-from retro_ai_lab.training.route import Route
+from retro_ai_lab.training.route import STALE_AFTER, Route
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Confidence, Variable, VariableKind
 from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
@@ -367,6 +369,8 @@ class TrainingService:
         # screen (T-1099). The app asks for it too; without, a service trains as before.
         self._keeps_per_go = keeps_per_go
         self._own_every = own_every  # one go in so many is the brain's alone (T-1180)
+        self._handover_dice = random.Random(seed)  # where a go is handed over (T-1185)
+        self._said_stale = False  # the log has said the way is stale (T-1185)
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         # Before anything is pressed to wake a game, it is asked whether it listens at
@@ -645,14 +649,62 @@ class TrainingService:
 
     @property
     def next_go_own(self) -> bool:
-        """Whether the next go is the AI's own: nothing remembered, no going back (T-1180)."""
-        return (
-            self._own_every > 0
-            and self._mode.ai_plays
-            and self._can_save
-            and self._ways_per_go > 0
-            and (self._episodes + 1) % self._own_every == 0
-        )
+        """Whether the next go is the AI's own: nothing remembered, no going back (T-1180),
+        from the start or handed over part of the way along (T-1185)."""
+        return self.next_go_kind != "route"
+
+    @property
+    def next_go_kind(self) -> str:
+        """What the next go is (T-1185): ``"route"`` (the way remembered first, going
+        back as ever), ``"own"`` (the brain alone from the start) or ``"handover"``
+        (the way up to a step drawn along it, then the brain alone).
+
+        Only where ``own_every`` is set and the go can go back. Of every ``own_every``
+        goes the last is the AI's own; where the way is stale (T-1184) and has two
+        steps or more, the first stays route-led, so that the way can still get
+        better, and the others are handed over."""
+        if not (
+            self._own_every > 0 and self._mode.ai_plays and self._can_save and self._ways_per_go > 0
+        ):
+            return "route"
+        place = (self._episodes + 1) % self._own_every
+        if place == 0:
+            return "own"
+        if place != 1 and self._way_is_stale():
+            return "handover"
+        return "route"
+
+    def _way_is_stale(self) -> bool:
+        route = self._route if self._remember else None
+        return route is not None and route.stale and len(route.moves) >= 2
+
+    def _next_handover(self, kind: str) -> int:
+        """The step the next go is handed over at, drawn along the way: never its first
+        nor past its last but one (T-1185)."""
+        if kind != "handover" or self._route is None:
+            return 0
+        return self._handover_dice.randint(1, len(self._route.moves) - 1)
+
+    def _say_balance(self) -> None:
+        """Say once when the way becomes stale, and once when it is no longer (T-1185)."""
+        if self._own_every <= 0:
+            return
+        stale = self._way_is_stale()
+        if stale == self._said_stale:
+            return
+        self._said_stale = stale
+        if stale:
+            log.info(
+                "The way the AI remembers has not got better in its last %d goes, so from "
+                "now on it plays most goes itself: it plays the way up to a point picked at "
+                "random and carries on from there on its own, with no going back.",
+                STALE_AFTER,
+            )
+        else:
+            log.info(
+                "The way the AI remembers got better again, so it goes back to beginning "
+                "most goes with all of it."
+            )
 
     @property
     def keeps_per_go(self) -> int:
@@ -1636,7 +1688,13 @@ class TrainingService:
                     self._move_start_past_loss(suspect)
             seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
             self._runner.set_play_seeker(self._look_for_play if seeking else None)
-            self._runner.begin(restore=self._mode.ai_plays, own=self.next_go_own)
+            self._say_balance()
+            kind = self.next_go_kind
+            self._runner.begin(
+                restore=self._mode.ai_plays,
+                own=kind != "route",
+                handover=self._next_handover(kind),
+            )
             self._discovery.begin_go()  # what moves from here on was moved by play (T-870)
         except EmulatorError:
             return None
@@ -2199,7 +2257,9 @@ class TrainingService:
                 self._encoder.describe(),
             )
         self._history.append(record)
-        if result.own:
+        if result.own and result.handover:
+            log.info("%s", describe_handover(self._history))  # T-1185
+        elif result.own:
             log.info("%s", describe_own(self._history))  # T-1180
         # Every tenth go from the twentieth: is the AI surviving longer? (T-934)
         if self._episodes >= 2 * DEFAULT_WINDOW and self._episodes % DEFAULT_WINDOW == 0:

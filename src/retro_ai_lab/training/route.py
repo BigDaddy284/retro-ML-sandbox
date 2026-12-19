@@ -125,6 +125,8 @@ SAME_PLACE = 2  # leads either side of a loss within which another was at the sa
 DOUBLINGS = 3  # the most the lead is doubled: eight times as far at the fourth loss
 AGAIN_LEAD = 32  # steps off the end of a way played whole for the same result (T-1177)
 BACKS_MOST = 3  # times running a way kept aside is taken back; then the trial stands (T-1178)
+# Goes ended without the way getting better, after which it is stale (T-1184).
+STALE_AFTER = 3
 
 Part = tuple[str, float]  # a reward row's id, and what it paid at one step
 Parts = tuple[Part, ...]
@@ -179,6 +181,7 @@ class Route:
     """The remembered way, and the story of the go being played."""
 
     def __init__(self) -> None:
+        self._unbettered = 0  # goes ended since the way last got better (T-1184)
         self._start: Hashable | None = None  # where the remembered way starts from
         self._moves: list[int] = []
         self._paid: list[float] = []  # what the go had been paid after each move of the way
@@ -379,6 +382,7 @@ class Route:
         self._restored = 0
         self._same, self._same_cuts, self._again_cut = None, 0, 0
         self._backs = self._let_stand = 0
+        self._unbettered = 0
         self._start = other._start
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
@@ -391,6 +395,7 @@ class Route:
         self._cut_way(0)
         self._aside = None
         self._start = None
+        self._unbettered = 0
         self._stood.clear()
         self._passed.clear()
         self._bare.clear()
@@ -631,6 +636,12 @@ class Route:
             return None
         return moves, paid, by
 
+    def whole_up_to(self, keep: int) -> int:
+        """How many of the way's first ``keep`` steps can be played with no wake press
+        left half done (T-1183): ``keep`` itself, or the step of the first wake press
+        after the last step that was paid for among them."""
+        return self._woken_whole(min(max(keep, 0), len(self._moves)))
+
     def _woken_whole(self, keep: int) -> int:
         """Where to cut the way to keep ``keep`` steps of it, no wake press after the
         last step that was paid for kept."""
@@ -683,6 +694,24 @@ class Route:
         del self._by[keep:]
 
     def end(self) -> bool:
+        """The go is over: :meth:`_end` settles it, and the goes since the way last got
+        better are counted (T-1184): none after a better go, one more after any other."""
+        better = self._end()
+        self._unbettered = 0 if better else self._unbettered + 1
+        return better
+
+    @property
+    def unbettered(self) -> int:
+        """Goes ended since the way was last made better, was forgotten or was taken up
+        (T-1184). Not written down."""
+        return self._unbettered
+
+    @property
+    def stale(self) -> bool:
+        """A way of some steps that ``STALE_AFTER`` goes or more have not made better."""
+        return bool(self._moves) and self._unbettered >= STALE_AFTER
+
+    def _end(self) -> bool:
         """The go is over: :meth:`_end_go` settles what is remembered, and then a way
         kept aside is settled (T-1168). Where this go began with a way cut for a lost
         life, what is remembered now is held against the way as it was before the

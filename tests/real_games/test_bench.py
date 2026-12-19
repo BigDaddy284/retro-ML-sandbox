@@ -425,3 +425,68 @@ def test_a_run_reports_the_goes_whose_record_says_own(monkeypatch: pytest.Monkey
     assert len(report.goes) >= 10
     assert report.own == [report.goes[i] for i in range(4, len(report.goes), 5)]
     assert "On its own (nothing remembered, no going back):" in report.text()
+
+
+# ------------------------------------------- goes handed over part way, apart (T-1185)
+
+
+def test_the_report_puts_goes_handed_over_in_thirds_of_their_own() -> None:
+    report = Report("stub", 1.0, 4)
+    report.goes = [
+        (1000, Played(points=20, lost=1, frames=900)),
+        (1300, Played(points=40, lost=2, frames=300)),
+        (3599, Played(points=100, lost=1, frames=1000)),
+    ]
+    report.handover = [report.goes[0], report.goes[2]]
+    first, second, third = report.handover_thirds()
+    assert first == (Played(points=20, lost=1, frames=900),)
+    assert second == ()
+    assert third == (Played(points=100, lost=1, frames=1000),)
+    assert report.own_thirds() == ((), (), ())  # a go handed over is not one of these
+    text = report.text()
+    heading = "Handed over part of the way along:"
+    assert heading in text
+    after = text.split(heading)[1].splitlines()[1:4]
+    assert after == [
+        f"  third 1: 1 goes, {Played(points=20, lost=1, frames=900).describe()}",
+        f"  third 2: 0 goes, {Played().describe()}",
+        f"  third 3: 1 goes, {Played(points=100, lost=1, frames=1000).describe()}",
+    ]
+    d = report.to_dict()
+    assert d["handover_thirds"] == [
+        {"goes": 1, "points": 20, "lost": 1, "frames": 900, "games": 0},
+        {"goes": 0, "points": 0, "lost": 0, "frames": 0, "games": 0},
+        {"goes": 1, "points": 100, "lost": 1, "frames": 1000, "games": 0},
+    ]
+    assert d["own_thirds"] == [{"goes": 0, "points": 0, "lost": 0, "frames": 0, "games": 0}] * 3
+
+
+class _MadeUpHandovers(bench.TrainingService):
+    """As :class:`_MadeUpGoes`, but of every five goes the fifth is the AI's own from
+    the start and the third and fourth are handed over at step 3."""
+
+    def step(self) -> bool:
+        adapter = self._connection.adapter
+        assert isinstance(adapter, CoreAdapter)
+        adapter.advance_frames(40)
+        self._made = getattr(self, "_made", 0) + 1
+        if self._made % 4 == 0:
+            self._episodes += 1
+            place = self._episodes % 5
+            own, handover = place in (0, 3, 4), 3 if place in (3, 4) else 0
+            result = EpisodeResult(10, 400, 0.0, "max_steps", 10, own=own, handover=handover)
+            self._history.append(EpisodeRecord(self._episodes, Mode.INDEPENDENT, result, 0))
+        return True
+
+
+def test_a_run_keeps_goes_handed_over_apart_from_the_ai_s_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bench, "TrainingService", _MadeUpHandovers)
+    report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=0)
+    assert len(report.goes) >= 10
+    assert report.own == [report.goes[i] for i in range(4, len(report.goes), 5)]
+    assert report.handover == [
+        report.goes[i] for i in range(len(report.goes)) if (i + 1) % 5 in (3, 4)
+    ]
+    assert "Handed over part of the way along:" in report.text()

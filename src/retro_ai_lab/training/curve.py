@@ -21,6 +21,7 @@ STEADY = "steady"
 NOTICEABLE = 0.1  # a change smaller than this share of the rewards' spread is noise
 OWN_WINDOW = 5  # the AI's own goes, latest against the ones before (T-1180)
 OWN_HEAD = "On its own, with nothing remembered and no going back, the AI's "
+HANDOVER_HEAD = "Handed over part of the way along, the AI's "  # T-1185
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,41 +163,69 @@ def describe_survival(goes: Sequence[EpisodeRecord], window: int = DEFAULT_WINDO
     )
 
 
-def describe_own(goes: Sequence[EpisodeRecord], window: int = OWN_WINDOW) -> str:
-    """How the goes the AI played on its own are doing (T-1180), in plain words.
+def _averages(part: Sequence[EpisodeRecord]) -> tuple[float, float, float]:
+    """Steps, lives lost and pay a go on average."""
+    n = len(part)
+    return (
+        sum(g.result.steps for g in part) / n,
+        sum(g.result.setbacks for g in part) / n,
+        sum(g.result.reward for g in part) / n,
+    )
 
-    Only those goes count (``result.own``): steps, lives lost and pay a go on average,
-    of all of them while there are fewer than two windows, and from then on the last
-    ``window`` against the ``window`` before. "" before the first.
-    """
+
+def _goes_words(n: int) -> str:
+    return f"{n} go" if n == 1 else f"{n} goes"
+
+
+def _describe_some(head: str, picked: Sequence[EpisodeRecord], window: int, tail: str) -> str:
+    """The words of :func:`describe_own` and :func:`describe_handover` for the goes
+    ``picked``: all of them under two windows, then the last against the one before.
+    ``tail`` goes before the full stop of the first form."""
     if window < 1:
         raise ConfigurationError("window must be at least 1.")
-    own = [g for g in goes if g.result.own]
-    if not own:
+    if not picked:
         return ""
-
-    def average(part: Sequence[EpisodeRecord]) -> tuple[float, float, float]:
-        n = len(part)
+    if len(picked) < 2 * window:
+        steps, lives, paid = _averages(picked)
         return (
-            sum(g.result.steps for g in part) / n,
-            sum(g.result.setbacks for g in part) / n,
-            sum(g.result.reward for g in part) / n,
+            f"{head}first {_goes_words(len(picked))}: {steps:.0f} steps, {lives:.1f} lives "
+            f"lost and {paid:.1f} paid a go on average{tail}."
         )
-
-    if len(own) < 2 * window:
-        steps, lives, paid = average(own)
-        count = f"{len(own)} go" if len(own) == 1 else f"{len(own)} goes"
-        return (
-            f"{OWN_HEAD}first {count}: {steps:.0f} steps, {lives:.1f} lives lost and "
-            f"{paid:.1f} paid a go on average."
-        )
-    steps, lives, paid = average(own[-window:])
-    was_steps, was_lives, was_paid = average(own[-2 * window : -window])
-    count = f"{window} go" if window == 1 else f"{window} goes"
+    steps, lives, paid = _averages(picked[-window:])
+    was_steps, was_lives, was_paid = _averages(picked[-2 * window : -window])
     return (
-        f"{OWN_HEAD}last {count}: {steps:.0f} steps, {lives:.1f} lives lost and "
+        f"{head}last {_goes_words(window)}: {steps:.0f} steps, {lives:.1f} lives lost and "
         f"{paid:.1f} paid a go on average (the {window} before: {was_steps:.0f} steps, "
-        f"{was_lives:.1f} lives, {was_paid:.1f} paid)."
+        f"{was_lives:.1f} lives, {was_paid:.1f} paid){tail}."
+    )
+
+
+def describe_own(goes: Sequence[EpisodeRecord], window: int = OWN_WINDOW) -> str:
+    """How the goes the AI played on its own from the start are doing (T-1180), in
+    plain words.
+
+    Only those goes count (``result.own``, and since T-1185 not handed over part of
+    the way along): steps, lives lost and pay a go on average, of all of them while
+    there are fewer than two windows, and from then on the last ``window`` against the
+    ``window`` before. "" before the first.
+    """
+    picked = [g for g in goes if g.result.own and not g.result.handover]
+    return _describe_some(OWN_HEAD, picked, window, "")
+
+
+def describe_handover(goes: Sequence[EpisodeRecord], window: int = OWN_WINDOW) -> str:
+    """How the goes handed over to the AI part of the way along are doing (T-1185), as
+    :func:`describe_own` says it of its own goes, with the step they were handed over
+    at on average (of the goes the figures are for)."""
+    if window < 1:
+        raise ConfigurationError("window must be at least 1.")
+    picked = [g for g in goes if g.result.own and g.result.handover]
+    if not picked:
+        return ""
+    shown = picked if len(picked) < 2 * window else picked[-window:]
+    at = sum(g.result.handover for g in shown) / len(shown)
+    return _describe_some(
+        HANDOVER_HEAD, picked, window, f", handed over at step {at:.0f} on average"
     )
 
 
