@@ -631,6 +631,12 @@ class Route:
             return None
         return moves, paid, by
 
+    def whole_up_to(self, keep: int) -> int:
+        """How many of the way's first ``keep`` steps can be played with no wake press
+        left half done (T-1183): ``keep`` itself, or the step of the first wake press
+        after the last step that was paid for among them."""
+        return self._woken_whole(min(max(keep, 0), len(self._moves)))
+
     def _woken_whole(self, keep: int) -> int:
         """Where to cut the way to keep ``keep`` steps of it, no wake press after the
         last step that was paid for kept."""

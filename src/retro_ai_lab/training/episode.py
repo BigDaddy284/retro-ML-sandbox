@@ -865,6 +865,8 @@ class EpisodeResult:
     parts_kept: int = 0
     # Played by the brain alone: nothing remembered, no going back (T-1179).
     own: bool = False
+    # Of such a go, the steps of the way it remembers played first (T-1183).
+    handover: int = 0
 
     @property
     def succeeded(self) -> bool:
@@ -877,8 +879,14 @@ class EpisodeResult:
         return f", pressed on {'once' if self.pressed_on == 1 else f'{self.pressed_on} times'}"
 
     def describe_own(self) -> str:
-        """ ", played on its own" for a go the brain played alone (T-1179), else ""."""
-        return ", played on its own" if self.own else ""
+        """ ", played on its own" for a go the brain played alone (T-1179), ", played
+        on its own from step 12 of the way it remembers" for one handed over part of the
+        way along (T-1183), else ""."""
+        if not self.own:
+            return ""
+        if self.handover:
+            return f", played on its own from step {self.handover} of the way it remembers"
+        return ", played on its own"
 
     def describe_remembered(self) -> str:
         """ ", began with the 187 steps it remembered", or "" when it began with none (T-1014)."""
@@ -946,6 +954,7 @@ class EpisodeResult:
             "ways_ahead_found": self.ways_ahead_found,
             "parts_kept": self.parts_kept,
             "own": self.own,
+            "handover": self.handover,
         }
 
     @classmethod
@@ -970,6 +979,7 @@ class EpisodeResult:
                 int(data.get("ways_ahead_found", 0)),
                 int(data.get("parts_kept", 0)),
                 bool(data.get("own", False)),
+                int(data.get("handover", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1260,6 +1270,7 @@ class EpisodeRunner:
         # The best way played, to begin a go with (T-1014, T-1015).
         self._route_kept = route  # seen as self._route, but for a go of its own (T-1179)
         self._own = False  # this go is the brain's alone (T-1179)
+        self._handover = 0  # steps of the way played before the brain took over (T-1183)
         self._route_left = 0  # moves of it still waiting to be played this go
         self._from_memory = 0  # steps this go has played from it (T-1015)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
@@ -1611,7 +1622,7 @@ class EpisodeRunner:
         """The time going back is timed on (T-1084): the clock given, or real time."""
         return time.monotonic() if self._way_clock is None else self._way_clock()
 
-    def begin(self, *, restore: bool = True, own: bool = False) -> State:
+    def begin(self, *, restore: bool = True, own: bool = False, handover: int = 0) -> State:
         """Start an episode: restore the checkpoint if there is one, read the first state.
 
         ``restore=False`` carries on from wherever the game is, even with a checkpoint
@@ -1621,12 +1632,22 @@ class EpisodeRunner:
         played nor told anything (it is as it was for the goes after), and nothing goes
         back after a loss, at a standstill or ahead of one, keeps a life by the count,
         or presses on. The brain chooses every move but a wake press. For this go only.
+
+        ``handover`` (T-1183), with ``own``: the go first plays that many steps of the
+        way remembered from this start (as many as it has, and none after a wake press
+        that would be left half done), as a way is played, and the brain from there.
+        The way is still told nothing.
         """
         if self.running:
             raise ConfigurationError("An episode is already running.")
         if not isinstance(own, bool):
             raise ConfigurationError("own must be true or false.")
+        if isinstance(handover, bool) or not isinstance(handover, int) or handover < 0:
+            raise ConfigurationError("handover must be a whole number, 0 or more.")
+        if handover and not own:
+            raise ConfigurationError("handover needs own: a go handed over is the AI's own.")
         self._own = own
+        self._handover = 0
         self._steps = 0
         self._frames = 0
         self._reward = 0.0
@@ -1738,7 +1759,24 @@ class EpisodeRunner:
         self._state = self._sighted(self._encoder.encode(snapshot), NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._begin_route()
+        if handover:
+            self._hand_over(handover)
         return self._state
+
+    def _hand_over(self, handover: int) -> None:
+        """Queue the first ``handover`` steps of the kept way, where it belongs to this
+        go's start (T-1183). They are played as a way is (counted as from memory, the
+        learner not asked); the way itself is told nothing, as in any own go."""
+        route = self._route_kept
+        if route is None or not self._restored or self._harness is None:
+            return
+        if route.start != (self._harness.slot, self._harness.taken):
+            return
+        moves = route.moves[: route.whole_up_to(handover)]
+        if any(move >= len(self._agent.space) for move in moves):
+            return  # remembered with other controls
+        self._forced.extend(moves)
+        self._route_left = self._handover = len(moves)
 
     def _sighted(self, state: State, held: int, *, fresh: bool = False) -> State:
         """``state`` with what the screen shows now, for a learner that watches it
@@ -4538,6 +4576,7 @@ class EpisodeRunner:
             self._ways_ahead_found,
             self._parts_kept,
             self._own,
+            self._handover,
         )
         self._state = None
         return result
