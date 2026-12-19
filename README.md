@@ -742,6 +742,15 @@ steps, 3.0 lives lost and 16.0 paid a go on average (the 5 before: 300
 steps, 8.0 lives, 6.0 paid)." Expect these goes to score less than the
 others at first: they are where the AI's own skill is measured.
 
+When the way it remembers has not got better for three goes, the AI leans on
+it less. Of every five goes, one still starts with the whole way (so the way
+can still get better), one is the AI's own from the start, and three play the
+way up to a point picked at random and then hand over to the AI, with no
+going back. The log says when this starts ("has not got better in its last 3
+goes") and when the way gets better again. A handed-over go's line ends
+"played on its own from step N of the way it remembers", and the line after
+it says how those goes are doing.
+
 What it finds is not lost when the go ends. Where the AI can go back, it
 remembers the best go it has played from the spot the goes start from: its
 own button presses, step by step, up to the step at which the go had been

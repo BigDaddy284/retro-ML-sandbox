@@ -422,6 +422,8 @@ class Report:
     start: str = ""  # where the console was when the app first saw it (T-1098)
     # Of ``goes``, those the AI played on its own: nothing remembered, no going back (T-1181).
     own: list[tuple[int, Played]] = field(default_factory=list)
+    # Of ``goes``, those handed over to the AI part of the way along (T-1185).
+    handover: list[tuple[int, Played]] = field(default_factory=list)
 
     @property
     def limit(self) -> int:
@@ -434,6 +436,10 @@ class Report:
     def own_thirds(self) -> tuple[tuple[Played, ...], ...]:
         """The goes the AI played on its own, of each third of the run (T-1181)."""
         return self._in_thirds(self.own)
+
+    def handover_thirds(self) -> tuple[tuple[Played, ...], ...]:
+        """The goes handed over to the AI part of the way along, of each third (T-1185)."""
+        return self._in_thirds(self.handover)
 
     def _in_thirds(self, goes: Sequence[tuple[int, Played]]) -> tuple[tuple[Played, ...], ...]:
         out: tuple[list[Played], ...] = ([], [], [])
@@ -465,6 +471,7 @@ class Report:
             "loads": self.loads,
             "thirds": [played(part) for part in self.thirds()],
             "own_thirds": [played(part) for part in self.own_thirds()],
+            "handover_thirds": [played(part) for part in self.handover_thirds()],
             "ai": played(self.ai),
             "random": played(self.random),
         }
@@ -480,6 +487,9 @@ class Report:
             lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
         lines.append("On its own (nothing remembered, no going back):")
         for number, part in enumerate(self.own_thirds(), start=1):
+            lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
+        lines.append("Handed over part of the way along:")
+        for number, part in enumerate(self.handover_thirds(), start=1):
             lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
         if self.ai or self.random:
             lines.append(
@@ -569,7 +579,10 @@ def run(
                     start, fresh = adapter.count.played, False
                 if training.episodes != go:
                     report.goes.append((adapter.frames, adapter.count.played - start))
-                    if training.history and training.history[-1].result.own:
+                    last = training.history[-1].result if training.history else None
+                    if last is not None and last.handover:
+                        report.handover.append(report.goes[-1])  # T-1185
+                    elif last is not None and last.own:
                         report.own.append(report.goes[-1])  # T-1181
                     go, fresh = training.episodes, True
                     _set_values(rewards, values)
