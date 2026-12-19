@@ -142,7 +142,9 @@ def test_a_way_taken_back_and_played_the_same_again_is_cut_at_once_further_back(
     route = remembering_way()
     again(route)
     again(route)
-    for lead in (64, 128, 256, 256):
+    # T-1178: a way is taken back three times running at most (the fourth trial
+    # stands: test_way_let_stand.py), and the cut doubles without a ceiling.
+    for lead in (64, 128, 256):
         again(route)  # the trial: no better, the way is taken back
         assert len(route.moves) == LONG and route.again_cut == 0
         again(route)  # all of it again, as long as before: cut at once

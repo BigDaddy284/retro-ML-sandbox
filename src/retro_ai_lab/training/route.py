@@ -124,6 +124,7 @@ WAKE = -1
 SAME_PLACE = 2  # leads either side of a loss within which another was at the same place
 DOUBLINGS = 3  # the most the lead is doubled: eight times as far at the fourth loss
 AGAIN_LEAD = 32  # steps off the end of a way played whole for the same result (T-1177)
+BACKS_MOST = 3  # times running a way kept aside is taken back; then the trial stands (T-1178)
 
 Part = tuple[str, float]  # a reward row's id, and what it paid at one step
 Parts = tuple[Part, ...]
@@ -218,8 +219,11 @@ class Route:
         # better, how often the way's end was cut for that since it was last bettered,
         # and the steps the last go's end cut so (T-1177). Not written down.
         self._same: int | None = None
+        self._same_way = 0  # how long the way was when that go was noted
         self._same_cuts = 0
         self._again_cut = 0
+        self._backs = 0  # times running a way kept aside was taken back (T-1178)
+        self._let_stand = 0
         self._earlier = False  # the way kept aside was cut so, not for a lost life
         self._over = True  # no go is being played: end() has nothing to note
 
@@ -296,6 +300,14 @@ class Route:
         return self._again_cut
 
     @property
+    def let_stand(self) -> int:
+        """How many steps the way has that the last go's end let stand though it is paid
+        less than the way kept aside: that one had been taken back ``BACKS_MOST``
+        times running and no go after did better (T-1178). 0 from the next go's
+        beginning."""
+        return self._let_stand
+
+    @property
     def earlier(self) -> bool:
         """Whether the way kept aside, or the one just taken back, had its end cut
         because it was played whole for the same result (T-1177), not for a lost
@@ -366,6 +378,7 @@ class Route:
         self._aside = None
         self._restored = 0
         self._same, self._same_cuts, self._again_cut = None, 0, 0
+        self._backs = self._let_stand = 0
         self._start = other._start
         self._moves, self._paid, self._by = other._moves, other._paid, other._by
         self._stood = other._stood
@@ -402,6 +415,7 @@ class Route:
         self._unplayed = 0
         self._restored = 0
         self._again_cut = 0
+        self._let_stand = 0
         self._over = False
         self._trial = False
         if start is None:
@@ -673,14 +687,33 @@ class Route:
         kept aside is settled (T-1168). Where this go began with a way cut for a lost
         life, what is remembered now is held against the way as it was before the
         cut: paid less, that way is the way again (:attr:`restored`) and the answer
-        is False; paid as much or more, the way kept aside is dropped."""
+        is False; paid as much or more, the way kept aside is dropped.
+
+        A way is taken back ``BACKS_MOST`` times running at most (T-1178): after
+        that no go has done better with it, and the trial stands whatever it was
+        paid (:attr:`let_stand`), with the note of the same go again begun anew. The
+        count begins again there, when a trial stands on its pay and when a go with
+        nothing kept aside does better. Taking the way back puts that note and its
+        count back as they were before the go: a trial paid more than the cut way
+        and less than the whole is no better go."""
+        note = (self._same, self._same_way, self._same_cuts)
         better = self._end_go()
         if not self._trial or self._aside is None:
+            if better and self._aside is None:
+                self._backs = 0
             return better
         moves, paid, by = self._aside
         self._aside = None
         if self.paid >= paid[-1]:
+            self._backs = 0
             return better
+        if self._backs >= BACKS_MOST:
+            self._backs = 0
+            self._let_stand = len(self._moves)
+            self._same, self._same_cuts = None, 0
+            return better
+        self._backs += 1
+        self._same, self._same_way, self._same_cuts = note
         self._moves, self._paid, self._by = moves, paid, by
         self._restored = len(moves)
         self._shortened = self._unplayed = 0
@@ -723,7 +756,7 @@ class Route:
         elif first and better:
             self._left = None
         if first:
-            self._same_again(better)
+            self._same_again(better, upto)
         if not better:
             return False
         self._moves = story[:upto]
@@ -740,17 +773,20 @@ class Route:
             return upto > had and best > self._story_paid[had - 1]
         return best > self.paid
 
-    def _same_again(self, better: bool) -> None:
+    def _same_again(self, better: bool, upto: int) -> None:
         """The go is over. Where it played the whole way it began with and did no
         better, the length of its story is noted; when the go before was noted as
         long, nothing that follows the way's end pays more and the next go would be
         the same again. The way then loses its last ``AGAIN_LEAD`` steps, twice as
-        many for each such cut since it was last bettered (``DOUBLINGS`` times at
-        most), no wake press left half done; the way as it was is kept aside, a trial
+        many for each such cut since it was last bettered (down to the whole way:
+        T-1178), no wake press left half done; the way as it was is kept aside, a trial
         as for a lost life (T-1168), so :meth:`end` after the next go takes it back
         if that go leaves nothing paid as much (T-1177).
 
-        A better go drops the note and the count. The go that tries the cut is
+        A better go drops the note and the count, unless it ended as the go noted:
+        its story as long and the most paid after as many steps (``upto``) as the way
+        noted had. That is the same go again, bettered by what the pay drifted, and
+        the note and count stay (T-1178). The go that tries the cut is
         neither noted nor counted, so a way taken back and played whole for the same
         length again is cut at once, further back. A go that did not play the whole
         way (it left it, the way was cut or made again in it, its story was cut
@@ -758,7 +794,8 @@ class Route:
         stopped it there), drops the note.
         """
         if better:
-            self._same, self._same_cuts = None, 0
+            if self._same != len(self._story) or self._same_way != upto:
+                self._same, self._same_cuts = None, 0
             return
         if self._trial:
             return
@@ -770,9 +807,11 @@ class Route:
             self._same = None  # it hardly played on: that says nothing of what follows
             return
         if self._same != len(self._story):
-            self._same = len(self._story)
+            self._same, self._same_way = len(self._story), had
             return
-        keep = self._woken_whole(max(0, had - (AGAIN_LEAD << min(self._same_cuts, DOUBLINGS))))
+        keep = self._woken_whole(
+            max(0, had - (AGAIN_LEAD << min(self._same_cuts, had.bit_length())))
+        )
         if self._aside is None:
             self._aside = (list(self._moves), list(self._paid), list(self._by))
             self._earlier = True
@@ -842,4 +881,4 @@ class Route:
         self._by = again_by[:keep]
 
 
-__all__ = ["AGAIN_LEAD", "DOUBLINGS", "SAME_PLACE", "WAKE", "Part", "Parts", "Route"]
+__all__ = ["AGAIN_LEAD", "BACKS_MOST", "DOUBLINGS", "SAME_PLACE", "WAKE", "Part", "Parts", "Route"]

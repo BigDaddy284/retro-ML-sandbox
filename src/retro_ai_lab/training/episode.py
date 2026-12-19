@@ -65,7 +65,7 @@ from retro_ai_lab.training.earned import (
 from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
-from retro_ai_lab.training.route import WAKE, Route
+from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
@@ -4411,6 +4411,18 @@ class EpisodeRunner:
                     "" if self._route.restored == 1 else "s",
                     self._route.paid,
                     self._remembered,
+                )
+            if self._route.let_stand:
+                # Taken back time after time, and no go did better with it (T-1178).
+                log.info(
+                    "The AI has taken the way it remembered back %d times running, and no "
+                    "go since did better with it. So this time the other way stands, "
+                    "though it was paid less: it now remembers %d step%s worth %.1f "
+                    "points, and its next go plays on from there.",
+                    BACKS_MOST,
+                    self._route.let_stand,
+                    "" if self._route.let_stand == 1 else "s",
+                    self._route.paid,
                 )
             if self._route.unplayed:
                 # The same go over and over, held against a figure none plays for

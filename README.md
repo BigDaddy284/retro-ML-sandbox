@@ -783,6 +783,10 @@ pays more (T-1177): when two goes running do that and are as long, the next
 go leaves the way 32 steps before its end and plays on from there itself,
 and further back each time the way is taken back and played the same again
 ("Two goes running the AI played all of the way it remembers" in the log).
+A way is taken back three times running at most (T-1178): when no go has
+done better with it by then, the next trial stands though it was paid less
+("this time the other way stands" in the log), and the AI plays on from
+there. Each cut is twice as far back as the last, down to the whole way.
 One cut is for good: where the game stands dead (asked, its buttons change
 nothing) and three presses of the button that gets it going have changed
 nothing the AI sees, the go ends there and the way ends a little before the
