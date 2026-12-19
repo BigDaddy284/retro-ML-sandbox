@@ -25,7 +25,7 @@ from retro_ai_lab.storage import (
     WayStore,
 )
 from retro_ai_lab.training import StepLog, TrainingService
-from retro_ai_lab.training.service import KEEPS_PER_GO
+from retro_ai_lab.training.service import KEEPS_PER_GO, OWN_EVERY
 from retro_ai_lab.ui.bridge import EventBridge
 
 # Where an emulator that keeps save states as files is told to keep them, beside the
@@ -85,6 +85,7 @@ class AppContext:
             ways=self.way_store,  # T-1064: the way it remembers is written down
             keeps_per_go=KEEPS_PER_GO,  # T-1099: a life is gone back for on any game
             ask_before_waking=True,  # T-1100: a start that listens is not woken
+            own_every=OWN_EVERY,  # T-1180: one go in five is the AI's own
         )
         self.saved_ai_store = SavedAiStore(self.data_dir / "saved_ais")
         self.saved_ais = SavedAiService(

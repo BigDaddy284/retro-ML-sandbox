@@ -732,6 +732,16 @@ length runs out part of the way through it. Otherwise the go would end on
 ground it had already covered, nothing of the way would be remembered, and
 the next go would stand at the same wall and search again.
 
+One go in five is different: the AI plays it on its own. It plays nothing
+it remembers and goes back for nothing, so the go shows how well the AI
+plays by itself, apart from what its remembered way scores. Such a go
+changes nothing it remembers. Its line in the log ends "played on its own",
+and the line after it says how those goes are doing, for example "On its
+own, with nothing remembered and no going back, the AI's last 5 goes: 800
+steps, 3.0 lives lost and 16.0 paid a go on average (the 5 before: 300
+steps, 8.0 lives, 6.0 paid)." Expect these goes to score less than the
+others at first: they are where the AI's own skill is measured.
+
 What it finds is not lost when the go ends. Where the AI can go back, it
 remembers the best go it has played from the spot the goes start from: its
 own button presses, step by step, up to the step at which the go had been
