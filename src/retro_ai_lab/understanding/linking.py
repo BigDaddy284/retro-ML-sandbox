@@ -14,6 +14,7 @@ the knowledge had not noticed yet.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -149,6 +150,21 @@ def _evidence(buttons: tuple[str, ...]) -> Evidence:
     )
 
 
+def stick_share(v: Variable) -> float:
+    """Of the button links of ``v``, the share whose buttons name a direction (T-1186).
+
+    Every distinct set of buttons that moved a value is one "changes when ... is held"
+    link, and each adds evidence. On Boss's PC Balloon Fight's flap and fire buttons
+    moved a value in four sets, one of which named Left or Right, and it outranked the
+    positions the stick alone moved: all eight distances were measured from it. 0 for a
+    value with no links. Read from the links' words, in any case."""
+    links = [e for e in v.evidence if e.kind == INPUT_LINKED]
+    if not links:
+        return 0.0
+    steered = sum(bool(DIRECTIONS & set(re.findall(r"[a-z]+", e.detail.lower()))) for e in links)
+    return steered / len(links)
+
+
 def apply_input_links(knowledge: Knowledge, links: InputLinks) -> tuple[Variable, ...]:
     """Fold input links into the knowledge. Returns every variable added or changed.
 
@@ -231,4 +247,5 @@ __all__ = [
     "InputLinks",
     "apply_input_links",
     "find_input_links",
+    "stick_share",
 ]
