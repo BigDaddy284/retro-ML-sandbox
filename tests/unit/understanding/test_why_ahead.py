@@ -132,6 +132,7 @@ WORDS = (
     ("the game said more for it", "the game clearly said"),  # T-1176: by clear verdicts
     "the AI is surer of it",
     "it has more evidence",
+    "lives are counted on it, and the game said more",  # T-1190: the key has this part since
     ("it moved less often", "it moved less than half", "lives are counted on it already"),
     "it is the one counted on already",  # T-1174: the key has this part since
     "the two are alike",
@@ -158,6 +159,7 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
                 (COUNTED, moved(3, 500)),
                 (LOST, LOST, LOST),
                 (COUNTED, ON, ON, ON),
+                (COUNTED, LOST, moved(3, 500)),  # T-1190
             ),
             (False, True),
         )
@@ -178,4 +180,4 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
         part = next(i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
         assert why.startswith(WORDS[part]), (part, why)
         seen.add(part)
-    assert seen == {0, 1, 2, 3, 4, 5, 6, 7, 9}  # every part but the region: all are in one
+    assert seen == {0, 1, 2, 3, 4, 5, 6, 7, 8, 10}  # every part but the region: all are in one

@@ -60,7 +60,7 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 
 def belief_rank(
     v: Variable, counting: bool = False
-) -> tuple[bool, bool, bool, int, int, float, float, bool, str, int]:
+) -> tuple[bool, bool, bool, int, int, float, bool, float, bool, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -106,6 +106,13 @@ def belief_rank(
     :func:`rank_among` finds out), the controls are read by clear verdicts only
     (T-1176, :func:`control_place`): one answer more or less is no finding, and the
     count holds its place until the game clearly says more for another.
+
+    And before the rate of moving, the guess counted on whose falls the game has said
+    came as the controls went more often than in play (T-1190, :func:`_held_by_falls`)
+    comes before one that is not: on Boss's PC Balloon Fight's real count (2 of 2 such
+    falls) gave its place to a value that moved once a go and that the game had said
+    nothing of, "less than half as often", and most goes after it played on through a
+    game over without seeing it.
     """
     lives = v.kind is VariableKind.LIVES
     moved = played_rate(v) if lives else None
@@ -121,11 +128,21 @@ def belief_rank(
         (control_place(v) if counting else control_rank(v)) if lives else 1,
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
+        not _held_by_falls(v),
         (float("inf") if moved is None else moved) if lives else 0.0,
         not counted,
         v.region,
         v.offset,
     )
+
+
+def _held_by_falls(v: Variable) -> bool:
+    """Whether lives are counted on this guess and the game has said more of its falls
+    came as the controls went than while the player could still play (T-1190)."""
+    if not counted_on(v):
+        return False
+    lost = sum(e.kind == LOST_CONTROL for e in v.evidence)
+    return lost > sum(e.kind == PLAYED_ON for e in v.evidence)
 
 
 COUNTED_ON = "counted-on"  # evidence: lives lost (or health) are counted on this guess (T-1174)
@@ -188,6 +205,12 @@ def why_ahead(first: Variable, second: Variable) -> str:
             f"{sum(e.weight for e in second.evidence):.1f})"
         )
     if part == 6:
+        return (
+            "lives are counted on it, and the game said more of its falls came as the "
+            f"controls went than in play ({_controls_said(first)}), as it has not of the "
+            f"other ({_controls_said(second)})"
+        )
+    if part == 7:
         rates = f"({_rate_said(first)} against {_rate_said(second)})"
         if counted_on(first):
             return (
@@ -197,7 +220,7 @@ def why_ahead(first: Variable, second: Variable) -> str:
         if counted_on(second):
             return f"it moved less than half as often as the one counted on {rates}"
         return f"it moved less often while the AI played {rates}"
-    if part == 7:
+    if part == 8:
         return "it is the one counted on already, and the two are otherwise alike"
     return "the two are alike, and it comes first in the game's memory"
 
