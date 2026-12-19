@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1184 | The way the AI remembers counts the goes since it last got better. `Route.unbettered` counts the goes ended since the way was last made better (0 after a better go, a forgotten way, or one taken up from before); `Route.stale` is a way of some steps with `STALE_AFTER` (3) or more. | 8 | In progress | – | – |
 | T-1183 | A go of the AI's own can be handed over part of the way along. `begin(own=True, handover=N)` plays the first N steps of the way the AI remembers (no wake press left half done), then the brain alone, with no going back; the way is left as it was, and the record says where it was handed over. | 8 | In progress | – | – |
 | T-1182 | A run of digits is never longer than a score may be. On Boss's PC (19 Dec, the one-hour baseline on c7edd1a) the review of the AI's guesses failed 5,011 times in Smash T.V. and 18,642 times in Bubble Bobble with "A digits_le value takes 1 to 8 bytes, not 9": eight neighbouring digit bytes had changed and the stored nought past them was taken in on top. The stored nought is now taken in only where the run is shorter than eight. | 8 | In progress | – | – |
 | T-1181 | The real-game bench reports the AI's own goes apart. Its report gives, beside the goes as played, the goes the AI played on its own (T-1180) by thirds of the run and by the game's own score, in its text and in the numbers it writes for the compare. | 8 | Done | – | see PR #415 |
@@ -3229,6 +3230,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1184 – The way the AI remembers counts the goes since it last got better
+- **Status:** In progress
+- **Phase:** 8 (plan `docs/superpowers/plans/2026-12-19-own-play-stage-2.md`, task 2).
+- **Why now:** T-1185 hands goes over to the brain where the way has stopped helping. On the baseline of 19 Dec a stale way was one replayed for the same result go after go; the plainest generic sign of that is goes that did not make it better.
+- **Objective:** `Route.unbettered`: goes ended (`end()`) since the way last got better; `end()` answering True sets it to 0 and False adds one; `forget()` and `take_up()` set it to 0; not written down. `STALE_AFTER = 3`; `Route.stale` is `bool(moves) and unbettered >= STALE_AFTER`.
+- **Scope:** `training/route.py`, a new test file, the documents.
+- **Acceptance criteria:**
+  1. A better go sets the count to 0; three that are not make the way stale; more stay stale; a better go after that is not.
+  2. `forget` and `take_up` set it to 0; an empty way is never stale.
+  3. A trial taken back (T-1168), and a trial let stand (T-1178), are goes that did not make the way better.
+  4. Nothing else about the way changes, and `to_dict` is the same.
+  5. Every existing test passes unchanged; lint, types and the whole suite pass.
+- **Expected changes:** `src/retro_ai_lab/training/route.py`, `tests/unit/training/test_way_gone_stale.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the route on its own with `test_same_go_again.py`'s helpers. Deliberate breaks: no count; not set back by a better go; not set back by forget; not by take_up; stale with an empty way; the wrong threshold.
+- **Results (19 Dec):** the new tests: 6 of 6 pass, and the route tests around it (62) pass. Each of the 6 deliberate breaks fails at least one test. `ruff format`, `ruff check`, `mypy` pass; the whole suite runs on CI.
 
 ### T-1183 – A go of the AI's own can be handed over part of the way along
 - **Status:** In progress
