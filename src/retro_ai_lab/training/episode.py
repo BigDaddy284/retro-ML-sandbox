@@ -573,10 +573,13 @@ class EpisodeSignals:
         cause = event.event
         # (A fall below nought reads higher than it was, and is a fall: T-1053.)
         fell = cause.kind in (EventKind.SETBACK, EventKind.DOWN)
-        if fell and cause.variable_id in self._life_jumped:
+        rose = cause.kind in (EventKind.RECOVERY, EventKind.UP)
+        if (fell or rose) and cause.variable_id in self._life_jumped:
             # The falls of a life count guess set aside as no count of lives cost nothing
             # for the rest of the go (T-1155). The fall that set it aside is paid: on the
             # practice racer two lives going in one step did so, and they were lives.
+            # Nor are its rises paid (T-1189): no count of lives gains none. Balloon
+            # Fight's ram[184], a countdown that fills up again, was paid +330 so.
             return
         self._reward += event.amount
         if cause.variable_id is not None and (cause.delta or 0) > 0 and not fell:
