@@ -54,6 +54,7 @@ from retro_ai_lab.understanding.knowledge import (
     is_mover,
     rank_among,
 )
+from retro_ai_lab.understanding.linking import stick_share
 
 DEFAULT_BINS = 8
 DEFAULT_MOST = 32  # the feature map's width (learning/features.py); kept in step by a test
@@ -361,7 +362,13 @@ class StateEncoder:
                 if self._pairs:
                     d = len(self._pairs)
                     mine = self._pairs[0][1]  # the best-believed own position (T-929)
-                    whose = " which the stick moves" if _input_linked(mine) else ""
+                    whose = (
+                        " which the stick moves"
+                        if stick_share(mine) > 0  # a direction moves it (T-1186)
+                        else " which the buttons move"
+                        if _input_linked(mine)
+                        else ""
+                    )
                     words.append(
                         _plural(d, "distance to a moving thing", "distances to moving things")
                         + f" from {mine.display_name}{whose}"
@@ -448,7 +455,10 @@ def _pair_up(variables: tuple[Variable, ...]) -> tuple[tuple[Variable, Variable]
     # scrolling position outranks it on evidence but is nobody's (T-915). Without any
     # such position, every position that is not a mover will do, as before.
     surely = [v for v in own if v.confirmed or _input_linked(v)]
-    mine = sorted(surely or own, key=belief_rank)
+    # The one the stick steers first (T-1186): a value the fire or jump buttons move in
+    # many sets gathers more evidence than the player's own place, and the first own
+    # position fills the distance seats.
+    mine = sorted(surely or own, key=lambda v: (not v.confirmed, -stick_share(v), belief_rank(v)))
     # Own positions the same buttons move are one position drawn several times (T-931:
     # the user's four sprite columns); the best-believed one stands for them, and an own
     # position other buttons move (the other axis) is kept beside it.
