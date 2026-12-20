@@ -1762,6 +1762,7 @@ class TrainingService:
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
                 diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
+                fell_at_once=self._discovery.fell_at_once,
                 control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
                 control_answered=self._discovery.control_answered if goes_back else None,
                 # A still screen is asked about before it is woken or the go given

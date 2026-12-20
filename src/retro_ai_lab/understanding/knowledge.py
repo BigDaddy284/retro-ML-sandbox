@@ -60,7 +60,7 @@ THRESHOLDS: tuple[tuple[float, Confidence], ...] = (
 
 def belief_rank(
     v: Variable, counting: bool = False
-) -> tuple[bool, bool, bool, int, int, float, bool, float, bool, str, int]:
+) -> tuple[bool, bool, bool, bool, int, int, float, bool, float, bool, str, int]:
     """Sort key for the guesses the AI acts on: the most trusted first (T-850, T-908).
 
     Confirmed first, then by confidence, then by evidence weight, then by
@@ -107,6 +107,13 @@ def belief_rank(
     (T-1176, :func:`control_place`): one answer more or less is no finding, and the
     count holds its place until the game clearly says more for another.
 
+    A lives guess seen to fall by more than one at once in ``JUMPS_SAY`` goes or more
+    (T-1202, ``FELL_AT_ONCE``) comes after every lives guess seen so fewer times, just
+    after the button rule and before what the controls said: a count of lives falls by
+    one. A go sets such a guess aside for the rest of it (T-1125); on Boss's PC
+    Bubble Bobble's ram[1032] was set aside so in every go from 2 to 12, and was counted
+    on again at the start of each next one.
+
     And before the rate of moving, the guess counted on whose falls the game has said
     came as the controls went more often than in play (T-1190, :func:`_held_by_falls`)
     comes before one that is not: on Boss's PC Balloon Fight's real count (2 of 2 such
@@ -125,6 +132,7 @@ def belief_rank(
         not v.confirmed,
         score and v.encoding not in DIGIT_ENCODINGS,
         held and any(e.kind == INPUT_LINKED for e in v.evidence),
+        lives and _jumps(v) >= JUMPS_SAY,
         (control_place(v) if counting else control_rank(v)) if lives else 1,
         -v.confidence.value,
         -sum(e.weight for e in v.evidence),
@@ -134,6 +142,21 @@ def belief_rank(
         v.region,
         v.offset,
     )
+
+
+FELL_AT_ONCE = "fell-at-once"  # evidence: it fell by more than one in one step (T-1202)
+JUMPS_SAY = 2  # goes in which a lives guess fell so, at which it comes after the others
+
+
+def fell_at_once_words(before: int, after: int) -> str:
+    """The words of a "fell at once" line."""
+    return f"Fell from {before} to {after} in one step."
+
+
+def _jumps(v: Variable) -> int:
+    """Goes in which this guess fell by more than one at once (T-1202): a go tells it
+    once at most."""
+    return sum(e.kind == FELL_AT_ONCE for e in v.evidence)
 
 
 def _held_by_falls(v: Variable) -> bool:
@@ -182,11 +205,16 @@ def why_ahead(first: Variable, second: Variable) -> str:
     if part == 2:
         return "a button moves the other when it is held, and does not move this one"
     if part == 3:
+        return (
+            f"the other fell by more than one at once in {_jumps(second)} goes, and a "
+            "count of lives falls by one"
+        )
+    if part == 4:
         figures = (
             f"{_controls_said(first)} of its falls asked about came as the controls went, "
             f"against {_controls_said(second)}"
         )
-        if counted_on(second) and ahead[3] == 0:
+        if counted_on(second) and ahead[4] == 0:
             return (
                 "the game clearly said more for it than for the one counted on when asked "
                 f"about the controls: {figures}"
@@ -197,20 +225,20 @@ def why_ahead(first: Variable, second: Variable) -> str:
                 f"controls: {figures}"
             )
         return f"the game said more for it when asked about the controls: {figures}"
-    if part == 4:
-        return f"the AI is surer of it ({first.confidence.label} against {second.confidence.label})"
     if part == 5:
+        return f"the AI is surer of it ({first.confidence.label} against {second.confidence.label})"
+    if part == 6:
         return (
             f"it has more evidence ({sum(e.weight for e in first.evidence):.1f} against "
             f"{sum(e.weight for e in second.evidence):.1f})"
         )
-    if part == 6:
+    if part == 7:
         return (
             "lives are counted on it, and the game said more of its falls came as the "
             f"controls went than in play ({_controls_said(first)}), as it has not of the "
             f"other ({_controls_said(second)})"
         )
-    if part == 7:
+    if part == 8:
         rates = f"({_rate_said(first)} against {_rate_said(second)})"
         if counted_on(first):
             return (
@@ -220,7 +248,7 @@ def why_ahead(first: Variable, second: Variable) -> str:
         if counted_on(second):
             return f"it moved less than half as often as the one counted on {rates}"
         return f"it moved less often while the AI played {rates}"
-    if part == 8:
+    if part == 9:
         return "it is the one counted on already, and the two are otherwise alike"
     return "the two are alike, and it comes first in the game's memory"
 
@@ -1301,7 +1329,9 @@ __all__ = [
     "BELIEVED_PER_KIND",
     "CONTROL_CLEAR",
     "DIGIT_ENCODINGS",
+    "FELL_AT_ONCE",
     "INPUT_LINKED",
+    "JUMPS_SAY",
     "LOST_CONTROL",
     "MAX_BINARY",
     "MAX_DIGITS",
@@ -1329,6 +1359,7 @@ __all__ = [
     "control_rank",
     "counted_on",
     "decode",
+    "fell_at_once_words",
     "is_mover",
     "lost_control_words",
     "plain_names",

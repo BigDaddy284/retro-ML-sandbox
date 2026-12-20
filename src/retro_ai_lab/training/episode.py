@@ -302,6 +302,8 @@ class EpisodeSignals:
         # values read are its guesses, and those that fell by more than one in this go.
         self._own_lives = False
         self._life_jumped: set[str] = set()
+        # Told of each such fall, to keep with the guess (T-1202).
+        self._on_fell_at_once: Callable[[str, int, int], object] | None = None
         # A guess of the AI's own tells the game over only where the game shows a
         # dead screen (T-1165): the guesses one has been shown since they last fell by
         # one, the signs waiting for the game to be asked, and whether it can be.
@@ -532,6 +534,13 @@ class EpisodeSignals:
         )
         return True
 
+    def tell_falls_at_once(self, listener: Callable[[str, int, int], object] | None) -> None:
+        """Whom to tell when a life count guess of the AI's own is set aside for falling
+        by more than one at once (T-1202): the value, before and after. None: nobody."""
+        if listener is not None and not callable(listener):
+            raise ConfigurationError("The listener for falls at once must be callable.")
+        self._on_fell_at_once = listener
+
     @property
     def set_aside(self) -> tuple[str, ...]:
         """The life count guesses whose falls tell no life lost in this go (T-1125),
@@ -566,6 +575,8 @@ class EpisodeSignals:
             before,
             after,
         )
+        if self._on_fell_at_once is not None:
+            self._on_fell_at_once(value, before, after)
         return True
 
     def _on_reward(self, event: RewardEarned) -> None:
@@ -1031,6 +1042,7 @@ class EpisodeRunner:
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
         diagonals: Diagonals | None = None,
+        fell_at_once: Callable[[str, int, int], object] | None = None,
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
         ask_still: bool = False,
@@ -1337,6 +1349,7 @@ class EpisodeRunner:
         self._last_reward = 0.0
         self._bus = bus
         self._signals = EpisodeSignals(bus)
+        self._signals.tell_falls_at_once(fell_at_once)  # kept with the guess (T-1202)
         self._signals.ask_first(ask_still)  # a sign of the game over is asked about (T-1165)
         self._buttons: dict[str, Button] = {}
         self._state: State | None = None
