@@ -94,6 +94,7 @@ from retro_ai_lab.training.insights import (
 from retro_ai_lab.training.moments import Moments
 from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import STALE_AFTER, Route
+from retro_ai_lab.training.shots import FiringLines
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Confidence, Variable, VariableKind
 from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
@@ -1658,6 +1659,34 @@ class TrainingService:
             len(wide) - len(before),
         )
 
+    def _give_lines(self, watch: ScreenWatch) -> None:
+        """A new watch starts with the directions the player's shots were seen to go,
+        as saved with the game (T-1196). A record that cannot be read is set aside."""
+        knowledge = self._discovery.knowledge
+        saved = knowledge.firing_lines if knowledge is not None else None
+        if saved is None:
+            return
+        try:
+            watch.lines = FiringLines.from_dict(saved)
+        except ConfigurationError:
+            log.info(
+                "The directions the AI's shots went, as saved with this game, could not "
+                "be read, so it counts them afresh."
+            )
+
+    def _keep_lines(self) -> None:
+        """At a go's end: the directions the player's shots went are kept with what the
+        AI knows of the game, when they changed (T-1196)."""
+        knowledge = self._discovery.knowledge
+        watch = self._watch
+        if knowledge is None or watch is None or not any(watch.lines.seen):
+            return
+        lines = watch.lines.to_dict()
+        if lines == knowledge.firing_lines:
+            return
+        knowledge.firing_lines = lines
+        self._discovery.save()
+
     def _diagonals_open(self) -> bool:
         """Whether the game has yet to say if it uses diagonals."""
         knowledge = self._discovery.knowledge
@@ -1923,6 +1952,7 @@ class TrainingService:
                 "The AI will look at the screen every %d steps to learn what things are.",
                 DEFAULT_LOOK_EVERY,
             )
+            self._give_lines(self._watch)
         runner.set_watch(self._watch)
         if self._encoder is not None:
             # The brain reads the nearest moving thing and the nearest thing found to
@@ -2413,6 +2443,7 @@ class TrainingService:
         self._tell_roles()
         self._bus.publish(EpisodeFinished(record))
         self._settle_diagonals()
+        self._keep_lines()
         self._maybe_promote()
         if self._connection.is_connected:
             self.save()
