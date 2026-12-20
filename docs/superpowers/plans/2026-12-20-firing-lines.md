@@ -87,7 +87,7 @@
 - [ ] **Step 1: Ask Boss for the go-ahead.** One go each of Smash T.V., Bubble Bobble and Balloon Fight, about 10 minutes in all, at the merged head.
 - [ ] **Step 2:** With Boss's yes, run one go each with `--pictures` (a screenshot at every look) and, for 300 frames from step 200, one every frame. Log the presses. Use the worktree as before and put it back afterwards.
 - [ ] **Step 3: Read the screens and the tracker's log.** For each game, note what a shot looks like: its size in pixels, its colours, how far from the player's box it first shows, how far it moves between two looks, whether the tracker keeps it as one track, and how many steps after the press it first shows. Write the figures into `capture.md`.
-- [ ] **Step 4: Fix Task 4's thresholds from those figures** (`SHOT_AREA`, `REACH`, `SOON`, `AWAY`) and write them into this plan before Task 4 starts.
+- [x] **Step 4: Fix Task 4's thresholds from those figures** (`SHOT_AREA`, `REACH`, `SOON`, `AWAY`) and write them into this plan before Task 4 starts.
 
 ### Task 4 (T-1196): find the player's shots and count the lines they travel along
 
@@ -97,7 +97,7 @@
 - Produces:
   - Directions numbered 0 to 7: E, NE, N, NW, W, SW, S, SE, with screen y pointing down. `direction_of(dx: float, dy: float) -> int` uses 45° sectors centred on each direction.
   - `@dataclass(frozen=True) class Shot: direction: int; at: tuple[int, int]; step: int`.
-  - `class ShotFinder` with `look(me: Box, tracks: Sequence[Track], *, step: int, pressed: frozenset[str]) -> Shot | None`. A shot is a track first seen within `REACH` of `me`'s edge, of area at most `SHOT_AREA`, within `SOON` steps after a step that held a button that is not a direction, and seen at its next sighting at least `AWAY` pixels further from the player's centre. Its direction is that of its motion between those two sightings. The finder also has `shots(track_id) -> bool` (is this track a shot the finder has taken).
+  - `class ShotFinder` with `look(me: Box, tracks: Sequence[Track], *, step: int, pressed: frozenset[str]) -> Shot | None`. A shot is a track first seen within `REACH` (16) pixels of `me`'s edge, of area at most `SHOT_AREA` (100), within `SOON` (4) steps after a step that held a button that is not a direction, and seen at its next sighting at least `AWAY` (8) pixels further from the player's centre. Its direction is that of its motion between those two sightings. The next sighting is found by place, not by track id (Task 3: Smash T.V.'s tracker gives a shot a new id at nearly every look): it is the track of area at most `SHOT_AREA` at the next look that is at least `AWAY` further from the player's centre, nearest to where the shot was. A shot taken is followed the same way at each later look until no such track is found. The finder also has `shots(track_id) -> bool`: is this track, at the latest look, a shot the finder is following. Figures in `/mnt/project-files/stage4/capture.md`.
   - `class FiringLines` with `saw(shot: Shot) -> None`, `lines -> frozenset[int]` (directions seen at least `LINE_SEEN = 3` times), `shooting -> bool`, `aim(step: int) -> int | None` (the last shot's direction while within `AIM_FOR = 30` steps of it, else None), and `to_dict` / `from_dict`.
   - `Knowledge.firing_lines: dict | None`, saved as `diagonals` is.
   - `ScreenWatch` gains `shots: ShotFinder` and `lines: FiringLines`, fed at each look with the step's pressed buttons. `look(..., pressed: frozenset[str] = frozenset())` is a new keyword, and the runner passes it.
@@ -110,6 +110,8 @@
   - `test_the_aim_lasts_thirty_steps`.
   - `test_lines_round_trip_through_the_knowledge`.
   - `test_with_the_capture_figures`: Task 3's measured sizes and distances, one case per game, give one shot each.
+  - `test_a_shot_whose_track_id_changes_is_followed` (Smash T.V.: a 5x1 thing first seen 8 px from the box, then 32 px further at each look under a new id each time, with a new dash appearing where the last was; one shot, `shots(id)` true for each new id).
+  - `test_a_thing_that_stays_put_is_no_shot` (a 2x2 speck by the player after a press that does not move away).
 - [ ] **Step 2: Run them and see them fail. Step 3: Implement. Step 4: Run them and see them pass.** The vision tests must pass unchanged.
 - [ ] **Step 5: Deliberate breaks:** no press needed; direction taken from the player's centre to the first sighting instead of from the motion; a line after one shot; the aim never expiring. Then update the docs, commit, open the PR, and merge on green CI.
 
