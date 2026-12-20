@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1193: the AI now asks the game whether holding two directions together, such as up and left, moves the player both ways at once. Once a go, early on, it tries one pair off the record and puts the game back. A player that falls whatever is held is not taken for moving diagonally. Nothing uses the answers yet: the next task adds diagonal moves for the games that say yes.
 - T-1192: GitHub now keeps only the three newest app builds of main and deletes older ones after each build. Work branches no longer save a build. Before this, every build of every branch saved a 64 MB copy for two weeks, and 42 had piled up (2.8 GB).
 - T-1191: a lives count that drops just below zero at a game over (reading 255) is now understood as going below zero, not jumping up by 255. On Boss's PC, Balloon Fight's real lives count flickered between 0 and 255 on the game over screen, and the AI stopped treating it as lives five seconds later. A value that just flips between 0 and 255 is still not taken for lives.
 - T-1190: the number the AI counts lives on keeps its place against a rival that only moved less often, as long as the game has said more of its falls came as the controls went than during play. On Boss's PC, Balloon Fight's real lives count gave way to a value that changed once a go, and Bubble Bobble's did the same. After that most goes played on through a game over without seeing it.

@@ -1,0 +1,304 @@
+"""T-1193: asking the game whether two directions held together move the player
+both ways at once.
+
+Some games walk the player up and left at once when both are held; others take one
+direction and drop the other, and in many the player falls whatever is held. No
+list of games can say which; the game can. A made-up game here moves its player by
+what is held, on a plain screen, behind a real connection.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Iterator
+
+import numpy as np
+import pytest
+
+from retro_ai_lab.core import EmulatorError, Frame
+from retro_ai_lab.emulator.fake.toy_hopper import (
+    _BUTTON_BIT,
+    BUTTON_NAMES,
+    LAYOUT,
+    PLAYER,
+    SCREEN_HEIGHT,
+    SCREEN_WIDTH,
+    ToyHopper,
+)
+from retro_ai_lab.observation.signature import ColourSignature
+from retro_ai_lab.training import diagonals as module
+from retro_ai_lab.training import episode
+from retro_ai_lab.training.diagonals import (
+    ASK_UP_TO,
+    HOLD,
+    MOVED,
+    SAYS,
+    TWICE,
+    Crossed,
+    Diagonals,
+    crossed,
+)
+from retro_ai_lab.training.episode import HELD_AT, NOW_SLOT, EpisodeRunner
+from retro_ai_lab.training.vision import ScreenWatch
+from retro_ai_lab.understanding.player import Confidence, PlayerFinding
+from tests.unit.training import test_going_back as going_back
+from tests.unit.training import test_trial as trial_tests
+from tests.unit.training.test_held_asked import LONG, go, play
+from tests.unit.training.test_last_chance_in_a_go import LOG, said
+from tests.unit.training.test_trial import FRAMES, SPOT, Hopper
+
+hopper = trial_tests.hopper  # the practice game behind a real connection (pytest fixture)
+lab = going_back.lab  # the practice game behind the real services (pytest fixture)
+
+X, Y = LAYOUT.noise + 2, LAYOUT.noise + 3  # where the made-up game keeps its player
+W, H = 10, 15  # the player's size
+SKY = (40, 40, 40)
+Moves = Callable[[frozenset[str]], tuple[int, int]]
+
+
+def walks(held: frozenset[str]) -> tuple[int, int]:
+    """Up, down, left and right each move it a pixel a frame, together too."""
+    dx = ("right" in held) - ("left" in held)
+    dy = ("down" in held) - ("up" in held)
+    return dx, dy
+
+
+class Mover(ToyHopper):
+    """The practice hopper's memory with a player that moves as ``moves`` says, a
+    frame at a time, drawn alone on a plain screen; ``hidden`` draws no player."""
+
+    def __init__(self, moves: Moves, *, hidden: bool = False) -> None:
+        super().__init__(0)
+        self.moves = moves
+        self.hidden = hidden
+        self._ram[X], self._ram[Y] = 120, 100
+
+    def step(self, pressed: Iterable[str] = ()) -> None:
+        held = frozenset(pressed)
+        assert held <= set(BUTTON_NAMES)
+        self._ram[LAYOUT.input] = sum(_BUTTON_BIT[name] for name in held)
+        dx, dy = self.moves(held)
+        self._ram[X] = min(max(self._ram[X] + dx, 0), SCREEN_WIDTH - W)
+        self._ram[Y] = min(max(self._ram[Y] + dy, 0), SCREEN_HEIGHT - H)
+        self._set_u16(LAYOUT.frame, (self._u16(LAYOUT.frame) + 1) & 0xFFFF)
+        self._write_noise()
+
+    def _write_noise(self) -> None:
+        kept = self._ram[X], self._ram[Y]
+        super()._write_noise()
+        self._ram[X], self._ram[Y] = kept
+
+    @property
+    def place(self) -> tuple[int, int]:
+        return self._ram[X], self._ram[Y]
+
+    def render(self) -> Frame:
+        px = np.empty((SCREEN_HEIGHT, SCREEN_WIDTH, 3), dtype=np.uint8)
+        px[:] = SKY
+        if not self.hidden:
+            x, y = self.place
+            px[y : y + H, x : x + W] = PLAYER
+        return Frame(SCREEN_WIDTH, SCREEN_HEIGHT, 3, px.tobytes(), number=self._u16(LAYOUT.frame))
+
+
+def finding() -> PlayerFinding:
+    r, g, b = PLAYER
+    sign = ColourSignature((((r << 16) | (g << 8) | b, W * H),), W, H)
+    dirs = frozenset({"up", "down", "left", "right"})
+    return PlayerFinding(None, (125, 107), dirs, 4, Confidence.HIGH, sign)
+
+
+def plays(hopper: Hopper, moves: Moves, **kw: bool) -> Mover:
+    game = Mover(moves, **kw)
+    hopper.adapter._game = game
+    hopper.game = game
+    hopper.adapter.save_state(SPOT)
+    return game
+
+
+def ask(hopper: Hopper, vertical: str = "up", horizontal: str = "left") -> Crossed | None:
+    watch = ScreenWatch(finding())
+    return crossed(
+        hopper.connection,
+        SPOT,
+        vertical,
+        horizontal,
+        watch=lambda: watch.trial(watch.mark()),
+        frames_per_step=FRAMES,
+    )
+
+
+def test_a_player_that_walks_both_ways_at_once_is_both(hopper: Hopper) -> None:
+    assert (HOLD, MOVED) == (8, 4)
+    plays(hopper, walks)
+    assert ask(hopper) is Crossed.BOTH
+    assert ask(hopper, "down", "right") is Crossed.BOTH
+
+
+def test_a_player_that_ignores_one_direction_is_one(hopper: Hopper) -> None:
+    plays(hopper, lambda held: (walks(held)[0], 0))  # up and down do nothing
+    assert ask(hopper) is Crossed.ONE
+
+
+def test_one_direction_dropped_when_both_are_held_is_one(hopper: Hopper) -> None:
+    # Each alone walks; held together, only the first one pressed counts.
+    plays(hopper, lambda held: (0, -1) if "up" in held else walks(held))
+    assert ask(hopper) is Crossed.ONE
+
+
+def test_falling_on_both_axes_is_not_both(hopper: Hopper) -> None:
+    # It falls whatever is held; left walks; up does nothing. Held with up, left moves
+    # it both ways, as left alone does.
+    plays(hopper, lambda held: (-("left" in held), 1))
+    assert ask(hopper) is Crossed.ONE
+
+
+def test_a_drift_does_not_hide_both_ways_at_once(hopper: Hopper) -> None:
+    # A current carries it right all the time; up and left still walk it both ways
+    # at once, each adding its own way to what the other alone did.
+    plays(hopper, lambda held: (walks(held)[0] + 1, walks(held)[1]))
+    assert ask(hopper) is Crossed.BOTH
+
+
+def test_a_player_not_seen_tells_nothing(hopper: Hopper) -> None:
+    plays(hopper, walks, hidden=True)
+    assert ask(hopper) is Crossed.NOTHING
+
+
+def test_a_player_neither_direction_moves_tells_nothing(hopper: Hopper) -> None:
+    plays(hopper, lambda held: (0, 0))
+    assert ask(hopper) is Crossed.NOTHING
+
+
+def test_the_game_is_put_back_after_asking(hopper: Hopper) -> None:
+    game = plays(hopper, walks)
+    saved = game.snapshot()
+    assert ask(hopper) is Crossed.BOTH
+    assert game.snapshot() == saved
+    assert hopper.adapter.held == frozenset()  # the pad let go
+
+
+def test_a_lost_link_is_none(hopper: Hopper, monkeypatch: pytest.MonkeyPatch) -> None:
+    plays(hopper, walks)
+
+    def failing(*a: object, **kw: object) -> object:
+        raise EmulatorError("gone")
+
+    monkeypatch.setattr(hopper.adapter, "step", failing)
+    assert ask(hopper) is None
+
+
+def test_three_boths_and_at_most_one_one_say_diagonals() -> None:
+    assert (SAYS, TWICE, ASK_UP_TO) == (3, 2, 8)
+    told = Diagonals()
+    assert told.uses is None and told.worth_asking() and told.counts == (0, 0, 0)
+    for _ in range(3):
+        told.told(Crossed.BOTH)
+    assert told.uses is True and not told.worth_asking()
+    told.told(Crossed.ONE)
+    assert told.uses is True and told.counts == (3, 1, 0)
+    mixed = Diagonals()
+    for answer in (Crossed.BOTH, Crossed.ONE, Crossed.BOTH, Crossed.ONE, Crossed.BOTH):
+        mixed.told(answer)
+    assert mixed.uses is False and not mixed.worth_asking()
+    blank = Diagonals()
+    for _ in range(ASK_UP_TO):
+        assert blank.worth_asking()
+        blank.told(Crossed.NOTHING)
+    assert blank.uses is None and not blank.worth_asking()
+    with pytest.raises(Exception, match="one of the three"):
+        blank.told("both")  # type: ignore[arg-type]
+
+
+class Asked:
+    """Stands before ``crossed`` in the runner: notes each asking and the game as it
+    was, and lets the game answer."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, lab: going_back.Lab) -> None:
+        self.real = episode.crossed
+        self.lab = lab
+        self.calls: list[tuple[str, str, str]] = []
+        self.games: list[bytes] = []
+        monkeypatch.setattr(episode, "crossed", self)
+
+    def __call__(self, connection: object, slot: str, v: str, h: str, **kw: object) -> object:
+        assert connection is self.lab.connection
+        self.calls.append((slot, v, h))
+        self.games.append(self.lab.game.snapshot())
+        return self.real(connection, slot, v, h, **kw)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def watched(lab: going_back.Lab) -> Iterator[going_back.Lab]:
+    lab.teach()
+    yield lab
+
+
+def seen(lab: going_back.Lab) -> ScreenWatch:
+    """A watch that knows the practice game's player, found from its start."""
+    lab.game.reset()
+    return lab.watch()
+
+
+def test_the_runner_asks_once_a_go_at_the_holding_step(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    lab = watched
+    plain = play(go(lab, None, watch=seen(lab)), lab, LONG)
+    asked = Asked(monkeypatch, lab)
+    told = Diagonals()
+    r: EpisodeRunner = go(lab, None, watch=seen(lab), diagonals=told)
+    before = play(r, lab, HELD_AT)
+    assert asked.calls == []
+    with caplog.at_level(logging.INFO, logger=LOG):
+        after = play(r, lab, LONG - HELD_AT)
+    assert asked.calls == [(NOW_SLOT, "up", "left")]
+    assert asked.games[0] == before[-1]
+    assert before + after == plain  # the game was put back
+    assert sum(told.counts) == 1
+    (answer,) = [a for a, n in zip(Crossed, told.counts, strict=True) if n]
+    (line,) = [m for m in said(caplog) if "two directions" in m]
+    assert line == (
+        "The AI asked the game whether holding two directions together moves it both "
+        f"ways at once: up and left, {answer.value}."
+    )
+
+
+def test_the_next_go_asks_the_next_pair(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = watched
+    asked = Asked(monkeypatch, lab)
+    told = Diagonals()
+    for _ in range(2):
+        play(go(lab, None, watch=seen(lab), diagonals=told), lab, HELD_AT + 1)
+    assert [c[1:] for c in asked.calls] == [("up", "left"), ("up", "right")]
+
+
+def test_nothing_is_asked_without_a_count_or_a_seen_player(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = watched
+    asked = Asked(monkeypatch, lab)
+    play(go(lab, None, watch=seen(lab)), lab, HELD_AT + 1)
+    play(go(lab, None, diagonals=Diagonals()), lab, HELD_AT + 1)  # no watch
+    settled = Diagonals()
+    for _ in range(SAYS):
+        settled.told(Crossed.BOTH)
+    play(go(lab, None, watch=seen(lab), diagonals=settled), lab, HELD_AT + 1)
+    assert asked.calls == []
+    monkeypatch.setattr(ScreenWatch, "me", property(lambda self: None))
+    play(go(lab, None, watch=seen(lab), diagonals=Diagonals()), lab, HELD_AT + 1)
+    assert asked.calls == []
+
+
+def test_a_lost_link_while_asking_ends_the_go(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = watched
+    monkeypatch.setattr(episode, "crossed", lambda *a, **kw: None)
+    r = go(lab, None, watch=seen(lab), diagonals=Diagonals())
+    for _ in range(HELD_AT):
+        assert r.step()
+    assert not r.step()
+    assert module.HOLD == HOLD

@@ -50,6 +50,7 @@ from retro_ai_lab.services.rewards import (
 )
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
+from retro_ai_lab.training.diagonals import Diagonals, crossed
 from retro_ai_lab.training.earned import (
     CONTROL_BEFORE,
     STILL_WAITS,
@@ -1029,6 +1030,7 @@ class EpisodeRunner:
         fall_worth_asking: Callable[[str], bool] | None = None,
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
+        diagonals: Diagonals | None = None,
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
         ask_still: bool = False,
@@ -1053,6 +1055,8 @@ class EpisodeRunner:
             raise ConfigurationError("control_worth_asking and control_answered must be callable.")
         if holding is not None and not isinstance(holding, Holding):
             raise ConfigurationError("holding must be a Holding (or None).")
+        if diagonals is not None and not isinstance(diagonals, Diagonals):
+            raise ConfigurationError("diagonals must be a Diagonals (or None).")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(ask_still, bool):
@@ -1175,6 +1179,8 @@ class EpisodeRunner:
         self._played_on: frozenset[str] = frozenset()
         # The game's answers about holding each button, counted (T-1112).
         self._holding = holding
+        # The game's answers about two directions held together, counted (T-1193).
+        self._diagonals = diagonals
         # Searches in a row that found nothing, across goes; at give_up_after the
         # runner stops going back for good: in this game it only costs time (T-1009).
         self._give_up_after = give_up_after
@@ -2007,7 +2013,7 @@ class EpisodeRunner:
         else:
             if not self._keep_moment():
                 return False
-            if self._steps == HELD_AT and not self._ask_held():
+            if self._steps == HELD_AT and not (self._ask_held() and self._ask_diagonals()):
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
@@ -2762,6 +2768,51 @@ class EpisodeRunner:
                     "it" if len(now) == 1 else "them",
                     "it" if len(now) == 1 else "them",
                 )
+        return True
+
+    def _ask_diagonals(self) -> bool:
+        """Ask the game whether two directions held together move the player both ways
+        at once (T-1193). False if the link dropped.
+
+        Once a go, while the count is unsettled, the watch sees the player and the
+        moves hold a direction up or down and one left or right: one pair, each in
+        turn, from where the game is (:func:`crossed`), off the record; the game is
+        put back and the answer counted.
+        """
+        told, watch = self._diagonals, self._watch
+        if told is None or watch is None or watch.me is None or not told.worth_asking():
+            return True
+        vertical, horizontal = told.next_pair
+        held_by_moves = {n for action in self._agent.space for n in action.buttons}
+        if vertical not in held_by_moves or horizontal not in held_by_moves:
+            return True
+        mark = watch.mark()
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                answer = crossed(
+                    self._connection,
+                    NOW_SLOT,
+                    vertical,
+                    horizontal,
+                    watch=lambda: watch.trial(mark),
+                    frames_per_step=self._frames_per_step,
+                )
+                if answer is None:
+                    raise EmulatorError("The link dropped while asking about two directions.")
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        told.told(answer)
+        log.info(
+            "The AI asked the game whether holding two directions together moves it both "
+            "ways at once: %s and %s, %s.",
+            vertical,
+            horizontal,
+            answer.value,
+        )
         return True
 
     def _ask_control(self, fell: tuple[str, ...]) -> bool:
