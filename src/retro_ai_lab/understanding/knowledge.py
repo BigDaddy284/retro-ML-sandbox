@@ -816,6 +816,9 @@ class Knowledge:
         # The button the AI found gets this game going when it stops listening
         # (a title screen, game over); worked out by experiment, never assumed (T-844).
         self.wake_button: str | None = None
+        # Whether holding two directions together moves the player both ways at once,
+        # as the game answered (T-1193, T-1194); None until it has.
+        self.diagonals: bool | None = None
         # Which thing on the screen is the player, found by pressing buttons and
         # watching what moves (T-974); None until the experiment has answered.
         self.player: PlayerFinding | None = None
@@ -1258,6 +1261,7 @@ class Knowledge:
                 "variables": [v.to_dict() for v in self._variables.values()],
                 "relationships": [r.to_dict() for r in self._relationships.values()],
                 "wake_button": self.wake_button,
+                "diagonals": self.diagonals,
                 "player": self.player.to_dict() if self.player is not None else None,
             }
 
@@ -1278,6 +1282,10 @@ class Knowledge:
             if wake is not None and (not isinstance(wake, str) or not wake):
                 raise ConfigurationError("wake_button must be a button name or null.")
             k.wake_button = wake
+            diagonals = data.get("diagonals")
+            if diagonals is not None and not isinstance(diagonals, bool):
+                raise ConfigurationError("diagonals must be true, false or null.")
+            k.diagonals = diagonals
             player = data.get("player")
             if player is not None:
                 from retro_ai_lab.understanding.player import PlayerFinding

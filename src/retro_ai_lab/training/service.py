@@ -72,6 +72,7 @@ from retro_ai_lab.training.curve import (
     describe_survival,
 )
 from retro_ai_lab.training.deaths import DeathWatch
+from retro_ai_lab.training.diagonals import Diagonals
 from retro_ai_lab.training.episode import (
     DEFAULT_FRAMES_PER_STEP,
     DEFAULT_MAX_STEPS,
@@ -373,6 +374,7 @@ class TrainingService:
         self._said_stale = False  # the log has said the way is stale (T-1185)
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
+        self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
         # Before anything is pressed to wake a game, it is asked whether it listens at
         # the spot the goes start from (T-1100). The app asks for it; without, a service
         # wakes the game as before, which tests of what its goes come to rely on.
@@ -512,6 +514,11 @@ class TrainingService:
     @property
     def space(self) -> ActionSpace | None:
         return self._agent.space if self._agent is not None else None
+
+    @property
+    def diagonals(self) -> Diagonals:
+        """The game's answers about two directions held together, this connection (T-1194)."""
+        return self._diagonals
 
     @property
     def encoder(self) -> StateEncoder | None:
@@ -1430,8 +1437,11 @@ class TrainingService:
         info = event.game_info
         self._game_id = game_id_for(info.system, info.title, info.rom_hash)
         self._saves = 0
-        space = ActionSpace.from_buttons(event.buttons)
+        narrow = ActionSpace.from_buttons(event.buttons)
+        # Where the game has said it uses diagonals, they are among the moves (T-1194).
+        space = narrow.with_diagonals() if knowledge.diagonals else narrow
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
+        self._diagonals = Diagonals()
         self._agent = self._new_agent(space)
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
@@ -1442,12 +1452,14 @@ class TrainingService:
         self._closer_kept = ()
         if self._store is not None and self._store.exists(self._game_id):
             try:
-                brain = Brain.from_dict(self._store.load(self._game_id), space=space)
+                brain = self._saved_brain(space, narrow)
             except ConfigurationError as exc:
                 self._fresh_start = f"Couldn't use the saved brain, so starting afresh: {exc}"
                 log.warning("%s", self._fresh_start)
             else:
                 self._adopt(brain)
+                if self._agent is not None and self._agent.space != space:
+                    self._widen(space)  # learned before the diagonals were found (T-1194)
                 log.info(
                     "Picked up the saved brain for this game: %d go%s and %d step%s learned so "
                     "far; exploring %.0f%% of the time.",
@@ -1554,6 +1566,76 @@ class TrainingService:
         if transition.source == CHILD:
             self._demonstrations.add(transition)
 
+    def _saved_brain(self, space: ActionSpace, narrow: ActionSpace) -> Brain:
+        """The saved brain, on ``space``; or one learned on the moves without the
+        diagonals, from before the game said it uses them (T-1194)."""
+        assert self._store is not None and self._game_id is not None
+        data = self._store.load(self._game_id)
+        try:
+            return Brain.from_dict(data, space=space)
+        except ConfigurationError:
+            if space == narrow:
+                raise
+            try:
+                return Brain.from_dict(data, space=narrow)
+            except ConfigurationError:
+                pass
+            raise
+
+    def _widen(self, space: ActionSpace) -> None:
+        """Play on ``space``, the moves with the diagonals after them (T-1194): a Q-table
+        keeps what it learned; another learner starts afresh on them."""
+        agent = self._agent
+        if agent is None:
+            return
+        if isinstance(agent, QLearningAgent):
+            agent.widen(space)
+        else:
+            self._agent = self._new_agent(space)
+            log.info(
+                "The %s learner cannot take new moves and keep what it learned, so it "
+                "starts afresh on the new moves.",
+                agent.algorithm,
+            )
+        self._runner = None  # a go is built on the moves it began with
+
+    def _settle_diagonals(self) -> None:
+        """At a go's end: once the game's answers settle whether it uses diagonals, keep
+        the finding with what the AI knows of the game; where it does, the AI can now
+        press them (T-1194)."""
+        knowledge = self._discovery.knowledge
+        uses = self._diagonals.uses
+        if (
+            knowledge is None
+            or self._agent is None
+            or uses is None
+            or knowledge.diagonals is not None
+        ):
+            return
+        knowledge.diagonals = uses
+        self._discovery.save()
+        if not uses:
+            log.info(
+                "Holding two directions together moves the player as one of them alone "
+                "does, so the AI keeps its moves."
+            )
+            return
+        before = self._agent.space
+        wide = before.with_diagonals()
+        if wide is before:
+            return
+        self._widen(wide)
+        log.info(
+            "Holding two directions together moves the player both ways at once, so the AI "
+            "can now press diagonals (%d more moves).",
+            len(wide) - len(before),
+        )
+
+    def _diagonals_open(self) -> bool:
+        """Whether the game has yet to say if it uses diagonals."""
+        knowledge = self._discovery.knowledge
+        return knowledge is not None and knowledge.diagonals is None
+
     def _new_agent(self, space: ActionSpace) -> Learner:
         name = Q_TABLE if self._algorithm == AUTO else self._algorithm
         return make_learner(name, space, self._settings, seed=self._seed)
@@ -1652,6 +1734,7 @@ class TrainingService:
                 fall_answered=self._discovery.fall_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
+                diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
                 control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
                 control_answered=self._discovery.control_answered if goes_back else None,
                 # A still screen is asked about before it is woken or the go given
@@ -2299,6 +2382,7 @@ class TrainingService:
             self._policies.append((self._episodes, policy_of(self._agent)))
         self._tell_roles()
         self._bus.publish(EpisodeFinished(record))
+        self._settle_diagonals()
         self._maybe_promote()
         if self._connection.is_connected:
             self.save()
