@@ -11,6 +11,7 @@ from dataclasses import replace
 
 from retro_ai_lab.understanding.knowledge import (
     COUNTED_ON,
+    FELL_AT_ONCE,
     INPUT_LINKED,
     LOST_CONTROL,
     PLAYED,
@@ -43,6 +44,7 @@ LOST = Evidence(LOST_CONTROL, lost_control_words(8), 0.0)
 ON = Evidence(PLAYED_ON, "", 0.0)
 BUTTON = Evidence(INPUT_LINKED, "", 0.0)
 COUNTED = Evidence(COUNTED_ON, "", 0.0)  # lives are counted on it (T-1174)
+JUMP = Evidence(FELL_AT_ONCE, "", 0.0)  # it fell by more than one at once in a go (T-1202)
 
 
 def moved(times: int, steps: int) -> Evidence:
@@ -129,6 +131,7 @@ WORDS = (
     "you confirmed it",
     "it is held as decimal digits",
     "a button moves the other",
+    "the other fell by more than one at once",  # T-1202: the key has this part since
     ("the game said more for it", "the game clearly said"),  # T-1176: by clear verdicts
     "the AI is surer of it",
     "it has more evidence",
@@ -160,6 +163,7 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
                 (LOST, LOST, LOST),
                 (COUNTED, ON, ON, ON),
                 (COUNTED, LOST, moved(3, 500)),  # T-1190
+                (LOST, LOST, LOST, JUMP, JUMP),  # T-1202
             ),
             (False, True),
         )
@@ -180,4 +184,4 @@ def test_it_reads_the_same_order_as_the_rank() -> None:
         part = next(i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y)
         assert why.startswith(WORDS[part]), (part, why)
         seen.add(part)
-    assert seen == {0, 1, 2, 3, 4, 5, 6, 7, 8, 10}  # every part but the region: all are in one
+    assert seen == {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11}  # every part but the region: all are in one

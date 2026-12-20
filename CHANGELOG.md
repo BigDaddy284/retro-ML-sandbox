@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Fixed
+- T-1202: a value the AI took for the lives count, but which fell by more than one life at once in two goes or more, now gives way to a value that never did. Lives fall by one. On Boss's PC, Bubble Bobble's lives moved to a value that fell from 5 to 2 and the like in every go from 2 to 12. Each go set it aside, but the next go counted on it again, and the real count never came back. Now the AI remembers those falls from one go to the next.
 - T-1201: a go is no longer handed over to the AI at or after the point where the remembered route ends the game. On Boss's PC, Balloon Fight's route ran into a game over at step 464, but handovers were picked anywhere along its 3,850 steps, so 19 of 21 handed-over goes hit the game over before the AI got to play. Now, once a go shows where the route ends the game, handovers are picked before that point.
 
 ### Changed

@@ -55,6 +55,7 @@ from retro_ai_lab.understanding.events import (
 )
 from retro_ai_lab.understanding.knowledge import (
     AI,
+    FELL_AT_ONCE,
     LOST_CONTROL,
     PLAYED,
     PLAYED_ON,
@@ -66,6 +67,7 @@ from retro_ai_lab.understanding.knowledge import (
     Relationship,
     Variable,
     VariableKind,
+    fell_at_once_words,
     lost_control_words,
     played_words,
 )
@@ -714,6 +716,26 @@ class DiscoveryService:
                 changed = k.get(var_id)
                 told[0] = changed
             self._announce(DiscoveryUpdated((), tuple(told), (), ()))
+            return changed
+
+    def fell_at_once(
+        self, var_id: str, before: int, after: int, *, frame: int | None = None
+    ) -> Variable | None:
+        """A go saw this lives guess fall from ``before`` to ``after`` in one step and set
+        it aside for the rest of the go (T-1125): the guess keeps a line of it (T-1202),
+        so that in ``JUMPS_SAY`` goes it comes after the lives guesses that never did.
+        None, and nothing kept, for a guess that is not one of the AI's own lives
+        guesses (confirmed, rejected or of another kind) or not in the knowledge."""
+        with self._lock:
+            k = self._knowledge
+            if k is None or not isinstance(var_id, str) or var_id not in k:
+                return None
+            v = k.get(var_id)
+            if v.rejected or v.confirmed or v.kind is not VariableKind.LIVES:
+                return None
+            line = Evidence(FELL_AT_ONCE, fell_at_once_words(before, after), 0.0, frame)
+            changed = k.support(var_id, line)
+            self._announce(DiscoveryUpdated((), (changed,), (), ()))
             return changed
 
     @property

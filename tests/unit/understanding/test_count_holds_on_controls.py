@@ -157,8 +157,8 @@ def test_an_unmarked_guess_read_both_ways(answers: tuple[int, int], place: int, 
     v = guess(5, *said(*answers))
     assert control_place(v) == place
     assert control_rank(v) == rank  # the old reading is as it was
-    assert belief_rank(v)[3] == rank
-    assert belief_rank(v, True)[3] == place
+    assert belief_rank(v)[4] == rank
+    assert belief_rank(v, True)[4] == place
 
 
 def test_with_nothing_counted_on_one_answer_decides_as_before() -> None:
@@ -177,7 +177,7 @@ def test_rank_among_looks_for_a_lives_count_only() -> None:
     bare, none = guess(9, LOST), guess(7, weight=20.0)
     assert rank_among([health, bare, none])(bare) == belief_rank(bare)
     assert rank_among([guess(1, MARK), bare])(bare) == belief_rank(bare, True)
-    assert rank_among(v for v in (guess(1, MARK), bare))(bare)[3] == 1  # any iterable
+    assert rank_among(v for v in (guess(1, MARK), bare))(bare)[4] == 1  # any iterable
 
 
 # ------------------------------------------------- 5: the answers seen on the PC
@@ -279,9 +279,9 @@ def test_health_and_other_kinds_are_not_read() -> None:
     for answers in ((3, 3), (0, 3), (1, 1), (0, 0)):
         for mark in ((), (MARK,)):
             health = guess(5, *mark, *said(*answers), kind=HEALTH)
-            assert belief_rank(health)[3] == belief_rank(health, True)[3] == 1
+            assert belief_rank(health)[4] == belief_rank(health, True)[4] == 1
     score = guess(5, *said(3, 3), kind=VariableKind.SCORE)
-    assert belief_rank(score, True)[3] == 1
+    assert belief_rank(score, True)[4] == 1
     held = guess(5, MARK, *said(3, 3), kind=HEALTH)
     assert first(held, guess(9, kind=HEALTH, weight=3.5)).offset == 9
 
