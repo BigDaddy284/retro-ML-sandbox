@@ -1159,6 +1159,8 @@ class EpisodeRunner:
         # Lives lost and score rises on steps without a look, kept for the next look (T-988).
         self._unseen_lost = 0
         self._unseen_scored = 0
+        # Every button held since the watch's last look, for it to find shots by (T-1196).
+        self._unseen_pressed: frozenset[str] = frozenset()
         # Saved moments of the go and what it did since each, to go back to (T-1004).
         self._moments = moments
         self._forced: deque[int] = deque()  # moves to play next without asking the learner
@@ -1763,6 +1765,7 @@ class EpisodeRunner:
             self._pictures = can
         self._unseen_lost = 0
         self._unseen_scored = 0
+        self._unseen_pressed = frozenset()
         if self._watch is not None:
             self._watch.begin_go()
         # Observe before listening: putting the game back to the checkpoint looks like
@@ -2085,6 +2088,7 @@ class EpisodeRunner:
             reads = self._observation.snapshot_reads()
             pressed = frozenset(held)
             look = self._watch is not None and self._steps % self._look_every == 0
+            self._unseen_pressed |= self._last_buttons
             shot = look or self._pictures
             with app_work.timed("step: emulator"):
                 result = self._connection.call(
@@ -4166,6 +4170,7 @@ class EpisodeRunner:
             if isinstance(moment.mark, Mark):
                 self._watch.back_to(moment.mark)
         self._unseen_lost = self._unseen_scored = 0
+        self._unseen_pressed = frozenset()
         if self._route is not None:
             self._route.went_back(moments.steps - moment.step)
         # The story's own counts go back with the game; the go's stay (T-1028).
@@ -4260,8 +4265,11 @@ class EpisodeRunner:
                         lost=self._unseen_lost,
                         scored=self._unseen_scored,
                         memory=read.regions if read is not None else None,
+                        pressed=self._unseen_pressed,
+                        step=self._steps,
                     )
                 self._unseen_lost = self._unseen_scored = 0
+                self._unseen_pressed = frozenset()
                 # New ground the look found is paid before this step's reward is
                 # collected, so it lands in the step that got there (T-993).
                 steps = self._watch.take_new_ground()

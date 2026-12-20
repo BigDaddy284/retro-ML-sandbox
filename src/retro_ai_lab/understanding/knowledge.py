@@ -847,6 +847,9 @@ class Knowledge:
         # Whether holding two directions together moves the player both ways at once,
         # as the game answered (T-1193, T-1194); None until it has.
         self.diagonals: bool | None = None
+        # The directions the player's shots have gone (T-1196), as
+        # ``training.shots.FiringLines.to_dict`` gives them; None before any is seen.
+        self.firing_lines: dict[str, Any] | None = None
         # Which thing on the screen is the player, found by pressing buttons and
         # watching what moves (T-974); None until the experiment has answered.
         self.player: PlayerFinding | None = None
@@ -1290,6 +1293,7 @@ class Knowledge:
                 "relationships": [r.to_dict() for r in self._relationships.values()],
                 "wake_button": self.wake_button,
                 "diagonals": self.diagonals,
+                "firing_lines": self.firing_lines,
                 "player": self.player.to_dict() if self.player is not None else None,
             }
 
@@ -1314,6 +1318,10 @@ class Knowledge:
             if diagonals is not None and not isinstance(diagonals, bool):
                 raise ConfigurationError("diagonals must be true, false or null.")
             k.diagonals = diagonals
+            lines = data.get("firing_lines")
+            if lines is not None and not isinstance(lines, dict):
+                raise ConfigurationError("firing_lines must be a record or null.")
+            k.firing_lines = lines
             player = data.get("player")
             if player is not None:
                 from retro_ai_lab.understanding.player import PlayerFinding

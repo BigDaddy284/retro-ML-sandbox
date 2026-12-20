@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -52,6 +52,7 @@ from retro_ai_lab.observation.signature import Box
 from retro_ai_lab.observation.sprites import SpriteTag
 from retro_ai_lab.observation.surroundings import NOTHING_BELOW, Surroundings, read
 from retro_ai_lab.observation.tracking import ObjectTracker, Track
+from retro_ai_lab.training.shots import LINE_SEEN, WAYS, FiringLines, ShotFinder
 from retro_ai_lab.understanding.player import PlayerFinding
 from retro_ai_lab.understanding.roles import Happening, Role, RoleLearner, within
 
@@ -190,6 +191,10 @@ class ScreenWatch:
         self._shown: tuple[Frame | None, tuple[int, int, int, int] | None] = (None, None)
         self._said: set[tuple[int, int]] = set()  # the bytes found that the log has named
         self._strip_said = False  # the log has said that a strip of the screen stands still
+        # The player's own shots (T-1196): found at each look, and the directions they
+        # went kept from go to go, as what the game is.
+        self._shots = ShotFinder()
+        self._lines = FiringLines()
 
     @property
     def camera_bytes(self) -> tuple[tuple[str, int] | None, tuple[str, int] | None]:
@@ -248,6 +253,22 @@ class ScreenWatch:
     def player_track(self) -> int | None:
         """The track followed as the player (None when it is known by its colours)."""
         return self._me
+
+    @property
+    def shots(self) -> ShotFinder:
+        """The player's own shots, as the last look found them (T-1196)."""
+        return self._shots
+
+    @property
+    def lines(self) -> FiringLines:
+        """The directions the player's shots have gone, and its last shot (T-1196)."""
+        return self._lines
+
+    @lines.setter
+    def lines(self, lines: FiringLines) -> None:
+        if not isinstance(lines, FiringLines):
+            raise ConfigurationError("Only firing lines can be handed to the watch.")
+        self._lines = lines
 
     @property
     def me(self) -> Box | None:
@@ -325,6 +346,8 @@ class ScreenWatch:
     def begin_go(self) -> None:
         """A go starts from the checkpoint: new tracks, the player looked for afresh."""
         self._tracker.reset()
+        self._shots.forget()
+        self._lines.forget_aim()
         self._shown = (None, None)
         self._memory = None  # the game was put to its start: no move to read across that
         self._ground.begin()
@@ -386,6 +409,7 @@ class ScreenWatch:
         else:
             self._tracker.start_from(mark.screen, hide=mark.hide)
         self._shown = (mark.screen, mark.hide)
+        self._shots.forget()  # what was in flight was undone with the rest
         self._memory = None  # nor across this
         self._ground.put_back(mark.ground)
         self._count_at = None
@@ -430,6 +454,7 @@ class ScreenWatch:
         other._last_me = mark.last_me
         other._measured = deque(self._measured, maxlen=self._measured.maxlen)
         other._tracker.read_like(self._tracker)  # under a still strip or not (T-1061)
+        other._lines = self._lines.copy()  # its shots are counted in its own copy
         return other
 
     def look(
@@ -439,14 +464,20 @@ class ScreenWatch:
         lost: int = 0,
         scored: int = 0,
         memory: Mapping[str, bytes] | None = None,
+        pressed: Iterable[str] = (),
+        step: int | None = None,
     ) -> None:
-        """Look at a screen. ``memory`` is the game's memory as it was read with this
-        screen, region by region (T-1020): from it and the last look's the watch
-        learns which byte moves as the camera does, and once one has proved itself
-        tells the tracker what the camera's move was, for it to take where the picture
-        cannot say. Without ``memory`` the picture is all there is, as before. So it
-        is at a look in which a life went: the game may have put the player back, and
-        a count that jumped is no move for the tracker to try."""
+        """Look at a screen. ``pressed`` is every button held since the last look and
+        ``step`` the go's step (T-1196): by them the watch finds the player's own shots;
+        without ``step`` its own count of looks stands in.
+
+        ``memory`` is the game's memory as it was read with this screen, region by
+        region (T-1020): from it and the last look's the watch learns which byte moves
+        as the camera does, and once one has proved itself tells the tracker what the
+        camera's move was, for it to take where the picture cannot say. Without
+        ``memory`` the picture is all there is, as before. So it is at a look in which
+        a life went: the game may have put the player back, and a count that jumped is
+        no move for the tracker to try."""
         now = self._memory_now(memory)
         was, self._memory = self._memory, now
         expect = None
@@ -506,6 +537,7 @@ class ScreenWatch:
             )
             self._fell_at = None  # in sight again: it did not fall out of the screen
         self._was_seen = self._box is not None
+        self._see_shots(tracks, pressed, self._looks if step is None else step)
         self._cover_ground(lost, frame)
         self._last_frame = frame
         if scored:
@@ -517,6 +549,23 @@ class ScreenWatch:
             self._say_lost(fell)
         self._looks += 1
         self._looks_this_go += 1
+
+    def _see_shots(self, tracks: Sequence[Track], pressed: Iterable[str], step: int) -> None:
+        """The player's own shots at this look (T-1196), its own track left out."""
+        mine = self._me
+        shot = self._shots.look(
+            self._box, [t for t in tracks if t.id != mine], step=step, pressed=pressed
+        )
+        if shot is None:
+            return
+        self._lines.saw(shot)
+        n = self._lines.seen[shot.direction]
+        if n == LINE_SEEN and not self._quiet:
+            log.info(
+                "The AI's shots fly %s: it has seen %d, so that is one of its firing lines.",
+                WAYS[shot.direction],
+                n,
+            )
 
     def _memory_now(self, memory: Mapping[str, bytes] | None) -> bytes | None:
         """The memory handed over with a screen as one run of bytes, region by region
