@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Changed
+- T-1192: GitHub now keeps only the three newest app builds of main and deletes older ones after each build. Work branches no longer save a build. Before this, every build of every branch saved a 64 MB copy for two weeks, and 42 had piled up (2.8 GB).
 - T-1191: a lives count that drops just below zero at a game over (reading 255) is now understood as going below zero, not jumping up by 255. On Boss's PC, Balloon Fight's real lives count flickered between 0 and 255 on the game over screen, and the AI stopped treating it as lives five seconds later. A value that just flips between 0 and 255 is still not taken for lives.
 - T-1190: the number the AI counts lives on keeps its place against a rival that only moved less often, as long as the game has said more of its falls came as the controls went than during play. On Boss's PC, Balloon Fight's real lives count gave way to a value that changed once a go, and Bubble Bobble's did the same. After that most goes played on through a game over without seeing it.
 - T-1189: a value the AI has ruled out as a count of lives for the rest of a go is no longer paid "Gaining a life" when it goes up. Its falls already cost nothing once it was ruled out. On Boss's PC, Balloon Fight's first go was paid +330 for 88 rises of a countdown it had ruled out 17 seconds in. That made the way it kept look worth 560.5, no later go beat it, and every go that began with that way played into a game over.

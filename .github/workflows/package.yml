@@ -32,8 +32,28 @@ jobs:
       - name: Smoke test the built app
         run: python packaging/smoke_test.py dist/RetroAILab/RetroAILab.exe --starting-window
       - name: Upload build
+        # Saved for main and builds started by hand, not for pull requests (T-1192).
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: RetroAILab-windows
           path: dist/RetroAILab
           retention-days: 14
+
+  tidy-builds:
+    name: Keep only the newest three app builds of main
+    needs: windows-build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Delete older builds
+        run: python packaging/tidy_builds.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
