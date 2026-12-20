@@ -28,7 +28,7 @@ pre-built game profiles):
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.diff import SMALL_HOP, AllStats, ByteStats, ChangeTracker
@@ -354,10 +354,36 @@ def progress_doubt(st: ByteStats) -> str | None:
     return None
 
 
+BELOW_NOUGHT = 8  # how far below nought a count may go and still be read as signed (T-1191)
+
+
+def read_signed(st: ByteStats) -> bool:
+    """Is the byte a small count that went just below nought (T-1191): its values that
+    read 128 or more lie within ``BELOW_NOUGHT`` under 256, and the values lie closer
+    together read as signed, -128 to 127? A count gone below nought reads 255: 0, 1, 2,
+    255 lie three apart so, and 255 apart unsigned. A byte of 10 and 210 is no such."""
+    high = [v for v in st.distinct if v >= 128]
+    if not high or min(high) < 256 - BELOW_NOUGHT:
+        return False
+    signed = [(v + 128) % 256 for v in st.distinct]
+    return max(signed) - min(signed) < max(st.distinct) - min(st.distinct)
+
+
+def as_read(st: ByteStats) -> ByteStats:
+    """``st`` with its rises and falls as :func:`read_signed` says to read them: read
+    as signed, 0 to 255 is a fall of one and 255 to 0 a rise of one, and nothing rolls
+    over (T-1191). On Boss's PC Balloon Fight's life count read 0, 255, 0, 255 at a
+    game over and was taken for "unknown", its two rises as many as its falls."""
+    if not read_signed(st):
+        return st
+    return replace(st, ups=st.signed_ups, downs=st.signed_downs, wraps=0)
+
+
 def _classify_single(st: ByteStats) -> tuple[VariableKind, tuple[Evidence, ...]] | None:
     """Kind and evidence for one 8-bit byte, or None to skip it."""
     if st.constant or _is_noise(st):
         return None
+    st = as_read(st)
     if pays_round(st):  # points, however rare and few their values (T-1130)
         return VariableKind.SCORE, _round_evidence()
     values = len(st.distinct)
