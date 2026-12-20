@@ -23,6 +23,7 @@ An emulator-based machine learning sandbox that lets children train an AI to pla
 Every change to `main` builds a Windows app on GitHub. Signed in to GitHub,
 open the repository's **Actions** tab, click the newest green **Package** run,
 and download **RetroAILab-windows** under *Artifacts* at the bottom of the page.
+Only the three newest builds of `main` are kept; older ones are deleted after each build.
 Unzip it anywhere and run `RetroAILab.exe` (SmartScreen may ask once because
 the app is unsigned: *More info > Run anyway*). The emulator bridge scripts are
 inside that folder at `_internal\retro_ai_lab\emulator\bizhawk\retro_ai_lab.lua`
@@ -1288,7 +1289,7 @@ arrangement is remembered between runs.
 
 ## Windows build
 
-Every push to `main` runs the **Package** workflow, which builds `RetroAILab.exe` with PyInstaller, launches it as a smoke test and uploads the folder as the `RetroAILab-windows` artifact (Actions tab → latest Package run → Artifacts). To build locally: `pip install pyinstaller && pyinstaller packaging/retro_ai_lab.spec --noconfirm`.
+Every push to `main` runs the **Package** workflow, which builds `RetroAILab.exe` with PyInstaller, launches it as a smoke test and uploads the folder as the `RetroAILab-windows` artifact (Actions tab → latest Package run → Artifacts). Pull requests are built and launch-tested but not saved. After each saved build, `packaging/tidy_builds.py` keeps the three newest builds of `main` and deletes the older ones (T-1192). To build locally: `pip install pyinstaller && pyinstaller packaging/retro_ai_lab.spec --noconfirm`.
 
 The build carries a "starting" window (PyInstaller's splash screen, drawn with the build Python's Tcl/Tk before the app's own Python is loaded). Its picture is `packaging/splash.png`; `python packaging/make_splash.py` draws it again. The smoke test is run with `--starting-window`, which fails the build if the built app's log does not say the window was showing and was closed. On a Python without tkinter (some Linux installs) and on macOS the app is built without it.
 

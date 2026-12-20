@@ -18,7 +18,7 @@
 - New moves are appended after the old ones, so old move numbers (in a remembered way, a saved brain or the demonstrations) still mean the same move.
 - No third practice game (standing rule). Tests use stub adapters and made-up frames and tracks inside the test files, as the holding tests do.
 - Nothing runs on Boss's PC without Boss's yes (Boss, 19 and 20 Dec). Tasks 3 and 8 are on the PC and wait for that.
-- Each task is a tracker task (T-1192 to T-1199), with its section written before any code, tests first, deliberate breaks, the documents, a PR, and a merge only on green CI.
+- Each task is a tracker task (T-1193 to T-1200), with its section written before any code, tests first, deliberate breaks, the documents, a PR, and a merge only on green CI.
 
 ## Review Focus
 
@@ -30,7 +30,7 @@
 
 ---
 
-### Task 1 (T-1192): ask the game whether two directions together move the player on both axes
+### Task 1 (T-1193): ask the game whether two directions together move the player on both axes
 
 **Files:** create `src/retro_ai_lab/training/diagonals.py`; modify `src/retro_ai_lab/training/episode.py`; test `tests/unit/training/test_diagonals_asked.py` (new); docs.
 
@@ -55,7 +55,7 @@
 - [ ] **Step 4: Run the tests and see them pass.** Also run `tests/unit/training/test_held*.py` and `test_episode.py`, which must pass unchanged.
 - [ ] **Step 5: Deliberate breaks:** measured on the screen, not in the level; both-held compared against nothing held; the game not put back; asked every step. Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 2 (T-1193): diagonal moves, saved with the knowledge, and the brain widened
+### Task 2 (T-1194): diagonal moves, saved with the knowledge, and the brain widened
 
 **Files:** modify `src/retro_ai_lab/learning/actions.py`, `src/retro_ai_lab/learning/qlearning.py`, `src/retro_ai_lab/understanding/knowledge.py`, `src/retro_ai_lab/training/service.py`; test `tests/unit/training/test_diagonal_moves.py` (new); docs.
 
@@ -80,7 +80,7 @@
 - [ ] **Step 4: Run them and see them pass**, with the learning, training-service and brain tests unchanged.
 - [ ] **Step 5: Deliberate breaks:** inserting instead of appending; dropping the saved brain; widening mid-go; not saving the finding. Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 3 (T-1194): capture what shots look like (Boss's PC, with Boss's yes)
+### Task 3 (T-1195): capture what shots look like (Boss's PC, with Boss's yes)
 
 **Files:** create `devtools/capture_shots.ps1` (a PC-side script, never committed with outputs); notes in `/mnt/project-files/stage4/capture.md`.
 
@@ -89,7 +89,7 @@
 - [ ] **Step 3: Read the screens and the tracker's log.** For each game, note what a shot looks like: its size in pixels, its colours, how far from the player's box it first shows, how far it moves between two looks, whether the tracker keeps it as one track, and how many steps after the press it first shows. Write the figures into `capture.md`.
 - [ ] **Step 4: Fix Task 4's thresholds from those figures** (`SHOT_AREA`, `REACH`, `SOON`, `AWAY`) and write them into this plan before Task 4 starts.
 
-### Task 4 (T-1195): find the player's shots and count the lines they travel along
+### Task 4 (T-1196): find the player's shots and count the lines they travel along
 
 **Files:** create `src/retro_ai_lab/training/shots.py`; modify `src/retro_ai_lab/training/vision.py`; test `tests/unit/training/test_shots.py` (new); docs.
 
@@ -113,7 +113,7 @@
 - [ ] **Step 2: Run them and see them fail. Step 3: Implement. Step 4: Run them and see them pass.** The vision tests must pass unchanged.
 - [ ] **Step 5: Deliberate breaks:** no press needed; direction taken from the player's centre to the first sighting instead of from the motion; a line after one shot; the aim never expiring. Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 5 (T-1196): the two seats
+### Task 5 (T-1197): the two seats
 
 **Files:** modify `src/retro_ai_lab/training/vision.py` (`parts`), `src/retro_ai_lab/learning/state.py` (labels); test `tests/unit/training/test_firing_seats.py` (new); docs.
 
@@ -133,14 +133,14 @@
   - `test_the_state_holds_both_seats` (through `StateEncoder.set_screen`).
 - [ ] **Steps 2 to 5:** see them fail, implement, see them pass (with the vision and state tests unchanged), and run deliberate breaks: no tolerance on diagonals; the nearest hurting thing taken whether on a line or not; seats shown with no shots. Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 6 (T-1197): the player's shots are none of the other things
+### Task 6 (T-1198): the player's shots are none of the other things
 
 **Files:** modify `src/retro_ai_lab/training/vision.py` (`parts`, `threats`, `movers`, the role learner's input); test `tests/unit/training/test_shots_are_mine.py` (new); docs.
 
 - [ ] **Step 1: Write the failing tests:** a shot track (`shots.shots(id)` true) is never `screen:mover` or `screen:hurts`, is not in `threats()` or `movers()`, is not learned as a kind that hurts or is picked up, and does not end a look-ahead. A non-shot track next to it still is all of those.
 - [ ] **Steps 2 to 5:** see them fail, implement by leaving shot tracks out where `mine` is left out today, see them pass, and run deliberate breaks (shots left in `threats`; the role learner fed shots). Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 7 (T-1198): count kills that follow a lined-up, aimed step
+### Task 7 (T-1199): count kills that follow a lined-up, aimed step
 
 **Files:** modify `src/retro_ai_lab/training/episode.py` (`EpisodeResult`), `tests/real_games/bench.py` (report); test `tests/unit/training/test_aimed_kills_counted.py` (new); docs.
 
@@ -148,7 +148,7 @@
 - Produces: `EpisodeResult.aimed_steps: int` (own steps with `screen:line` > 0 and `screen:aim` == 2), `EpisodeResult.scored: int` (score rises in own steps), and `EpisodeResult.scored_after_aimed: int` (score rises within `KILL_SOON = 12` steps after an aimed step). The bench's text gains "Kills after a lined-up, aimed step:" for each third of the run: scored_after_aimed / scored, against the chance share min(1, aimed_steps × KILL_SOON / own_steps).
 - [ ] **Steps 1 to 5:** failing tests (counts on a scripted go with made-up seats; the bench line with made-up results), fix, deliberate breaks (counting route-led steps; the window counted before the step). Then update the docs, commit, open the PR, and merge on green CI.
 
-### Task 8 (T-1199): the check on Boss's PC (with Boss's yes)
+### Task 8 (T-1200): the check on Boss's PC (with Boss's yes)
 
 - [ ] Ask Boss. With a yes, run one hour of the three games side by side at the merged head, as before.
 - [ ] Report, per game, against stage 3c: whether diagonals were found (Smash T.V. yes; Balloon Fight and Bubble Bobble as their own tests say), the counted lines (Bubble Bobble left and right), the own goes' game score over the hour, and the kills-after-aimed share against chance in the first and last thirds. Report plainly if the shot finder found nothing, or the share stayed at chance.
