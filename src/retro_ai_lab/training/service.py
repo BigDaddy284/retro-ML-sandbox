@@ -375,6 +375,9 @@ class TrainingService:
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
+        # Where the way, played as it is, ends the game: its moves then, and the step
+        # (T-1201). Handovers are drawn before it while the way is the same.
+        self._way_over: tuple[tuple[int, ...], int] | None = None
         # Before anything is pressed to wake a game, it is asked whether it listens at
         # the spot the goes start from (T-1100). The app asks for it; without, a service
         # wakes the game as before, which tests of what its goes come to rely on.
@@ -690,7 +693,31 @@ class TrainingService:
         nor past its last but one (T-1185)."""
         if kind != "handover" or self._route is None:
             return 0
-        return self._handover_dice.randint(1, len(self._route.moves) - 1)
+        moves = self._route.moves
+        last = len(moves) - 1
+        over = self._way_over
+        if over is not None and over[0] == moves:
+            # Never at or past the step at which the way ends the game (T-1201).
+            last = max(1, min(last, over[1] - 1))
+        return self._handover_dice.randint(1, last)
+
+    def _note_way_over(self, result: EpisodeResult, *, own_steps: int) -> None:
+        """A go that played nothing but the way and ended by the game starting over
+        shows where the way, as it is, ends the game (T-1201): the handovers are drawn
+        before that step while the way is the same. Said once for a way."""
+        if result.ended_by not in ("game_over", "reset") or own_steps != 0:
+            return
+        moves = self._route.moves
+        if not moves:
+            return
+        known = self._way_over
+        self._way_over = (moves, result.steps)
+        if known is None or known != self._way_over:
+            log.info(
+                "The way the AI remembers ends the game at step %d, so goes are handed "
+                "over before it.",
+                result.steps,
+            )
 
     def _say_balance(self) -> None:
         """Say once when the way becomes stale, and once when it is no longer (T-1185)."""
@@ -2376,6 +2403,8 @@ class TrainingService:
             self._discovery.credit_played(frame=self._observation.frame)
         self._note_short_reset(result)
         self._note_doomed_start(result)
+        if self._runner is not None:
+            self._note_way_over(result, own_steps=self._runner.own_steps)
         if result.ended_by in ("stuck", "reset"):
             self._probe_listening = True  # ask the game directly next time (T-848)
         if self._agent is not None:

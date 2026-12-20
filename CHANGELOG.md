@@ -4,6 +4,9 @@ All notable changes are recorded here, one entry per completed task. Format loos
 
 ## [Unreleased]
 
+### Fixed
+- T-1201: a go is no longer handed over to the AI at or after the point where the remembered route ends the game. On Boss's PC, Balloon Fight's route ran into a game over at step 464, but handovers were picked anywhere along its 3,850 steps, so 19 of 21 handed-over goes hit the game over before the AI got to play. Now, once a go shows where the route ends the game, handovers are picked before that point.
+
 ### Changed
 - T-1194: in games where holding two directions together moves the player diagonally, the AI can now press diagonals too, with or without another button (12 more moves on a NES pad). It works this out per game from the question added in T-1193, keeps the answer with what it knows of the game, and keeps everything it learned on its old moves. Games where diagonals do nothing keep their moves.
 - T-1193: the AI now asks the game whether holding two directions together, such as up and left, moves the player both ways at once. Once a go, early on, it tries one pair off the record and puts the game back. A player that falls whatever is held is not taken for moving diagonally. Nothing uses the answers yet: the next task adds diagonal moves for the games that say yes.
