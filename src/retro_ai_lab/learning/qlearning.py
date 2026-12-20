@@ -183,6 +183,16 @@ class QTable:
         ties = [i for i, v in enumerate(values) if v == top]
         return ties[0] if rng is None or len(ties) == 1 else rng.choice(ties)
 
+    def widen(self, actions: int) -> None:
+        """Room for more moves, after the ones it has (T-1194): each new one starts at
+        nothing in every situation it knows; what it learned of the old ones stays."""
+        if isinstance(actions, bool) or not isinstance(actions, int) or actions < self._actions:
+            raise ConfigurationError("A Q-table is widened to as many moves or more.")
+        more = [0.0] * (actions - self._actions)
+        for row in self._rows.values():
+            row.extend(more)
+        self._actions = actions
+
     def to_dict(self) -> dict[str, Any]:
         return {"actions": self._actions, "rows": {k: list(v) for k, v in self._rows.items()}}
 
@@ -231,6 +241,15 @@ class QLearningAgent:
     @property
     def settings(self) -> Settings:
         return self._settings
+
+    def widen(self, space: ActionSpace) -> None:
+        """Play on ``space``, which begins with this agent's own moves and adds more
+        (T-1194): the table keeps what it learned, each new move starting at nothing."""
+        old = [a.buttons for a in self._space]
+        if not isinstance(space, ActionSpace) or [a.buttons for a in space][: len(old)] != old:
+            raise ConfigurationError("The wider moves must begin with the moves it has.")
+        self._table.widen(len(space))
+        self._space = space
 
     @property
     def epsilon(self) -> float:

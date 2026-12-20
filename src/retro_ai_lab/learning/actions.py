@@ -23,6 +23,8 @@ from typing import Any
 from retro_ai_lab.core import Button, ConfigurationError
 
 DIRECTIONS: tuple[str, ...] = ("up", "down", "left", "right")
+VERTICAL: tuple[str, ...] = ("up", "down")
+HORIZONTAL: tuple[str, ...] = ("left", "right")
 OPPOSITES: frozenset[frozenset[str]] = frozenset(
     {frozenset({"up", "down"}), frozenset({"left", "right"})}
 )
@@ -87,6 +89,35 @@ class ActionSpace:
         if combos:
             menu.extend(frozenset({d, o}) for d in directions for o in others)
         return cls(menu)
+
+    # ------------------------------------------------------------ diagonals
+
+    @property
+    def has_diagonals(self) -> bool:
+        """Whether a move holds an up-or-down and a left-or-right direction together."""
+        return any(
+            a.buttons.intersection(VERTICAL) and a.buttons.intersection(HORIZONTAL)
+            for a in self._actions
+        )
+
+    def with_diagonals(self) -> ActionSpace:
+        """These moves, then the diagonals (T-1194): each up-or-down direction the moves
+        hold with each left-or-right one (up before down, left before right), alone and
+        then with each other button the moves hold on its own, in the moves' order.
+        The old moves keep their numbers; the tapped buttons are kept. Where there is
+        nothing to add, this space itself."""
+        alone = [next(iter(a.buttons)) for a in self._actions if len(a.buttons) == 1]
+        ups = [d for d in VERTICAL if d in alone]
+        acrosses = [d for d in HORIZONTAL if d in alone]
+        others = [b for b in alone if b not in DIRECTIONS]
+        pairs = [frozenset({v, h}) for v in ups for h in acrosses]
+        added = pairs + [p | {o} for p in pairs for o in others]
+        new = [m for m in added if m not in self._by_buttons]
+        if not new:
+            return self
+        wider = ActionSpace([a.buttons for a in self._actions] + new)
+        wider._tapped = self._tapped
+        return wider
 
     # ------------------------------------------------------------ container
 
