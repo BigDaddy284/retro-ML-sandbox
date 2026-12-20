@@ -349,7 +349,8 @@ def test_tracker_counts_small_and_unit_hops() -> None:
 
 
 def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats]:
-    """The tracker's counting as T-202..T-935 wrote it, one byte at a time, for one region."""
+    """The tracker's counting as T-202..T-935 wrote it, one byte at a time, for one region
+    (and the signed rises and falls of T-1191)."""
     stats = {
         i: ByteStats(minimum=v, maximum=v, last=v, distinct={v}) for i, v in enumerate(streams[0])
     }
@@ -376,6 +377,11 @@ def _count_by_hand(streams: list[bytes], jumps: set[int]) -> dict[int, ByteStats
                         st.same_hops += 1
                         st.usual_hop = hop
                     st.last_hop = hop
+                    signed = (value + 128) % 256 - (st.last + 128) % 256  # T-1191
+                    if signed > 0:
+                        st.signed_ups += 1
+                    else:
+                        st.signed_downs += 1
                     if delta > 0:
                         st.ups += 1
                         st.max_step = max(st.max_step, delta)

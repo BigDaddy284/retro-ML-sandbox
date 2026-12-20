@@ -204,6 +204,10 @@ class ByteStats:
     top_rises: int = 0  # rises that landed on, or above, the highest value seen before (T-1097)
     round_rises: int = 0  # rises by a multiple of ROUND, as points are given (T-1130)
     rises_in_a_row: int = 0  # rises straight after a rise, the look before (T-1130)
+    # The rises and falls with the byte read as signed, -128 to 127 (T-1191): from 0 to
+    # 255 is a fall of one so, as a count gone below nought at a game over reads.
+    signed_ups: int = 0
+    signed_downs: int = 0
 
     @property
     def change_rate(self) -> float:
@@ -264,6 +268,8 @@ class ByteStats:
             "top_rises": self.top_rises,
             "round_rises": self.round_rises,
             "rises_in_a_row": self.rises_in_a_row,
+            "signed_ups": self.signed_ups,
+            "signed_downs": self.signed_downs,
             "same_hops": self.same_hops,
             "usual_hop": self.usual_hop,
         }
@@ -305,6 +311,8 @@ class _RegionStats:
         "same_hops",
         "samples",
         "seen",
+        "signed_downs",
+        "signed_ups",
         "size",
         "small_hops",
         "top_rises",
@@ -336,6 +344,8 @@ class _RegionStats:
     top_rises: Counts
     round_rises: Counts
     rises_in_a_row: Counts
+    signed_ups: Counts
+    signed_downs: Counts
     rose: NDArray[np.bool_]
     last_hop: Counts
     same_hops: Counts
@@ -362,6 +372,8 @@ class _RegionStats:
         self.top_rises = zeros.copy()
         self.round_rises = zeros.copy()
         self.rises_in_a_row = zeros.copy()
+        self.signed_ups = zeros.copy()
+        self.signed_downs = zeros.copy()
         self.rose = np.zeros(self.size, dtype=bool)  # rose in the last counted transition
         self.last_hop = zeros.copy()
         self.same_hops = zeros.copy()
@@ -419,6 +431,10 @@ class _RegionStats:
         self.top_rises += up & (values >= self.maximum)
         self.round_rises += up & (delta % ROUND == 0)  # points come in round sums (T-1130)
         self.rises_in_a_row += up & self.rose
+        # Read as signed (T-1191): 128 onwards are below nought, so 0 to 255 is a fall.
+        signed = (values + 128) % 256 - (self.last + 128) % 256
+        self.signed_ups += signed > 0
+        self.signed_downs += signed < 0
         self.rose = up
         self.unit_steps += (delta == 1) | (delta == -255)  # +1, a roll-over counted as +1
         carry = np.zeros(self.size, dtype=bool)
@@ -464,6 +480,8 @@ class _RegionStats:
             self.top_rises[offsets].tolist(),
             self.round_rises[offsets].tolist(),
             self.rises_in_a_row[offsets].tolist(),
+            self.signed_ups[offsets].tolist(),
+            self.signed_downs[offsets].tolist(),
             self.last_hop[offsets].tolist(),
             self.same_hops[offsets].tolist(),
             self.usual_hop[offsets].tolist(),
@@ -493,6 +511,8 @@ class _RegionStats:
                 top_rises=top_rises,
                 round_rises=round_rises,
                 rises_in_a_row=rises_in_a_row,
+                signed_ups=signed_ups,
+                signed_downs=signed_downs,
                 last_hop=last_hop,
                 same_hops=same_hops,
                 usual_hop=usual_hop,
@@ -518,6 +538,8 @@ class _RegionStats:
                 top_rises,
                 round_rises,
                 rises_in_a_row,
+                signed_ups,
+                signed_downs,
                 last_hop,
                 same_hops,
                 usual_hop,
@@ -548,6 +570,8 @@ class _RegionStats:
             top_rises=int(self.top_rises[offset]),
             round_rises=int(self.round_rises[offset]),
             rises_in_a_row=int(self.rises_in_a_row[offset]),
+            signed_ups=int(self.signed_ups[offset]),
+            signed_downs=int(self.signed_downs[offset]),
             last_hop=int(self.last_hop[offset]),
             same_hops=int(self.same_hops[offset]),
             usual_hop=int(self.usual_hop[offset]),
