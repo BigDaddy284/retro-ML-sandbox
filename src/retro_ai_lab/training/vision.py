@@ -565,14 +565,17 @@ class ScreenWatch:
         self._learner.forget(self._shots.fired)
         if shot is None:
             return
-        self._lines.saw(shot)
-        n = self._lines.seen[shot.direction]
-        if n == LINE_SEEN and not self._quiet:
-            log.info(
-                "The AI's shots fly %s: it has seen %d, so that is one of its firing lines.",
-                WAYS[shot.direction],
-                n,
-            )
+        # Counted only once its sort has been seen often enough (T-1205), and then
+        # maybe several at once.
+        before = self._lines.seen
+        self._lines.sighted(shot)
+        for way, (was, n) in enumerate(zip(before, self._lines.seen, strict=True)):
+            if was < LINE_SEEN <= n and not self._quiet:
+                log.info(
+                    "The AI's shots fly %s: it has seen %d, so that is one of its firing lines.",
+                    WAYS[way],
+                    n,
+                )
 
     def _memory_now(self, memory: Mapping[str, bytes] | None) -> bytes | None:
         """The memory handed over with a screen as one run of bytes, region by region

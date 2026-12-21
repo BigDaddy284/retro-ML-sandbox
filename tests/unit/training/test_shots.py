@@ -267,21 +267,22 @@ def test_a_watch_counts_a_shot_it_sees(caplog: pytest.LogCaptureFixture) -> None
         return watch
 
     watch = fired(FIRE)
-    assert watch.lines.seen == (1, 0, 0, 0, 0, 0, 0, 0)
-    assert watch.lines.aim(4) == 0
+    # One shot of a sort counts nothing yet (T-1205): three of it are counted.
+    assert watch.lines.seen == (0,) * 8
+    assert watch.lines.aim(4) is None
     assert isinstance(watch.shots, ShotFinder)
     assert fired(NOTHING).lines.seen == (0,) * 8
-    # The lines are kept from go to go; the aim and the shots in flight are not.
+    # What was seen of the sort is kept from go to go; the shots in flight are not.
     watch.begin_go()
-    assert watch.lines.seen[0] == 1 and watch.lines.aim(4) is None
-    # Three seen: one line, said once.
+    # Three seen: all three counted, one line, said once.
     with caplog.at_level(logging.INFO, logger="retro_ai_lab.training.vision"):
         for start in (10, 20):
             watch.look(screen([(40, 100, HERO)]), pressed=FIRE, step=start)
             watch.look(screen([(40, 100, HERO), (60, 104, COIN)]), pressed=NOTHING, step=start + 2)
             watch.look(screen([(40, 100, HERO), (84, 104, COIN)]), pressed=NOTHING, step=start + 4)
             watch.look(screen([(40, 100, HERO)]), pressed=NOTHING, step=start + 6)
-    assert watch.lines.lines == frozenset({0})
+    assert watch.lines.seen == (3, 0, 0, 0, 0, 0, 0, 0)
+    assert watch.lines.lines == frozenset({0}) and watch.lines.aim(26) == 0
     said = [r.getMessage() for r in caplog.records if "firing lines" in r.getMessage()]
     assert said == ["The AI's shots fly right: it has seen 3, so that is one of its firing lines."]
 
