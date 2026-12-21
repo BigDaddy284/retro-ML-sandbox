@@ -38,6 +38,7 @@ beyond everything within reach.
 from __future__ import annotations
 
 import logging
+import math
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -195,6 +196,7 @@ class ScreenWatch:
         # went kept from go to go, as what the game is.
         self._shots = ShotFinder()
         self._lines = FiringLines()
+        self._step = 0  # the go's step at the last look, for the aim (T-1197)
 
     @property
     def camera_bytes(self) -> tuple[tuple[str, int] | None, tuple[str, int] | None]:
@@ -537,7 +539,8 @@ class ScreenWatch:
             )
             self._fell_at = None  # in sight again: it did not fall out of the screen
         self._was_seen = self._box is not None
-        self._see_shots(tracks, pressed, self._looks if step is None else step)
+        self._step = self._looks if step is None else step
+        self._see_shots(tracks, pressed, self._step)
         self._cover_ground(lost, frame)
         self._last_frame = frame
         if scored:
@@ -1000,7 +1003,39 @@ class ScreenWatch:
                 continue
             out.append((f"screen:{name} dx", side(pick.centre[0] - mx)))
             out.append((f"screen:{name} dy", side(pick.centre[1] - my, near=None)))
+        if self._lines.shooting:
+            out.extend(self._firing(others, hurts, mx, my))
         return tuple(out)
+
+    def _firing(
+        self, others: list[Track], hurts: set[str], mx: int, my: int
+    ) -> list[tuple[str, int]]:
+        """The two firing seats (T-1197): which firing line the nearest thing that
+        hurts lies on, 1 to 8 (0 for none), and whether the last shot went along it
+        (2), another way (1), or is not known (0)."""
+        counted = sorted(self._lines.lines)
+        best: tuple[int, float, int] | None = None  # how near, how far off the line, which
+        for t in others:
+            if t.kind not in hurts:
+                continue
+            dx, dy = t.centre[0] - mx, t.centre[1] - my
+            if abs(dx) > PART_REACH:
+                continue
+            for d in counted:
+                a = math.radians(45 * d)
+                ux, uy = math.cos(a), -math.sin(a)  # the screen's y points down
+                along = dx * ux + dy * uy
+                off = abs(dx * uy - dy * ux)
+                if along <= 0 or off > LEVEL:
+                    continue
+                key = (abs(dx) + abs(dy), off, d)
+                if best is None or key < best:
+                    best = key
+        if best is None:
+            return [("screen:line", 0), ("screen:aim", 0)]
+        line = best[2]
+        aim = self._lines.aim(self._step)
+        return [("screen:line", line + 1), ("screen:aim", 0 if aim is None else 1 + (aim == line))]
 
     def threats(self) -> tuple[tuple[int, str], ...]:
         """The things in sight of a kind a life was ever put down to (T-1052), within

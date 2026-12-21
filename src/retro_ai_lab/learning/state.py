@@ -81,6 +81,8 @@ SCREEN_WORDS = {
     "screen:mover dy": "nearest moving thing up/down",
     "screen:hurts dx": "nearest thing that hurts across",
     "screen:hurts dy": "nearest thing that hurts up/down",
+    "screen:line": "an enemy on its firing line",  # T-1197
+    "screen:aim": "aiming along it",
 }
 FINE_STEP = 8  # values per step where the AI looks closer (T-979)
 FINE_KEY = 1 << 32  # a fine bucket is coarse * FINE_KEY + (value - the bucket's low) // FINE_STEP
