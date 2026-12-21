@@ -1664,7 +1664,15 @@ class TrainingService:
         as saved with the game (T-1196). A record that cannot be read is set aside."""
         knowledge = self._discovery.knowledge
         saved = knowledge.firing_lines if knowledge is not None else None
-        if saved is None:
+        if knowledge is None or saved is None:
+            return
+        if FiringLines.outdated(saved):
+            # Counted when other things were taken for shots (T-1205): set aside.
+            knowledge.firing_lines = None
+            log.info(
+                "The directions the AI's shots went, as saved with this game, were counted "
+                "by an older way of finding shots, so it counts them afresh."
+            )
             return
         try:
             watch.lines = FiringLines.from_dict(saved)
