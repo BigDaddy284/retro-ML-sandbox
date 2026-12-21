@@ -14,9 +14,12 @@ measured against each alone: it moves the player both ways at once (``BOTH``) wh
 it moved at least ``MOVED`` pixels up or down more than the left-or-right one alone
 did, and at least ``MOVED`` across more than the up-or-down one alone did. A player
 that falls whatever is held moves up or down as much with left alone as with both,
-so falling is no diagonal. A play that lost sight of the player, or a moment where
-neither direction alone moved it, tells nothing (``NOTHING``). Anything else is
-``ONE``. The game is put back to the save.
+so falling is no diagonal. A play that lost sight of the player, a moment where
+neither direction alone moved it, or one where a direction alone did not move it its
+own way (up or down, or across) at least ``MOVED`` pixels, tells nothing
+(``NOTHING``): a wall there looks just like a game that ignores that direction, and
+goes that play the way remembered meet the same wall every time (T-1204). Anything
+else is ``ONE``. The game is put back to the save.
 
 :class:`Diagonals` counts the answers for a game: ``BOTH`` at least ``SAYS`` times,
 with ``ONE`` less than ``TWICE``, says the game uses diagonals; ``ONE`` twice says
@@ -118,6 +121,10 @@ def crossed(
         return Crossed.NOTHING
     if abs(both[1] - alone_h[1]) >= MOVED and abs(both[0] - alone_v[0]) >= MOVED:
         return Crossed.BOTH
+    if abs(alone_v[1]) < MOVED or abs(alone_h[0]) < MOVED:
+        # A direction alone that moved the player not at all its own way (T-1204): a
+        # wall, a floor or a ceiling there looks just like a game that ignores it.
+        return Crossed.NOTHING
     return Crossed.ONE
 
 
