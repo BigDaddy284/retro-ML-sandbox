@@ -3,7 +3,8 @@
 A shot is a small thing that shows by the player soon after a press of a button that
 is not a direction, and is further from the player at the next look. Its direction is
 the way it moved between those two looks, one of eight. A direction seen ``LINE_SEEN``
-times is one of the game's firing lines.
+times, and holding at least ``LINE_SHARE`` of all the shots seen, is one of the game's
+firing lines.
 
 A shot is followed from look to look by where it goes, not by the tracker's id: the
 tracker follows a thing at most ``DEFAULT_MAX_JUMP`` pixels a look, and a shot can fly
@@ -38,6 +39,9 @@ SOON = 4  # steps after a press within which it shows (the next look, or 3 steps
 AWAY = 8  # pixels further from the player's middle it is at its next sighting (22 to 32)
 FLIGHT = 48  # pixels a shot may fly between two looks
 LINE_SEEN = 3  # shots in a direction that make it one of the game's firing lines
+# ... and the share of all the shots seen that it must hold (T-1204): a few stray things
+# one way among many shots in others are no line. A game firing all 8 ways alike has 1/8.
+LINE_SHARE = 1 / 20
 AIM_FOR = 30  # steps after a shot for which the AI is taken to aim that way
 
 # The eight directions, 0 to 7, anticlockwise from east, on a screen whose y points down.
@@ -208,8 +212,10 @@ class FiringLines:
 
     @property
     def lines(self) -> frozenset[int]:
-        """The directions seen at least ``LINE_SEEN`` times: the game's firing lines."""
-        return frozenset(d for d, n in enumerate(self._seen) if n >= LINE_SEEN)
+        """The directions seen at least ``LINE_SEEN`` times and holding at least
+        ``LINE_SHARE`` of all the shots seen (T-1204): the game's firing lines."""
+        least = LINE_SHARE * sum(self._seen)
+        return frozenset(d for d, n in enumerate(self._seen) if n >= LINE_SEEN and n >= least)
 
     @property
     def shooting(self) -> bool:
@@ -253,6 +259,7 @@ __all__ = [
     "AWAY",
     "FLIGHT",
     "LINE_SEEN",
+    "LINE_SHARE",
     "REACH",
     "SHOT_AREA",
     "SOON",

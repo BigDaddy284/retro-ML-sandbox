@@ -23,6 +23,7 @@ from retro_ai_lab.training.shots import (
     AIM_FOR,
     AWAY,
     LINE_SEEN,
+    LINE_SHARE,
     REACH,
     SHOT_AREA,
     SOON,
@@ -158,6 +159,17 @@ def test_a_direction_is_a_line_after_three_shots() -> None:
     lines.saw(Shot(0, (0, 0), 10))
     assert lines.lines == frozenset({0}) and lines.shooting
     assert lines.seen == (3, 0, 0, 1, 0, 0, 0, 0)
+
+
+def test_a_direction_needs_a_share_of_the_shots_to_be_a_line() -> None:
+    """T-1204: a few stray things in one way among many shots in others are no line."""
+    assert LINE_SHARE == 1 / 20
+    assert FiringLines((97, 0, 3, 0, 0, 0, 0, 0)).lines == frozenset({0})  # 3 of 100
+    assert FiringLines((95, 0, 5, 0, 0, 0, 0, 0)).lines == frozenset({0, 2})  # 5 of 100
+    assert FiringLines((0, 0, 3, 0, 0, 0, 0, 0)).lines == frozenset({2})  # 3 of 3
+    assert FiringLines((2, 0, 2, 0, 0, 0, 0, 0)).lines == frozenset()  # never 3 in a way
+    even = FiringLines((13,) * 8)  # a game that fires all eight ways alike
+    assert even.lines == frozenset(range(8))
 
 
 def test_the_aim_lasts_thirty_steps() -> None:

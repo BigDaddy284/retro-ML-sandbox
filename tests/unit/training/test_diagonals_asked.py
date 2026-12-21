@@ -135,9 +135,22 @@ def test_a_player_that_walks_both_ways_at_once_is_both(hopper: Hopper) -> None:
     assert ask(hopper, "down", "right") is Crossed.BOTH
 
 
-def test_a_player_that_ignores_one_direction_is_one(hopper: Hopper) -> None:
+def test_a_player_that_ignores_one_direction_tells_nothing(hopper: Hopper) -> None:
+    """T-1204: up alone moving nothing looks the same as a wall above (the final
+    review of stage 4), so it is no answer either way."""
     plays(hopper, lambda held: (walks(held)[0], 0))  # up and down do nothing
-    assert ask(hopper) is Crossed.ONE
+    assert ask(hopper) is Crossed.NOTHING
+
+
+def test_a_player_against_a_wall_tells_nothing(hopper: Hopper) -> None:
+    """T-1204: against the top of the screen up alone moves nothing, and up and left
+    held together only left. That is the wall, not the game: the same game away from
+    it walks both ways at once."""
+    game = plays(hopper, walks)
+    game._ram[Y] = 0  # at the top: up can take it no further
+    hopper.adapter.save_state(SPOT)
+    assert ask(hopper) is Crossed.NOTHING
+    assert ask(hopper, "down", "left") is Crossed.BOTH
 
 
 def test_one_direction_dropped_when_both_are_held_is_one(hopper: Hopper) -> None:
