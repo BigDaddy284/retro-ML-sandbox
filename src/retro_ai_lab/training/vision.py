@@ -545,8 +545,10 @@ class ScreenWatch:
         self._last_frame = frame
         if scored:
             happened.append(Happening.SCORE_UP)
+        # The player's own shots are none of the things it learns about (T-1198).
+        others = [t for t in tracks if not self._shots.shots(t.id)]
         self._learner.observe(
-            self._looks, tracks, self._me, happened, me=self._box if self._sign else None
+            self._looks, others, self._me, happened, me=self._box if self._sign else None
         )
         if lost:
             self._say_lost(fell)
@@ -559,6 +561,8 @@ class ScreenWatch:
         shot = self._shots.look(
             self._box, [t for t in tracks if t.id != mine], step=step, pressed=pressed
         )
+        # What the learner noted of a shot before it was known for one is dropped.
+        self._learner.forget(self._shots.fired)
         if shot is None:
             return
         self._lines.saw(shot)
@@ -984,7 +988,7 @@ class ScreenWatch:
             {self._me}
             if self._sign is None
             else {t.id for t in tracks.values() if within(t, self._box)}
-        )
+        ) | {i for i in tracks if self._shots.shots(i)}  # its shots are its own (T-1198)
         out: list[tuple[str, int]] = list(self._around.parts()) if self._around else []
 
         def nearest(things: list[Track]) -> Track | None:
@@ -1051,6 +1055,7 @@ class ScreenWatch:
         x, y, w, h = self._box
         mx, my = x + w // 2, y + h // 2
         mine = {self._me} if self._sign is None else {t.id for t in tracks if within(t, self._box)}
+        mine |= {t.id for t in tracks if self._shots.shots(t.id)}  # its shots (T-1198)
         near = [
             t
             for t in tracks
@@ -1077,6 +1082,7 @@ class ScreenWatch:
         x, y, w, h = self._box
         mx, my = x + w // 2, y + h // 2
         mine = {self._me} if self._sign is None else {t.id for t in tracks if within(t, self._box)}
+        mine |= {t.id for t in tracks if self._shots.shots(t.id)}  # its shots (T-1198)
         near = [
             t
             for t in tracks

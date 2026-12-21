@@ -185,6 +185,7 @@ class _Near:
     frame: int
     gap: int
     way: Way
+    track: int | None = None  # the thing's track, for it to be forgotten by (T-1198)
 
 
 def _gap(a: Box, b: Track) -> int:
@@ -299,7 +300,7 @@ class RoleLearner:
                         ev.way(way).touches += 1
                         self._pending.append(_Pending(t.kind, t.id, frame, way=way))
                 elif (gap := _gap(me, t)) <= REACH:
-                    self._near.append(_Near(t.kind, frame, gap, way))
+                    self._near.append(_Near(t.kind, frame, gap, way, t.id))
         self._touching = now
 
     @property
@@ -340,6 +341,17 @@ class RoleLearner:
             self.last_blame = Blame(n.kind, n.way, self._frame - n.frame, n.gap, False)
         self._pending.clear()
         self._near.clear()
+
+    def forget(self, tracks: Iterable[int]) -> None:
+        """These things were none of the things the player meets: the player's own
+        shots (T-1198). Their touches still waiting and their sightings close by are
+        dropped, so no life lost is put down to them."""
+        gone = set(tracks)
+        if not gone:
+            return
+        self._pending = [p for p in self._pending if p.track not in gone]
+        self._near = [n for n in self._near if n.track not in gone]
+        self._touching -= gone
 
     def let_go(self) -> None:
         """Something else explains what happened (a fall): the touches still waiting

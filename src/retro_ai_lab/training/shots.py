@@ -86,6 +86,7 @@ class _Seen:
     at: tuple[int, int]
     away: float
     step: int
+    track: int  # the track it was first seen as
 
 
 class ShotFinder:
@@ -97,6 +98,7 @@ class ShotFinder:
         self._waiting: list[_Seen] = []  # new small things by the player: shots, maybe
         self._flying: list[_Seen] = []  # shots taken, followed
         self._shots: frozenset[int] = frozenset()  # the tracks that are shots at this look
+        self._fired: frozenset[int] = frozenset()  # the first sightings this look made shots
 
     def forget(self) -> None:
         """A go's start, or the game put back: nothing is in flight."""
@@ -105,6 +107,13 @@ class ShotFinder:
         self._waiting = []
         self._flying = []
         self._shots = frozenset()
+        self._fired = frozenset()
+
+    @property
+    def fired(self) -> frozenset[int]:
+        """The tracks, as first seen, of the shots the latest look found: a shot is
+        known only at its second sighting, and with a new id there (T-1198)."""
+        return self._fired
 
     def shots(self, track_id: int) -> bool:
         """Whether this track is, at the latest look, a shot being followed."""
@@ -129,6 +138,7 @@ class ShotFinder:
             # With the player not seen nothing is measured from it.
             self._in_sight = in_sight
             self._waiting, self._flying, self._shots = [], [], frozenset()
+            self._fired = frozenset()
             return None
         mx, my = me[0] + me[2] // 2, me[1] + me[3] // 2
 
@@ -156,23 +166,26 @@ class ShotFinder:
         for seen in self._flying:  # the shots in flight first: they are further out
             t = next_of(seen)
             if t is not None:
-                flying.append(_Seen(t.centre, away(t), seen.step))
+                flying.append(_Seen(t.centre, away(t), seen.step, t.id))
         shot = None
+        made: set[int] = set()  # first sightings made shots at this look
         for seen in self._waiting:
             t = next_of(seen)
             if t is None:
                 continue
             cx, cy = t.centre
             shot = Shot(direction_of(cx - seen.at[0], cy - seen.at[1]), seen.at, seen.step)
-            flying.append(_Seen(t.centre, away(t), seen.step))
+            flying.append(_Seen(t.centre, away(t), seen.step, t.id))
+            made.add(seen.track)
         fired = self._pressed_at is not None and 0 <= step - self._pressed_at <= SOON
         self._waiting = [
-            _Seen(t.centre, away(t), step)
+            _Seen(t.centre, away(t), step, t.id)
             for t in small
             if fired and t.id not in taken and t.id not in self._in_sight and _gap(me, t) <= REACH
         ]
         self._flying = flying
         self._shots = frozenset(taken)
+        self._fired = frozenset(made)
         self._in_sight = in_sight
         return shot
 
