@@ -490,3 +490,78 @@ def test_a_run_keeps_goes_handed_over_apart_from_the_ai_s_own(
         report.goes[i] for i in range(len(report.goes)) if (i + 1) % 5 in (3, 4)
     ]
     assert "Handed over part of the way along:" in report.text()
+
+
+# ------------------------------------------- kills after a lined-up, aimed step (T-1199)
+
+
+def test_the_report_says_how_many_rises_came_soon_after_an_aimed_step() -> None:
+    report = Report("stub", 1.0, 4)
+    # (frame it ended at, own steps, aimed steps, score rises, rises soon after an aimed step)
+    report.aimed = [
+        (1000, 200, 5, 10, 4),
+        (1100, 200, 15, 10, 2),
+        (3599, 300, 0, 6, 0),
+        (3700, 100, 30, 4, 4),  # past the limit: the last third
+    ]
+    heading = "Kills after a lined-up, aimed step:"
+    text = report.text()
+    assert heading in text
+    after = text.split(heading)[1].splitlines()[1:4]
+    assert after == [
+        # 20 aimed steps of 400, each followed by 12: 60% of the own steps by chance
+        "  third 1: 6 of 20 score rises came within 12 steps after an aimed step "
+        "(20 aimed steps of 400), against 60% by chance",
+        "  third 2: no score rises in the AI's own steps",
+        # 30 aimed of 400 own: 90%
+        "  third 3: 4 of 10 score rises came within 12 steps after an aimed step "
+        "(30 aimed steps of 400), against 90% by chance",
+    ]
+    d = report.to_dict()
+    assert d["aimed_thirds"] == [
+        {"own_steps": 400, "aimed_steps": 20, "scored": 20, "scored_after_aimed": 6},
+        {"own_steps": 0, "aimed_steps": 0, "scored": 0, "scored_after_aimed": 0},
+        {"own_steps": 400, "aimed_steps": 30, "scored": 10, "scored_after_aimed": 4},
+    ]
+
+
+def test_chance_is_never_more_than_all_of_them() -> None:
+    report = Report("stub", 1.0, 4)
+    report.aimed = [(10, 20, 10, 3, 3)]  # 10 aimed steps each followed by 12 cover 20 own steps
+    assert (
+        "  third 1: 3 of 3 score rises came within 12 steps after an aimed step "
+        "(10 aimed steps of 20), against 100% by chance"
+    ) in report.text()
+
+
+class _MadeUpAims(bench.TrainingService):
+    """As :class:`_MadeUpGoes`, every go 10 own steps, 2 of them aimed, 3 rises, 1 of
+    them soon after an aimed step."""
+
+    def step(self) -> bool:
+        adapter = self._connection.adapter
+        assert isinstance(adapter, CoreAdapter)
+        adapter.advance_frames(40)
+        self._made = getattr(self, "_made", 0) + 1
+        if self._made % 4 == 0:
+            self._episodes += 1
+            result = EpisodeResult(
+                10,
+                400,
+                0.0,
+                "max_steps",
+                10,
+                own_steps=10,
+                aimed_steps=2,
+                scored=3,
+                scored_after_aimed=1,
+            )
+            self._history.append(EpisodeRecord(self._episodes, Mode.INDEPENDENT, result, 0))
+        return True
+
+
+def test_a_run_keeps_each_go_s_aimed_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "TrainingService", _MadeUpAims)
+    report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=0)
+    assert len(report.goes) >= 10
+    assert report.aimed == [(frame, 10, 2, 3, 1) for frame, _ in report.goes]

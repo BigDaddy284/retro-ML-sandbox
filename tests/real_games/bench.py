@@ -59,6 +59,7 @@ from retro_ai_lab.services import (
 )
 from retro_ai_lab.storage import BrainStore, GoalStore, KnowledgeStore, RewardStore, WayStore
 from retro_ai_lab.training import Mode, TrainingService
+from retro_ai_lab.training.episode import KILL_SOON
 from retro_ai_lab.training.service import KEEPS_PER_GO, OWN_EVERY
 from retro_ai_lab.understanding import Encoding, Evidence, VariableKind
 
@@ -424,6 +425,9 @@ class Report:
     own: list[tuple[int, Played]] = field(default_factory=list)
     # Of ``goes``, those handed over to the AI part of the way along (T-1185).
     handover: list[tuple[int, Played]] = field(default_factory=list)
+    # Each go's (frame it ended at, own steps, aimed steps, score rises, rises within
+    # KILL_SOON steps after an aimed step) (T-1199).
+    aimed: list[tuple[int, int, int, int, int]] = field(default_factory=list)
 
     @property
     def limit(self) -> int:
@@ -440,6 +444,17 @@ class Report:
     def handover_thirds(self) -> tuple[tuple[Played, ...], ...]:
         """The goes handed over to the AI part of the way along, of each third (T-1185)."""
         return self._in_thirds(self.handover)
+
+    def aimed_thirds(self) -> tuple[tuple[int, int, int, int], ...]:
+        """Of each third of the run: own steps, aimed steps, score rises and the rises
+        soon after an aimed step, summed over its goes (T-1199)."""
+        out = [[0, 0, 0, 0] for _ in range(3)]
+        for frame, *counts in self.aimed:
+            part = out[min(2, 3 * frame // max(1, self.limit))]
+            for i, count in enumerate(counts):
+                part[i] += count
+        own, aimed, scored, after = zip(*out, strict=True)
+        return tuple(zip(own, aimed, scored, after, strict=True))
 
     def _in_thirds(self, goes: Sequence[tuple[int, Played]]) -> tuple[tuple[Played, ...], ...]:
         out: tuple[list[Played], ...] = ([], [], [])
@@ -472,6 +487,10 @@ class Report:
             "thirds": [played(part) for part in self.thirds()],
             "own_thirds": [played(part) for part in self.own_thirds()],
             "handover_thirds": [played(part) for part in self.handover_thirds()],
+            "aimed_thirds": [
+                {"own_steps": o, "aimed_steps": a, "scored": s, "scored_after_aimed": k}
+                for o, a, s, k in self.aimed_thirds()
+            ],
             "ai": played(self.ai),
             "random": played(self.random),
         }
@@ -491,6 +510,17 @@ class Report:
         lines.append("Handed over part of the way along:")
         for number, part in enumerate(self.handover_thirds(), start=1):
             lines.append(f"  third {number}: {len(part)} goes, {total(part).describe()}")
+        lines.append("Kills after a lined-up, aimed step:")
+        for number, (own, aimed, scored, after) in enumerate(self.aimed_thirds(), start=1):
+            if not scored:
+                lines.append(f"  third {number}: no score rises in the AI's own steps")
+                continue
+            chance = min(1.0, aimed * KILL_SOON / own) if own else 0.0
+            lines.append(
+                f"  third {number}: {after} of {scored} score rises came within {KILL_SOON} "
+                f"steps after an aimed step ({aimed} aimed steps of {own}), "
+                f"against {chance:.0%} by chance"
+            )
         if self.ai or self.random:
             lines.append(
                 "What it learned (best move, no learning, no rewinds), and random buttons:"
@@ -580,6 +610,16 @@ def run(
                 if training.episodes != go:
                     report.goes.append((adapter.frames, adapter.count.played - start))
                     last = training.history[-1].result if training.history else None
+                    if last is not None:  # T-1199
+                        report.aimed.append(
+                            (
+                                adapter.frames,
+                                last.own_steps,
+                                last.aimed_steps,
+                                last.scored,
+                                last.scored_after_aimed,
+                            )
+                        )
                     if last is not None and last.handover:
                         report.handover.append(report.goes[-1])  # T-1185
                     elif last is not None and last.own:
