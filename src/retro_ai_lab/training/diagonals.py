@@ -29,6 +29,7 @@ it does not.
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Callable, Sequence
 from enum import Enum
 
@@ -36,6 +37,8 @@ from retro_ai_lab.core import Button, ConfigurationError, EmulatorError, StepRes
 from retro_ai_lab.emulator.base import EmulatorAdapter
 from retro_ai_lab.services.connection import ConnectionService
 from retro_ai_lab.training.vision import ScreenWatch
+
+log = logging.getLogger(__name__)
 
 HOLD = 8  # steps the directions are held for
 MOVED = 4  # pixels in the level that count as a move one way
@@ -82,6 +85,8 @@ def crossed(
         if vertical not in known or horizontal not in known:
             raise ConfigurationError("These controls lack one of the two directions.")
 
+        boxes: list[tuple[int, int]] = []  # the player's box, width and height (T-1206)
+
         def play(held: Sequence[str]) -> tuple[int, int] | None:
             """How far the player moved in the level; None if it was lost from sight."""
             connection.call(lambda a: a.load_state(slot))
@@ -97,6 +102,8 @@ def crossed(
                 if result.frame is None:
                     return None
                 looking.look(result.frame)
+                if looking.me is not None:
+                    boxes.append((looking.me[2], looking.me[3]))
                 if i == 0:
                     if looking.me is None:
                         return None
@@ -117,6 +124,20 @@ def crossed(
             connection.call(lambda a: a.set_input(()))
     if alone_v is None or alone_h is None or both is None:
         return Crossed.NOTHING
+    widths, heights = [w for w, _ in boxes], [h for _, h in boxes]
+    log.info(
+        "Two directions held together, asked: %s alone moved the player %s, %s alone %s, "
+        "both %s pixels (across, down); its box was %d to %d wide and %d to %d tall.",
+        vertical,
+        alone_v,
+        horizontal,
+        alone_h,
+        both,
+        min(widths),
+        max(widths),
+        min(heights),
+        max(heights),
+    )
     if all(abs(d) < MOVED for d in (*alone_v, *alone_h)):
         return Crossed.NOTHING
     if abs(both[1] - alone_h[1]) >= MOVED and abs(both[0] - alone_v[0]) >= MOVED:

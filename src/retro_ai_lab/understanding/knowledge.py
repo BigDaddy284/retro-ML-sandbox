@@ -29,6 +29,9 @@ BELIEVED_PER_KIND = 16  # the most guesses of one kind the AI acts on at once (T
 OFFERED_PER_KIND = 1  # guesses of one kind offered as rewards and steps (T-858) ...
 OFFERED_MANY = 3  # ... except progress values and switches: a level, a checkpoint and a lap
 SCHEMA_VERSION = 2  # 2: relationships added (older files load fine)
+# The diagonal check that answered (T-1206): a "no" from an older one (T-1200 saved
+# Smash T.V. as having none, wrongly) is asked again.
+DIAGONALS_CHECK = 2
 
 
 class Confidence(Enum):
@@ -1293,6 +1296,7 @@ class Knowledge:
                 "relationships": [r.to_dict() for r in self._relationships.values()],
                 "wake_button": self.wake_button,
                 "diagonals": self.diagonals,
+                "diagonals_check": DIAGONALS_CHECK,
                 "firing_lines": self.firing_lines,
                 "player": self.player.to_dict() if self.player is not None else None,
             }
@@ -1317,6 +1321,8 @@ class Knowledge:
             diagonals = data.get("diagonals")
             if diagonals is not None and not isinstance(diagonals, bool):
                 raise ConfigurationError("diagonals must be true, false or null.")
+            if diagonals is False and data.get("diagonals_check") != DIAGONALS_CHECK:
+                diagonals = None  # an older check's "no": asked again (T-1206)
             k.diagonals = diagonals
             lines = data.get("firing_lines")
             if lines is not None and not isinstance(lines, dict):
@@ -1336,6 +1342,7 @@ __all__ = [
     "AI",
     "BELIEVED_PER_KIND",
     "CONTROL_CLEAR",
+    "DIAGONALS_CHECK",
     "DIGIT_ENCODINGS",
     "FELL_AT_ONCE",
     "INPUT_LINKED",

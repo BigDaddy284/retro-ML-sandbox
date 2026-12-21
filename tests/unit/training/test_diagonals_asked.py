@@ -153,6 +153,23 @@ def test_a_player_against_a_wall_tells_nothing(hopper: Hopper) -> None:
     assert ask(hopper, "down", "left") is Crossed.BOTH
 
 
+def test_each_answer_says_what_was_measured(
+    hopper: Hopper, caplog: pytest.LogCaptureFixture
+) -> None:
+    """T-1206: the log gives each play's move and the size of the player's box, so a
+    wrong answer on a real game can be traced."""
+    plays(hopper, walks)
+    with caplog.at_level(logging.INFO, logger="retro_ai_lab.training.diagonals"):
+        assert ask(hopper) is Crossed.BOTH
+    said = [r.getMessage() for r in caplog.records if r.name == "retro_ai_lab.training.diagonals"]
+    moved = HOLD * FRAMES  # a pixel a frame
+    assert said == [
+        f"Two directions held together, asked: up alone moved the player (0, {-moved}), "
+        f"left alone ({-moved}, 0), both ({-moved}, {-moved}) pixels (across, down); "
+        f"its box was {W} to {W} wide and {H} to {H} tall."
+    ]
+
+
 def test_one_direction_dropped_when_both_are_held_is_one(hopper: Hopper) -> None:
     # Each alone walks; held together, only the first one pressed counts.
     plays(hopper, lambda held: (0, -1) if "up" in held else walks(held))
