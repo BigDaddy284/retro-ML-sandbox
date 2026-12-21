@@ -191,6 +191,9 @@ AHEAD_EVERY = 10  # steps of the go between one look ahead and the next, at the 
 # Steps a life seen going in the game's pause over it is waited for past the step it was
 # seen to go on (T-1066): a console need not play the pause out to the very frame again.
 LATE = 4
+# Own steps after a step aimed along a line with an enemy on it, within which a score
+# rise is counted as following it (T-1199): a shot crosses the screen in about that.
+KILL_SOON = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -882,6 +885,13 @@ class EpisodeResult:
     own: bool = False
     # Of such a go, the steps of the way it remembers played first (T-1183).
     handover: int = 0
+    # The AI's own steps (none of the way it remembers), of them those aimed along a
+    # firing line with an enemy on it, the score rises in them, and the rises in the
+    # KILL_SOON own steps after an aimed one (T-1199).
+    own_steps: int = 0
+    aimed_steps: int = 0
+    scored: int = 0
+    scored_after_aimed: int = 0
 
     @property
     def succeeded(self) -> bool:
@@ -970,6 +980,10 @@ class EpisodeResult:
             "parts_kept": self.parts_kept,
             "own": self.own,
             "handover": self.handover,
+            "own_steps": self.own_steps,
+            "aimed_steps": self.aimed_steps,
+            "scored": self.scored,
+            "scored_after_aimed": self.scored_after_aimed,
         }
 
     @classmethod
@@ -995,6 +1009,10 @@ class EpisodeResult:
                 int(data.get("parts_kept", 0)),
                 bool(data.get("own", False)),
                 int(data.get("handover", 0)),
+                int(data.get("own_steps", 0)),
+                int(data.get("aimed_steps", 0)),
+                int(data.get("scored", 0)),
+                int(data.get("scored_after_aimed", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1296,6 +1314,11 @@ class EpisodeRunner:
         self._handover = 0  # steps of the way played before the brain took over (T-1183)
         self._route_left = 0  # moves of it still waiting to be played this go
         self._from_memory = 0  # steps this go has played from it (T-1015)
+        # The go's own steps, those aimed, its score rises and those soon after an aimed
+        # step (T-1199); the own step last aimed; the score rises the last step settled.
+        self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
+        self._aimed_at: int | None = None
+        self._last_scored = 0
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
         self._paid: dict[str, float] = {}
@@ -1673,6 +1696,9 @@ class EpisodeRunner:
         self._own = own
         self._handover = 0
         self._steps = 0
+        self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
+        self._aimed_at = None
+        self._last_scored = 0
         self._frames = 0
         self._reward = 0.0
         self._paid_at = 0
@@ -2109,6 +2135,8 @@ class EpisodeRunner:
             self._moments.did(action)  # an unstick press is a hole: it forgets them
         lost_before = self._setbacks
         settled = self._settle(state, action, self._frames_per_step, "ai")
+        if not from_route:
+            self._count_aim(state)
         if self._setbacks > lost_before and not settled:
             self._doubt_way(from_route)
             self._loss_stands()  # the go ends with the loss: its story ends before it
@@ -2579,6 +2607,20 @@ class EpisodeRunner:
         DEBUG after that (T-1164)."""
         log.log(level if what not in self._still_told else logging.DEBUG, message, *args)
         self._still_told.add(what)
+
+    def _count_aim(self, state: State) -> None:
+        """One of the AI's own steps, acting on ``state``, is over (T-1199): its score
+        rises, those within ``KILL_SOON`` own steps after an aimed one, and whether it
+        was aimed itself (an enemy on a firing line, the last shot gone along it)."""
+        self._own_played += 1
+        scored = self._last_scored
+        self._scored += scored
+        if self._aimed_at is not None and self._own_played - self._aimed_at <= KILL_SOON:
+            self._scored_after_aimed += scored
+        seats = dict(state.parts)
+        if seats.get("screen:line", 0) > 0 and seats.get("screen:aim", 0) == 2:
+            self._aimed_steps += 1
+            self._aimed_at = self._own_played
 
     def _doubt_way(self, from_route: bool) -> None:
         """A life went on the step just played: where it was a step of the way the AI
@@ -4240,6 +4282,7 @@ class EpisodeRunner:
             self._put_back_falls()
         lost = self._signals.take_setbacks()
         scored = self._signals.take_scores()
+        self._last_scored = scored
         if lost:
             self._setbacks += lost
             if self._first_setback_step is None:
@@ -4661,6 +4704,10 @@ class EpisodeRunner:
             # The way's steps played, not the step drawn (T-1187): a go can end, or a
             # wake press stop the way, before the brain was to take over.
             self._from_memory if self._handover else 0,
+            self._own_played,
+            self._aimed_steps,
+            self._scored,
+            self._scored_after_aimed,
         )
         self._state = None
         return result
@@ -4679,6 +4726,7 @@ __all__ = [
     "ELSEWHERE",
     "FALL_ON",
     "HELD_AT",
+    "KILL_SOON",
     "LOOKAHEAD_STEPS",
     "MOST_REST",
     "MOST_SOUGHT",

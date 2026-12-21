@@ -213,7 +213,12 @@ console's clock, and scores the AI by the game's
 real score and lives, which the app never reads. It prints what the goes
 came to as they were played (play that a search put back is not counted),
 and then what the AI learned: its best move with no learning and no
-rewinds, beside random buttons through the same controls. `--tell
+rewinds, beside random buttons through the same controls. For each third
+of the run it also says how many of the game's score rises in the AI's own
+steps came within 12 steps after a step where an enemy was on one of its
+firing lines and it was aiming along it, against the share that chance
+alone would give: more than chance means it is shooting what it lines up,
+not hitting things by luck. `--tell
 score=ram:592:u16le` tells the AI a value as a person who knew it would,
 and `--value setback=-1` changes what a kind of reward row is worth, to ask
 "what if?" without changing the app. Airstriker is a free homebrew game
