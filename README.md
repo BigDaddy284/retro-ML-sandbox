@@ -1289,7 +1289,7 @@ arrangement is remembered between runs.
 
 ## Windows build
 
-Every push to `main` runs the **Package** workflow, which builds `RetroAILab.exe` with PyInstaller, launches it as a smoke test and uploads the folder as the `RetroAILab-windows` artifact (Actions tab → latest Package run → Artifacts). Pull requests are built and launch-tested but not saved. After each saved build, `packaging/tidy_builds.py` keeps the three newest builds of `main` and deletes the older ones (T-1192). To build locally: `pip install pyinstaller && pyinstaller packaging/retro_ai_lab.spec --noconfirm`.
+Every push to `main` runs the **Package** workflow, which builds `RetroAILab.exe` with PyInstaller, launches it as a smoke test and uploads the folder as the `RetroAILab-windows` artifact (Actions tab → latest Package run → Artifacts). Pull requests are built and launch-tested but not saved. After each saved build, `packaging/tidy_builds.py` keeps the three newest builds of `main` and deletes the older ones (T-1192), then deletes the finished workflow runs of other commits, keeping those of open pull requests (T-1203). To build locally: `pip install pyinstaller && pyinstaller packaging/retro_ai_lab.spec --noconfirm`.
 
 The build carries a "starting" window (PyInstaller's splash screen, drawn with the build Python's Tcl/Tk before the app's own Python is loaded). Its picture is `packaging/splash.png`; `python packaging/make_splash.py` draws it again. The smoke test is run with `--starting-window`, which fails the build if the built app's log does not say the window was showing and was closed. On a Python without tkinter (some Linux installs) and on macOS the app is built without it.
 

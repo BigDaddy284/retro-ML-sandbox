@@ -41,7 +41,7 @@ jobs:
           retention-days: 14
 
   tidy-builds:
-    name: Keep only the newest three app builds of main
+    name: Keep only the newest three app builds of main, and their runs
     needs: windows-build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Delete older builds
+      - name: Delete older builds and runs
         run: python packaging/tidy_builds.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
