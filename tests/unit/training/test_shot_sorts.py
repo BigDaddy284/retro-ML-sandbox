@@ -16,6 +16,7 @@ import pytest
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.tracking import Track
 from retro_ai_lab.training.shots import (
+    AWAY,
     FINDER,
     KIND_FLIGHT,
     KIND_SEEN,
@@ -54,7 +55,7 @@ def test_the_figures() -> None:
         4,
         1 / 5,
         64,
-        2,
+        3,
     )
 
 
@@ -77,6 +78,35 @@ def test_a_thing_already_in_sight_is_no_next_sighting() -> None:
     assert found is not None and found.direction == 0 and found.step == 2
     found = fly([thing(1, 149, 103), speck])  # the shot itself is
     assert found is not None and found.direction == 0
+
+
+def test_a_thing_that_stands_still_while_the_player_leaves_is_no_shot() -> None:
+    """T-1207: most false shots in the 22 Dec recording had not moved at all; the
+    player, or its box, had."""
+
+    def seen_next(x: int) -> Shot | None:
+        finder = ShotFinder()
+        assert finder.look(ME, [], step=0, pressed=FIRE) is None
+        assert finder.look(ME, [thing(1, 126, 104)], step=2, pressed=NOTHING) is None
+        # The player has gone 20 pixels left, so all it left behind is further off.
+        left = (ME[0] - 20, *ME[1:])
+        return finder.look(left, [thing(1, x, 104)], step=4, pressed=NOTHING)
+
+    assert seen_next(126) is None  # stood still
+    assert seen_next(126 + AWAY - 1) is None  # crept
+    found = seen_next(126 + AWAY)
+    assert found is not None and found.flight == AWAY
+
+
+def test_a_shot_is_not_followed_to_a_thing_standing_where_it_was() -> None:
+    finder = ShotFinder()
+    finder.look(ME, [], step=0, pressed=FIRE)
+    finder.look(ME, [thing(1, 126, 104)], step=2, pressed=NOTHING)
+    assert finder.look(ME, [thing(1, 149, 104)], step=4, pressed=NOTHING) is not None
+    assert finder.shots(1)
+    left = (ME[0] - 20, *ME[1:])
+    finder.look(left, [thing(1, 149, 104)], step=6, pressed=NOTHING)
+    assert not finder.shots(1)
 
 
 def test_a_shot_says_its_size_its_flight_and_the_buttons_held() -> None:
@@ -190,6 +220,6 @@ def test_the_record_says_which_finder_counted_it() -> None:
     assert not FiringLines.outdated(data)
     old = {"seen": [0, 0, 0, 0, 3, 0, 0, 0]}
     assert FiringLines.outdated(old)
-    assert FiringLines.outdated({"seen": [0] * 8, "finder": 1})
+    assert FiringLines.outdated({"seen": [0] * 8, "finder": 2})
     with pytest.raises(ConfigurationError):
         FiringLines.from_dict(old)

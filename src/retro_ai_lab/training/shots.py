@@ -44,7 +44,9 @@ Box = tuple[int, int, int, int]  # x, y, width, height
 SHOT_AREA = 100  # square pixels a shot covers at most: 8 by 10 and 5 by 1 were seen
 REACH = 16  # pixels from the player's box within which a shot first shows (6 to 12 seen)
 SOON = 4  # steps after a press within which it shows (the next look, or 3 steps)
-AWAY = 8  # pixels further from the player's middle it is at its next sighting (22 to 32)
+# Pixels it has flown by its next sighting, and is further from the player's middle by
+# (22 to 32 seen).
+AWAY = 8
 FLIGHT = 48  # pixels a shot may fly between two looks
 LINE_SEEN = 3  # shots in a direction that make it one of the game's firing lines
 # ... and the share of all the shots seen that it must hold (T-1204): a few stray things
@@ -58,7 +60,7 @@ KIND_SIDE = 1  # pixels each side of the size first seen may be out
 KIND_FLIGHT = 4  # pixels the flight to the next look may be out ...
 KIND_SHARE = 1 / 5  # ... or this share of it, where that is more
 KINDS_KEPT = 64  # sorts not yet counted that are kept; the oldest go first
-FINDER = 2  # the way of finding shots that counted saved lines (2: T-1205)
+FINDER = 3  # the way of finding shots that counted saved lines (3: T-1207)
 
 # The eight directions, 0 to 7, anticlockwise from east, on a screen whose y points down.
 WAYS: tuple[str, ...] = (
@@ -189,7 +191,9 @@ class ShotFinder:
                     continue  # in sight already when the shot showed: not it (T-1205)
                 cx, cy = t.centre
                 flown = math.hypot(cx - seen.at[0], cy - seen.at[1])
-                if flown <= FLIGHT and (best is None or flown < best[0]):
+                # It must have flown itself (T-1207): a thing standing still is further off
+                # too when the player, or its box, moves away from it.
+                if AWAY <= flown <= FLIGHT and (best is None or flown < best[0]):
                     best = (flown, t)
             if best is None:
                 return None
