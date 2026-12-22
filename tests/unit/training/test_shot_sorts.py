@@ -21,6 +21,7 @@ from retro_ai_lab.training.shots import (
     AWAY,
     FINDER,
     KIND_FLIGHT,
+    KIND_OF_MOST,
     KIND_SEEN,
     KIND_SHARE,
     KIND_SIDE,
@@ -51,6 +52,7 @@ def shot(
 
 
 def test_the_figures() -> None:
+    assert KIND_OF_MOST == 1 / 10
     assert (KIND_SEEN, KIND_SIDE, KIND_FLIGHT, KIND_SHARE, KINDS_KEPT, FINDER) == (
         3,
         1,
@@ -160,6 +162,27 @@ def test_one_moment_played_again_is_one_shot() -> None:
     assert lines.sighted(elsewhere) == (moment, shot(387, direction=6), elsewhere)
     # A sort that is counted is the player's: its shots count each time they are seen.
     assert lines.sighted(moment) == (moment,)
+
+
+def test_a_sort_needs_a_tenth_of_the_commonest_sorts_shots() -> None:
+    """T-1207: other things make sorts too, slowly. In the 22 Dec recording five of them
+    stood at two shots after 17 minutes, where the real shot had 29; in an hour they
+    would reach three. A sort is measured against the commonest, however long the run."""
+    lines = FiringLines()
+    for step in range(41):
+        lines.sighted(shot(step))
+    odd = [shot(100 + n, size=(20, 2), direction=6) for n in range(5)]
+    for s in odd[:4]:
+        assert lines.sighted(s) == ()  # three and four are less than a tenth of 41
+    assert lines.sighted(odd[4]) == tuple(odd)  # five are more: all five count
+    assert lines.seen == (41, 0, 0, 0, 0, 0, 5, 0)
+    # What a sort has is kept in a copy, so a trial asks for as much.
+    other = FiringLines()
+    for step in range(41):
+        other.sighted(shot(step))
+    trial = other.copy()
+    for s in odd[:4]:
+        assert trial.sighted(s) == ()
 
 
 def test_the_shots_of_a_sort_may_fly_any_way() -> None:
