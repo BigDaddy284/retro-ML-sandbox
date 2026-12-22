@@ -1954,6 +1954,9 @@ def test_a_sure_answer_is_not_looked_for_again(lab: Lab, monkeypatch: pytest.Mon
     )
     calls: list[int] = []
     monkeypatch.setattr(module, "find_player_in_game", lambda *a, **kw: calls.append(1))
+    # It is in sight where the goes start; where it is not, it is looked for (T-1208,
+    # tested in test_known_player_not_in_sight.py).
+    monkeypatch.setattr(module.TrainingService, "_in_sight", lambda self, h, p: True)
     t = lab.training
     t.start(Mode.INDEPENDENT)
     assert t.step()
@@ -1988,6 +1991,8 @@ def test_start_looks_again_when_the_saved_player_has_no_colours(
         return answers[len(calls) - 1]
 
     monkeypatch.setattr(module, "find_player_in_game", answer)
+    # Once it knows its colours it is in sight where the goes start (T-1208).
+    monkeypatch.setattr(module.TrainingService, "_in_sight", lambda self, h, p: True)
     caplog.set_level(logging.INFO)
     t = lab.training
     for n in (1, 2, 3):

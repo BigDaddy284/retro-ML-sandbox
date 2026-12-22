@@ -190,6 +190,25 @@ def test_a_drift_does_not_hide_both_ways_at_once(hopper: Hopper) -> None:
     assert ask(hopper) is Crossed.BOTH
 
 
+def test_a_player_that_drifts_whatever_is_held_tells_nothing(hopper: Hopper) -> None:
+    """T-1209: on Boss's PC Balloon Fight's player went the same way, across and up,
+    with up alone, left alone and both. Nothing held mattered: that is no answer."""
+    plays(hopper, lambda held: (-1, -1))
+    assert ask(hopper) is Crossed.NOTHING
+    # A pixel or two apart is the same (left is pressed for 32 frames, and moves 3 more).
+    game = plays(hopper, lambda held: (-1, -1))
+    nudged = {"left": 0}
+
+    def nearly(held: frozenset[str]) -> tuple[int, int]:
+        nudge = held == {"left"} and nudged["left"] < MOVED - 1
+        nudged["left"] += nudge
+        return -1 - nudge, -1
+
+    game.moves = nearly
+    assert ask(hopper) is Crossed.NOTHING
+    assert nudged["left"] == MOVED - 1
+
+
 def test_a_player_not_seen_tells_nothing(hopper: Hopper) -> None:
     plays(hopper, walks, hidden=True)
     assert ask(hopper) is Crossed.NOTHING
