@@ -29,7 +29,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from retro_ai_lab.core import ConfigurationError
@@ -44,7 +44,9 @@ Box = tuple[int, int, int, int]  # x, y, width, height
 SHOT_AREA = 100  # square pixels a shot covers at most: 8 by 10 and 5 by 1 were seen
 REACH = 16  # pixels from the player's box within which a shot first shows (6 to 12 seen)
 SOON = 4  # steps after a press within which it shows (the next look, or 3 steps)
-AWAY = 8  # pixels further from the player's middle it is at its next sighting (22 to 32)
+# Pixels it has flown by its next sighting, and is further from the player's middle by
+# (22 to 32 seen).
+AWAY = 8
 FLIGHT = 48  # pixels a shot may fly between two looks
 LINE_SEEN = 3  # shots in a direction that make it one of the game's firing lines
 # ... and the share of all the shots seen that it must hold (T-1204): a few stray things
@@ -57,8 +59,11 @@ KIND_SEEN = 3  # shots of a sort seen before its shots are counted
 KIND_SIDE = 1  # pixels each side of the size first seen may be out
 KIND_FLIGHT = 4  # pixels the flight to the next look may be out ...
 KIND_SHARE = 1 / 5  # ... or this share of it, where that is more
+# ... and the share of the commonest counted sort's shots it needs (T-1207): other things
+# make sorts too, slowly, and in a long run they would reach three.
+KIND_OF_MOST = 1 / 10
 KINDS_KEPT = 64  # sorts not yet counted that are kept; the oldest go first
-FINDER = 2  # the way of finding shots that counted saved lines (2: T-1205)
+FINDER = 3  # the way of finding shots that counted saved lines (3: T-1207)
 
 # The eight directions, 0 to 7, anticlockwise from east, on a screen whose y points down.
 WAYS: tuple[str, ...] = (
@@ -189,7 +194,9 @@ class ShotFinder:
                     continue  # in sight already when the shot showed: not it (T-1205)
                 cx, cy = t.centre
                 flown = math.hypot(cx - seen.at[0], cy - seen.at[1])
-                if flown <= FLIGHT and (best is None or flown < best[0]):
+                # It must have flown itself (T-1207): a thing standing still is further off
+                # too when the player, or its box, moves away from it.
+                if AWAY <= flown <= FLIGHT and (best is None or flown < best[0]):
                     best = (flown, t)
             if best is None:
                 return None
@@ -240,6 +247,7 @@ class _Kind:
     flight: float
     fire: frozenset[str]
     shots: list[Shot]
+    counted: int = 0  # shots of it counted (T-1207)
 
     def takes(self, shot: Shot) -> bool:
         (w, h), (sw, sh) = self.size, shot.size
@@ -272,22 +280,30 @@ class FiringLines:
 
     def sighted(self, shot: Shot) -> tuple[Shot, ...]:
         """A shot the finder found (T-1205). Returns the shots this counts: none while
-        its sort has been seen fewer than ``KIND_SEEN`` times, all of the sort's at
-        the time it has, in the order seen, and the shot alone after that."""
+        its sort has been seen fewer than ``KIND_SEEN`` times, or fewer than
+        ``KIND_OF_MOST`` of the commonest counted sort's (T-1207), all of the sort's at
+        the time it has, in the order seen, and the shot alone after that. The same
+        step and place again is the same moment played again, and adds nothing to a
+        sort not yet counted (T-1207)."""
         for kind in self._counted:
             if kind.takes(shot):
                 kind.fire &= shot.fire
+                kind.counted += 1
                 self.saw(shot)
                 return (shot,)
         for kind in self._waiting:
             if kind.takes(shot):
+                if any(s.step == shot.step and s.at == shot.at for s in kind.shots):
+                    return ()  # one moment, played again on the way remembered (T-1207)
                 kind.fire &= shot.fire
                 kind.shots.append(shot)
-                if len(kind.shots) < KIND_SEEN:
+                most = max((k.counted for k in self._counted), default=0)
+                if len(kind.shots) < max(KIND_SEEN, KIND_OF_MOST * most):
                     return ()
                 self._waiting.remove(kind)
                 self._counted.append(kind)
                 now, kind.shots = tuple(kind.shots), []
+                kind.counted = len(now)
                 for s in now:
                     self.saw(s)
                 return now
@@ -323,8 +339,8 @@ class FiringLines:
     def copy(self) -> FiringLines:
         other = FiringLines(self._seen)
         other._last = self._last
-        other._counted = [_Kind(k.size, k.flight, k.fire, list(k.shots)) for k in self._counted]
-        other._waiting = [_Kind(k.size, k.flight, k.fire, list(k.shots)) for k in self._waiting]
+        other._counted = [replace(k, shots=list(k.shots)) for k in self._counted]
+        other._waiting = [replace(k, shots=list(k.shots)) for k in self._waiting]
         return other
 
     def to_dict(self) -> dict[str, Any]:
@@ -357,6 +373,7 @@ __all__ = [
     "FLIGHT",
     "KINDS_KEPT",
     "KIND_FLIGHT",
+    "KIND_OF_MOST",
     "KIND_SEEN",
     "KIND_SHARE",
     "KIND_SIDE",

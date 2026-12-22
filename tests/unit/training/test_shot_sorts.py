@@ -11,13 +11,17 @@ is counted only once three have been seen.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.tracking import Track
 from retro_ai_lab.training.shots import (
+    AWAY,
     FINDER,
     KIND_FLIGHT,
+    KIND_OF_MOST,
     KIND_SEEN,
     KIND_SHARE,
     KIND_SIDE,
@@ -48,13 +52,14 @@ def shot(
 
 
 def test_the_figures() -> None:
+    assert KIND_OF_MOST == 1 / 10
     assert (KIND_SEEN, KIND_SIDE, KIND_FLIGHT, KIND_SHARE, KINDS_KEPT, FINDER) == (
         3,
         1,
         4,
         1 / 5,
         64,
-        2,
+        3,
     )
 
 
@@ -77,6 +82,35 @@ def test_a_thing_already_in_sight_is_no_next_sighting() -> None:
     assert found is not None and found.direction == 0 and found.step == 2
     found = fly([thing(1, 149, 103), speck])  # the shot itself is
     assert found is not None and found.direction == 0
+
+
+def test_a_thing_that_stands_still_while_the_player_leaves_is_no_shot() -> None:
+    """T-1207: most false shots in the 22 Dec recording had not moved at all; the
+    player, or its box, had."""
+
+    def seen_next(x: int) -> Shot | None:
+        finder = ShotFinder()
+        assert finder.look(ME, [], step=0, pressed=FIRE) is None
+        assert finder.look(ME, [thing(1, 126, 104)], step=2, pressed=NOTHING) is None
+        # The player has gone 20 pixels left, so all it left behind is further off.
+        left = (ME[0] - 20, *ME[1:])
+        return finder.look(left, [thing(1, x, 104)], step=4, pressed=NOTHING)
+
+    assert seen_next(126) is None  # stood still
+    assert seen_next(126 + AWAY - 1) is None  # crept
+    found = seen_next(126 + AWAY)
+    assert found is not None and found.flight == AWAY
+
+
+def test_a_shot_is_not_followed_to_a_thing_standing_where_it_was() -> None:
+    finder = ShotFinder()
+    finder.look(ME, [], step=0, pressed=FIRE)
+    finder.look(ME, [thing(1, 126, 104)], step=2, pressed=NOTHING)
+    assert finder.look(ME, [thing(1, 149, 104)], step=4, pressed=NOTHING) is not None
+    assert finder.shots(1)
+    left = (ME[0] - 20, *ME[1:])
+    finder.look(left, [thing(1, 149, 104)], step=6, pressed=NOTHING)
+    assert not finder.shots(1)
 
 
 def test_a_shot_says_its_size_its_flight_and_the_buttons_held() -> None:
@@ -113,6 +147,44 @@ def test_a_sort_counts_from_its_third_shot() -> None:
     assert lines.seen[0] == 4
 
 
+def test_one_moment_played_again_is_one_shot() -> None:
+    """T-1207: goes that play the way remembered show the same moment again, at the same
+    step and place. In the 22 Dec recording three false sorts came of one moment each,
+    seen in goes 16, 17 and 18."""
+    lines = FiringLines()
+    moment = shot(385, direction=6)
+    for _ in range(KIND_SEEN + 2):
+        assert lines.sighted(moment) == ()
+    assert lines.seen == (0,) * 8
+    # Another step, or another place at that step, is another shot.
+    assert lines.sighted(shot(387, direction=6)) == ()
+    elsewhere = replace(moment, at=(9, 9))
+    assert lines.sighted(elsewhere) == (moment, shot(387, direction=6), elsewhere)
+    # A sort that is counted is the player's: its shots count each time they are seen.
+    assert lines.sighted(moment) == (moment,)
+
+
+def test_a_sort_needs_a_tenth_of_the_commonest_sorts_shots() -> None:
+    """T-1207: other things make sorts too, slowly. In the 22 Dec recording five of them
+    stood at two shots after 17 minutes, where the real shot had 29; in an hour they
+    would reach three. A sort is measured against the commonest, however long the run."""
+    lines = FiringLines()
+    for step in range(41):
+        lines.sighted(shot(step))
+    odd = [shot(100 + n, size=(20, 2), direction=6) for n in range(5)]
+    for s in odd[:4]:
+        assert lines.sighted(s) == ()  # three and four are less than a tenth of 41
+    assert lines.sighted(odd[4]) == tuple(odd)  # five are more: all five count
+    assert lines.seen == (41, 0, 0, 0, 0, 0, 5, 0)
+    # What a sort has is kept in a copy, so a trial asks for as much.
+    other = FiringLines()
+    for step in range(41):
+        other.sighted(shot(step))
+    trial = other.copy()
+    for s in odd[:4]:
+        assert trial.sighted(s) == ()
+
+
 def test_the_shots_of_a_sort_may_fly_any_way() -> None:
     lines = FiringLines()
     assert lines.sighted(shot(0, direction=4)) == ()
@@ -124,8 +196,8 @@ def test_the_shots_of_a_sort_may_fly_any_way() -> None:
 def test_other_sizes_flights_and_buttons_are_other_sorts() -> None:
     def counted(*shots: Shot) -> int:
         lines = FiringLines()
-        for s in shots:
-            lines.sighted(s)
+        for step, s in enumerate(shots):  # each at a step of its own (T-1207)
+            lines.sighted(replace(s, step=step))
         return sum(lines.seen)
 
     base = shot(0)
@@ -190,6 +262,6 @@ def test_the_record_says_which_finder_counted_it() -> None:
     assert not FiringLines.outdated(data)
     old = {"seen": [0, 0, 0, 0, 3, 0, 0, 0]}
     assert FiringLines.outdated(old)
-    assert FiringLines.outdated({"seen": [0] * 8, "finder": 1})
+    assert FiringLines.outdated({"seen": [0] * 8, "finder": 2})
     with pytest.raises(ConfigurationError):
         FiringLines.from_dict(old)
