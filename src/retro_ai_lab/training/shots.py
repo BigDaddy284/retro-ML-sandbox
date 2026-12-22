@@ -277,7 +277,9 @@ class FiringLines:
     def sighted(self, shot: Shot) -> tuple[Shot, ...]:
         """A shot the finder found (T-1205). Returns the shots this counts: none while
         its sort has been seen fewer than ``KIND_SEEN`` times, all of the sort's at
-        the time it has, in the order seen, and the shot alone after that."""
+        the time it has, in the order seen, and the shot alone after that. The same
+        step and place again is the same moment played again, and adds nothing to a
+        sort not yet counted (T-1207)."""
         for kind in self._counted:
             if kind.takes(shot):
                 kind.fire &= shot.fire
@@ -285,6 +287,8 @@ class FiringLines:
                 return (shot,)
         for kind in self._waiting:
             if kind.takes(shot):
+                if any(s.step == shot.step and s.at == shot.at for s in kind.shots):
+                    return ()  # one moment, played again on the way remembered (T-1207)
                 kind.fire &= shot.fire
                 kind.shots.append(shot)
                 if len(kind.shots) < KIND_SEEN:

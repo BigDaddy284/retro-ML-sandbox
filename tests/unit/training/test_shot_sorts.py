@@ -11,6 +11,8 @@ is counted only once three have been seen.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
@@ -143,6 +145,23 @@ def test_a_sort_counts_from_its_third_shot() -> None:
     assert lines.seen[0] == 4
 
 
+def test_one_moment_played_again_is_one_shot() -> None:
+    """T-1207: goes that play the way remembered show the same moment again, at the same
+    step and place. In the 22 Dec recording three false sorts came of one moment each,
+    seen in goes 16, 17 and 18."""
+    lines = FiringLines()
+    moment = shot(385, direction=6)
+    for _ in range(KIND_SEEN + 2):
+        assert lines.sighted(moment) == ()
+    assert lines.seen == (0,) * 8
+    # Another step, or another place at that step, is another shot.
+    assert lines.sighted(shot(387, direction=6)) == ()
+    elsewhere = replace(moment, at=(9, 9))
+    assert lines.sighted(elsewhere) == (moment, shot(387, direction=6), elsewhere)
+    # A sort that is counted is the player's: its shots count each time they are seen.
+    assert lines.sighted(moment) == (moment,)
+
+
 def test_the_shots_of_a_sort_may_fly_any_way() -> None:
     lines = FiringLines()
     assert lines.sighted(shot(0, direction=4)) == ()
@@ -154,8 +173,8 @@ def test_the_shots_of_a_sort_may_fly_any_way() -> None:
 def test_other_sizes_flights_and_buttons_are_other_sorts() -> None:
     def counted(*shots: Shot) -> int:
         lines = FiringLines()
-        for s in shots:
-            lines.sighted(s)
+        for step, s in enumerate(shots):  # each at a step of its own (T-1207)
+            lines.sighted(replace(s, step=step))
         return sum(lines.seen)
 
     base = shot(0)

@@ -3258,16 +3258,16 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Status:** In progress
 - **Phase:** 8 (follows the second stage 4 check on Boss's PC, 22 Dec; full figures in the project files, `stage4/pc-check-2.md`).
 - **Why now:** T-1205 did not solve its problem. Over 55 minutes at main 2d1904e, Balloon Fight (no shots) still got 7 firing lines and Bubble Bobble (left and right only) all 8. T-1205 was checked on about 600 steps a game, too few to show it. A longer recording (22 Dec, 8,862 looks of Balloon Fight, 10,268 of Bubble Bobble), replayed through the finder, gave 37 and 62 counted shots. Nearly all of Balloon Fight's had a flight of 0 pixels: a thing that stood still, further from the player's middle only because the player or its box had moved. A move of (0, 0) reads as east, so they piled up there.
-- **Objective:** a next sighting must be at least `AWAY` (8) pixels from where the shot was last seen, as well as that much further from the player's middle. `FINDER` becomes 3, so lines counted before are dropped at load.
+- **Objective:** a next sighting must be at least `AWAY` (8) pixels from where the shot was last seen, as well as that much further from the player's middle. `FINDER` becomes 3, so lines counted before are dropped at load. Added after the first replay of this rule (Balloon Fight 0 counted, but Bubble Bobble still had S and SW as lines): the same step and place seen again adds nothing to a sort not yet counted. Each of the three false sorts left was one moment, shown again by goes 16, 17 and 18 as they played the way remembered.
 - **Scope:** `training/shots.py`, its tests, the documents. **Not in it:** Smash T.V., where the watch never saw the player in the recording, so no shot could be found (its own task); the diagonal check.
 - **Acceptance criteria:**
   1. A thing that stays put while the player moves away from it is no shot, nor is one that moves less than `AWAY`; one that moves `AWAY` or more is.
   2. A shot being followed is not followed to a thing that has not moved from where it was.
-  3. Lines saved with `"finder": 2` are dropped at load.
+  3. Lines saved with `"finder": 2` are dropped at load. One moment seen any number of times is one shot of a sort not yet counted; another step or another place is another shot.
   4. Replayed over the 22 Dec recording: Balloon Fight has no firing line; Bubble Bobble keeps its real shots (first seen 6 by 8, flying 24 after B), and its firing lines are only left or right.
   5. Every existing test passes; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
 - **Expected changes:** `src/retro_ai_lab/training/shots.py`, `tests/unit/training/test_shot_sorts.py`, `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
-- **Test plan:** made-up tracks with a moving player for 1 and 2; a saved record for 3; the replay on the PC's saved files for 4, before the task is called done. Deliberate breaks: the thing's own move not asked for; asked for only at the first next sighting; the finder number not raised.
+- **Test plan:** made-up tracks with a moving player for 1 and 2; a saved record for 3; the replay on the PC's saved files for 4, before the task is called done. Deliberate breaks: the thing's own move not asked for; asked for only at the first next sighting; a moment played again counted as new; the step alone, or the place alone, taken for the moment; the finder number not raised.
 
 ### T-1206 – The diagonal check says what it measured, and an old "no diagonals" is asked again
 - **Status:** Done
