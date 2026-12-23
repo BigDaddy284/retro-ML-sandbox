@@ -220,6 +220,13 @@ def _check(min_pixels: int, max_size: int) -> None:
         raise ConfigurationError("max_size must be at least 1.")
 
 
+def pieces(mask: NDArray[np.bool_], *, min_pixels: int = 2) -> tuple[ScreenObject, ...]:
+    """The separate pieces of a mask (where two screens differ, say), top row first;
+    parts a pixel or two apart are one piece (T-1212)."""
+    _check(min_pixels, 1)
+    return tuple(_objects(mask, min_pixels, max(mask.shape)))
+
+
 def find_objects(
     frame: Frame,
     *,

@@ -1,4 +1,4 @@
-"""T-1196: the AI finds its own shots and the lines they fly along.
+"""T-1196: the AI finds its own shots among the things it sees.
 
 A shot is a small thing that shows by the player soon after a press of a button that
 is not a direction, and is further from the player at the next look. On Boss's PC
@@ -10,35 +10,27 @@ every look, so a shot is followed by where it goes; Balloon Fight has none.
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Sequence
 
 import pytest
 
-from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.observation.tracking import Track
 from retro_ai_lab.training.episode import EpisodeRunner
 from retro_ai_lab.training.shots import (
     AIM_FOR,
     AWAY,
-    LINE_SEEN,
-    LINE_SHARE,
     REACH,
     SHOT_AREA,
     SOON,
-    FiringLines,
     Shot,
     ShotFinder,
     direction_of,
 )
 from retro_ai_lab.training.vision import ScreenWatch
-from retro_ai_lab.understanding.knowledge import Knowledge
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_diagonals_asked import seen
 from tests.unit.training.test_held_asked import go
-from tests.unit.training.test_vision import COIN, HERO, screen
-from tests.unit.training.test_vision_what_cost_a_life import a_watch
 
 ME = (100, 100, 16, 16)  # the player's box: its middle is at (108, 108)
 FIRE = frozenset({"b"})
@@ -67,7 +59,7 @@ def looks(
 
 
 def test_the_figures() -> None:
-    assert (SHOT_AREA, REACH, SOON, AWAY, LINE_SEEN, AIM_FOR) == (100, 16, 4, 8, 3, 30)
+    assert (SHOT_AREA, REACH, SOON, AWAY, AIM_FOR) == (100, 16, 4, 8, 30)
 
 
 def test_a_small_thing_leaving_the_player_after_a_press_is_a_shot() -> None:
@@ -149,66 +141,6 @@ def test_the_direction_is_the_way_it_flew() -> None:
     assert shot.direction == 0
 
 
-def test_a_direction_is_a_line_after_three_shots() -> None:
-    lines = FiringLines()
-    assert lines.lines == frozenset() and not lines.shooting
-    for n in range(LINE_SEEN - 1):
-        lines.saw(Shot(0, (0, 0), n))
-    lines.saw(Shot(3, (0, 0), 9))
-    assert lines.lines == frozenset() and not lines.shooting
-    lines.saw(Shot(0, (0, 0), 10))
-    assert lines.lines == frozenset({0}) and lines.shooting
-    assert lines.seen == (3, 0, 0, 1, 0, 0, 0, 0)
-
-
-def test_a_direction_needs_a_share_of_the_shots_to_be_a_line() -> None:
-    """T-1204: a few stray things in one way among many shots in others are no line."""
-    assert LINE_SHARE == 1 / 20
-    assert FiringLines((97, 0, 3, 0, 0, 0, 0, 0)).lines == frozenset({0})  # 3 of 100
-    assert FiringLines((95, 0, 5, 0, 0, 0, 0, 0)).lines == frozenset({0, 2})  # 5 of 100
-    assert FiringLines((0, 0, 3, 0, 0, 0, 0, 0)).lines == frozenset({2})  # 3 of 3
-    assert FiringLines((2, 0, 2, 0, 0, 0, 0, 0)).lines == frozenset()  # never 3 in a way
-    even = FiringLines((13,) * 8)  # a game that fires all eight ways alike
-    assert even.lines == frozenset(range(8))
-
-
-def test_the_aim_lasts_thirty_steps() -> None:
-    lines = FiringLines()
-    assert lines.aim(0) is None
-    lines.saw(Shot(2, (0, 0), 100))
-    assert lines.aim(100) == 2
-    assert lines.aim(100 + AIM_FOR) == 2
-    assert lines.aim(100 + AIM_FOR + 1) is None
-    lines.saw(Shot(6, (0, 0), 140))
-    assert lines.aim(150) == 6
-    lines.forget_aim()  # a go's start
-    assert lines.aim(150) is None
-    assert lines.seen[2] == lines.seen[6] == 1  # what was seen is kept
-
-
-def test_lines_round_trip_through_the_knowledge() -> None:
-    lines = FiringLines()
-    for d, n in ((0, 4), (4, 3), (1, 1)):
-        for i in range(n):
-            lines.saw(Shot(d, (0, 0), i))
-    k = Knowledge("g")
-    assert k.firing_lines is None
-    k.firing_lines = lines.to_dict()
-    back = Knowledge.from_dict(k.to_dict())
-    again = FiringLines.from_dict(back.firing_lines)  # type: ignore[arg-type]
-    assert again.seen == lines.seen and again.lines == frozenset({0, 4})
-    assert again.aim(0) is None  # the aim is the go's own
-    data = k.to_dict()
-    del data["firing_lines"]
-    assert Knowledge.from_dict(data).firing_lines is None  # from before
-    for bad in ({"seen": [1, 2]}, {"seen": [-1] * 8}, {"seen": [True] * 8}, {}, "x"):
-        with pytest.raises(ConfigurationError):
-            FiringLines.from_dict(bad)  # type: ignore[arg-type]
-    data["firing_lines"] = "x"
-    with pytest.raises(ConfigurationError):
-        Knowledge.from_dict(data)
-
-
 def test_a_shot_whose_track_id_changes_is_followed() -> None:
     # Smash T.V.'s figures: the player's body is 7 by 12; fire is held throughout; a
     # 5 by 1 dash shows 8 pixels right of it and goes 32 further a look, under a new id
@@ -256,56 +188,15 @@ def test_with_the_capture_figures() -> None:
 # ------------------------------------------------------------------ the watch and the runner
 
 
-def test_a_watch_counts_a_shot_it_sees(caplog: pytest.LogCaptureFixture) -> None:
-    # The hero is drawn at 40, 100 (12 by 16); a 6 by 8 thing shows 8 pixels right of
-    # it after a press, then 24 further.
-    def fired(pressed: frozenset[str]) -> ScreenWatch:
-        watch = a_watch()
-        watch.look(screen([(40, 100, HERO)]), pressed=pressed, step=0)
-        watch.look(screen([(40, 100, HERO), (60, 104, COIN)]), pressed=NOTHING, step=2)
-        watch.look(screen([(40, 100, HERO), (84, 104, COIN)]), pressed=NOTHING, step=4)
-        return watch
-
-    watch = fired(FIRE)
-    # One shot of a sort counts nothing yet (T-1205): three of it are counted.
-    assert watch.lines.seen == (0,) * 8
-    assert watch.lines.aim(4) is None
-    assert isinstance(watch.shots, ShotFinder)
-    assert fired(NOTHING).lines.seen == (0,) * 8
-    # What was seen of the sort is kept from go to go; the shots in flight are not.
-    watch.begin_go()
-    # Three seen: all three counted, one line, said once.
-    with caplog.at_level(logging.INFO, logger="retro_ai_lab.training.vision"):
-        for start in (10, 20):
-            watch.look(screen([(40, 100, HERO)]), pressed=FIRE, step=start)
-            watch.look(screen([(40, 100, HERO), (60, 104, COIN)]), pressed=NOTHING, step=start + 2)
-            watch.look(screen([(40, 100, HERO), (84, 104, COIN)]), pressed=NOTHING, step=start + 4)
-            watch.look(screen([(40, 100, HERO)]), pressed=NOTHING, step=start + 6)
-    assert watch.lines.seen == (3, 0, 0, 0, 0, 0, 0, 0)
-    assert watch.lines.lines == frozenset({0}) and watch.lines.aim(26) == 0
-    said = [r.getMessage() for r in caplog.records if "firing lines" in r.getMessage()]
-    assert said == ["The AI's shots fly right: it has seen 3, so that is one of its firing lines."]
-
-
-def test_a_trial_watch_has_the_lines_but_changes_none() -> None:
-    watch = a_watch()
-    for d in (0, 0, 0):
-        watch.lines.saw(Shot(d, (0, 0), 0))
-    other = watch.trial(watch.mark())
-    assert other.lines.lines == frozenset({0})
-    other.lines.saw(Shot(4, (0, 0), 0))
-    assert watch.lines.seen[4] == 0
-
-
 def test_the_runner_passes_every_button_held_since_the_last_look(
     lab: going_back.Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lab.teach()
-    told: list[tuple[int | None, frozenset[str]]] = []
+    told: list[tuple[int | None, frozenset[str], frozenset[str]]] = []
     real = ScreenWatch.look
 
     def look(self: ScreenWatch, frame: object, **kw: object) -> None:
-        told.append((kw.get("step"), kw.get("pressed")))  # type: ignore[arg-type]
+        told.append((kw.get("step"), kw.get("pressed"), kw.get("held")))  # type: ignore[arg-type]
         real(self, frame, **kw)  # type: ignore[arg-type]
 
     monkeypatch.setattr(ScreenWatch, "look", look)
@@ -316,9 +207,11 @@ def test_the_runner_passes_every_button_held_since_the_last_look(
     )
     for _ in range(6):
         assert r.step()
-    # The watch looks every other step, from the first.
+    # The watch looks every other step, from the first. It is also told what the last
+    # step alone held: which way the player points now (T-1214).
+    right = frozenset({"right"})
     assert told == [
-        (0, frozenset({"a"})),
-        (2, frozenset({"right"})),
-        (4, frozenset({"a", "right"})),
+        (0, frozenset({"a"}), frozenset({"a"})),
+        (2, right, right),
+        (4, frozenset({"a", "right"}), right),
     ]
