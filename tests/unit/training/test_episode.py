@@ -695,6 +695,7 @@ class _SpyWatch:
         scored: int = 0,
         memory: object = None,
         pressed: object = (),
+        held: object = None,
         step: object = None,
     ) -> None:
         assert frame is not None

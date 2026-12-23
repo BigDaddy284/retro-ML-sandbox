@@ -10,7 +10,8 @@ from __future__ import annotations
 from retro_ai_lab.learning.state import SCREEN_SEATS, StateEncoder
 from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.observation.sprites import SpriteTag
-from retro_ai_lab.training.shots import AIM_FOR, LINE_SEEN, FiringLines, Shot
+from retro_ai_lab.training.shooting import WAYS_HELD, FireAnswers, Fired, FiringLines
+from retro_ai_lab.training.shots import AIM_FOR, direction_of
 from retro_ai_lab.training.vision import LEVEL, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Knowledge
 from tests.unit.training.test_vision import COIN, HERO, WALKER, screen
@@ -20,8 +21,28 @@ from tests.unit.training.test_vision_what_cost_a_life import a_watch
 STEP = 500  # the go's step at the looks here
 
 
-def lines(*directions: int) -> FiringLines:
-    return FiringLines([LINE_SEEN if d in directions else 0 for d in range(8)])
+def held_for(direction: int) -> tuple[str, ...]:
+    """What is held to point that way."""
+    for way in WAYS_HELD:
+        dx = ("right" in way) - ("left" in way)
+        dy = ("down" in way) - ("up" in way)
+        if direction_of(dx, dy) == direction:
+            return way
+    raise AssertionError(direction)
+
+
+def lines(*directions: int, times: int = 2) -> FiringLines:
+    """The game has shown that b fires these ways, each as the stick points."""
+    told = FireAnswers()
+    for d in directions:
+        for _ in range(times):
+            told.told(held_for(d), {"b": (Fired(d, (6, 4), 4.0),)})
+    return FiringLines(told)
+
+
+def shoots(watch: ScreenWatch, direction: int, step: int) -> None:
+    """The player points that way and presses b."""
+    watch.lines.look(step, {"b", *held_for(direction)}, held_for(direction))
 
 
 def a_hunted_watch(*directions: int) -> ScreenWatch:
@@ -50,8 +71,8 @@ def walkers_at(watch: ScreenWatch, *offsets: tuple[int, int]) -> dict[str, int]:
 def test_no_seats_in_a_game_with_no_shots() -> None:
     watch = a_hunted_watch()
     assert walkers_at(watch, (60, 0)) == {}
-    # Shots seen, but in no direction three times: still none.
-    watch.lines = FiringLines([LINE_SEEN - 1] * 8)
+    # Shots seen, but each way in one asking only: still none.
+    watch.lines = lines(*range(8), times=1)
     assert walkers_at(watch, (60, 0)) == {}
 
 
@@ -87,28 +108,28 @@ def test_the_nearest_on_a_line_wins_over_a_nearer_one_off_it() -> None:
 
 
 def test_aim_yes_no_unknown() -> None:
-    watch = a_hunted_watch(0, 4)
-    watch.lines.saw(Shot(0, (0, 0), STEP - 10))
+    watch = a_hunted_watch(0, 2, 4)
+    shoots(watch, 0, STEP - 10)
     assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 2}
-    watch.lines.saw(Shot(2, (0, 0), STEP - 10))  # the last shot went up
+    shoots(watch, 2, STEP - 10)  # the last shot went up
     assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 1}
-    watch.lines.saw(Shot(0, (0, 0), STEP - AIM_FOR - 1))  # too long ago
+    shoots(watch, 0, STEP - AIM_FOR - 1)  # too long ago
     assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 0}
     # Nothing on a line: the aim says nothing either.
-    watch.lines.saw(Shot(0, (0, 0), STEP))
+    shoots(watch, 0, STEP)
     assert walkers_at(watch, (60, -40)) == {"screen:line": 0, "screen:aim": 0}
 
 
 def test_an_enemy_behind_is_on_the_line_and_aim_says_no() -> None:
     # The player fires both ways, and last fired right; a walker comes from the left.
     watch = a_hunted_watch(0, 4)
-    watch.lines.saw(Shot(0, (0, 0), STEP))
+    shoots(watch, 0, STEP)
     assert walkers_at(watch, (-36, 0)) == {"screen:line": 5, "screen:aim": 1}
 
 
 def test_the_state_holds_both_seats() -> None:
     watch = a_hunted_watch(0)
-    watch.lines.saw(Shot(0, (0, 0), STEP))
+    shoots(watch, 0, STEP)
     walkers_at(watch, (60, 0))
     enc = StateEncoder(Knowledge("g"), most=8)
     enc.set_screen(watch.parts)
@@ -134,7 +155,7 @@ def test_a_kind_that_ever_cost_a_life_is_aimed_at_though_mostly_met_safely() -> 
     met_safely(watch)
     (role,) = watch.roles()
     assert role.tag is SpriteTag.OTHER
-    watch.lines.saw(Shot(0, (0, 0), STEP))
+    shoots(watch, 0, STEP)
     assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 2}
     # Only the firing seats look at it: it is still not "found to hurt".
     names = [name for name, _ in watch.parts()]

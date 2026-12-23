@@ -95,9 +95,9 @@ from retro_ai_lab.training.insights import (
 from retro_ai_lab.training.moments import Moments
 from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import STALE_AFTER, Route
-from retro_ai_lab.training.shots import FiringLines
+from retro_ai_lab.training.shooting import FireAnswers, FiringLines
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
-from retro_ai_lab.understanding.knowledge import Confidence, Variable, VariableKind
+from retro_ai_lab.understanding.knowledge import Confidence, Knowledge, Variable, VariableKind
 from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
 from retro_ai_lab.understanding.wakeup import find_wake_button, inputs_matter, probe_inputs
 
@@ -385,6 +385,7 @@ class TrainingService:
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
+        self._shooting = FireAnswers()  # and about what its buttons fire (T-1213)
         # Where the way, played as it is, ends the game: its moves then, and the step
         # (T-1201). Handovers are drawn before it while the way is the same.
         self._way_over: tuple[tuple[int, ...], int] | None = None
@@ -532,6 +533,11 @@ class TrainingService:
     def diagonals(self) -> Diagonals:
         """The game's answers about two directions held together, this connection (T-1194)."""
         return self._diagonals
+
+    @property
+    def shooting(self) -> FireAnswers:
+        """The game's answers about what its buttons fire, counted (T-1213)."""
+        return self._shooting
 
     @property
     def encoder(self) -> StateEncoder | None:
@@ -1479,6 +1485,7 @@ class TrainingService:
         space = narrow.with_diagonals() if knowledge.diagonals else narrow
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._diagonals = Diagonals()
+        self._shooting = self._saved_fires(knowledge)
         self._agent = self._new_agent(space)
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
@@ -1668,40 +1675,32 @@ class TrainingService:
             len(wide) - len(before),
         )
 
-    def _give_lines(self, watch: ScreenWatch) -> None:
-        """A new watch starts with the directions the player's shots were seen to go,
-        as saved with the game (T-1196). A record that cannot be read is set aside."""
-        knowledge = self._discovery.knowledge
-        saved = knowledge.firing_lines if knowledge is not None else None
-        if knowledge is None or saved is None:
-            return
-        if FiringLines.outdated(saved):
-            # Counted when other things were taken for shots (T-1205): set aside.
-            knowledge.firing_lines = None
-            log.info(
-                "The directions the AI's shots went, as saved with this game, were counted "
-                "by an older way of finding shots, so it counts them afresh."
-            )
-            return
+    def _saved_fires(self, knowledge: Knowledge) -> FireAnswers:
+        """What the game answered about its buttons' shots, as saved with it (T-1213);
+        a record that cannot be read is set aside."""
+        if knowledge.fires is None:
+            return FireAnswers()
         try:
-            watch.lines = FiringLines.from_dict(saved)
+            return FireAnswers.from_dict(knowledge.fires)
         except ConfigurationError:
+            knowledge.fires = None
             log.info(
-                "The directions the AI's shots went, as saved with this game, could not "
-                "be read, so it counts them afresh."
+                "The record of what the AI's buttons fire, as saved with this game, could "
+                "not be read, so it asks the game afresh."
             )
+            return FireAnswers()
 
-    def _keep_lines(self) -> None:
-        """At a go's end: the directions the player's shots went are kept with what the
-        AI knows of the game, when they changed (T-1196)."""
+    def _keep_fires(self) -> None:
+        """At a go's end: the game's answers about its buttons' shots are kept with what
+        the AI knows of it, when they changed and a shot was seen. A game that showed
+        none is asked again in the next run: a weapon may come later (T-1213)."""
         knowledge = self._discovery.knowledge
-        watch = self._watch
-        if knowledge is None or watch is None or not any(watch.lines.seen):
+        if knowledge is None or not self._shooting.any:
             return
-        lines = watch.lines.to_dict()
-        if lines == knowledge.firing_lines:
+        fires = self._shooting.to_dict()
+        if fires == knowledge.fires:
             return
-        knowledge.firing_lines = lines
+        knowledge.fires = fires
         self._discovery.save()
 
     def _diagonals_open(self) -> bool:
@@ -1808,6 +1807,7 @@ class TrainingService:
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
                 diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
+                shooting=self._shooting if goes_back else None,
                 fell_at_once=self._discovery.fell_at_once,
                 control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
                 control_answered=self._discovery.control_answered if goes_back else None,
@@ -1969,7 +1969,8 @@ class TrainingService:
                 "The AI will look at the screen every %d steps to learn what things are.",
                 DEFAULT_LOOK_EVERY,
             )
-            self._give_lines(self._watch)
+            # Its firing lines are what the game answers, as it answers (T-1214).
+            self._watch.lines = FiringLines(self._shooting)
         runner.set_watch(self._watch)
         if self._encoder is not None:
             # The brain reads the nearest moving thing and the nearest thing found to
@@ -2500,7 +2501,7 @@ class TrainingService:
         self._tell_roles()
         self._bus.publish(EpisodeFinished(record))
         self._settle_diagonals()
-        self._keep_lines()
+        self._keep_fires()
         self._maybe_promote()
         if self._connection.is_connected:
             self.save()

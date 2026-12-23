@@ -68,6 +68,8 @@ from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
+from retro_ai_lab.training.shooting import FireAnswers, buttons_that_fire, fired
+from retro_ai_lab.training.shots import WAYS
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
 from retro_ai_lab.training.ways import carry
@@ -133,6 +135,7 @@ FALL_ON = 45
 # The step of a go on which it asks the game which buttons want pressing again and
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
+FIRE_EVERY = 60  # steps between two questions about what the buttons fire (T-1213)
 # The steps of a go at which it looks for the AI on the screen, while the service asks
 # (T-1124): the goes start where nothing moves with the AI's buttons, a title or a
 # menu, and play begins somewhere on from there. Closer together early, where a menu
@@ -1060,6 +1063,7 @@ class EpisodeRunner:
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
         diagonals: Diagonals | None = None,
+        shooting: FireAnswers | None = None,
         fell_at_once: Callable[[str, int, int], object] | None = None,
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
@@ -1087,6 +1091,8 @@ class EpisodeRunner:
             raise ConfigurationError("holding must be a Holding (or None).")
         if diagonals is not None and not isinstance(diagonals, Diagonals):
             raise ConfigurationError("diagonals must be a Diagonals (or None).")
+        if shooting is not None and not isinstance(shooting, FireAnswers):
+            raise ConfigurationError("shooting must be a FireAnswers (or None).")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(ask_still, bool):
@@ -1213,6 +1219,8 @@ class EpisodeRunner:
         self._holding = holding
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
+        # The game's answers about what its buttons fire, counted (T-1213).
+        self._shooting = shooting
         # Searches in a row that found nothing, across goes; at give_up_after the
         # runner stops going back for good: in this game it only costs time (T-1009).
         self._give_up_after = give_up_after
@@ -1320,6 +1328,7 @@ class EpisodeRunner:
         self._aimed_at: int | None = None
         self._last_scored = 0
         self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
+        self._fire_from = HELD_AT  # and about what its buttons fire (T-1213)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
         self._paid: dict[str, float] = {}
@@ -1697,7 +1706,7 @@ class EpisodeRunner:
         self._own = own
         self._handover = 0
         self._steps = 0
-        self._diagonals_from = HELD_AT
+        self._diagonals_from = self._fire_from = HELD_AT
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._aimed_at = None
         self._last_scored = 0
@@ -2060,6 +2069,8 @@ class EpisodeRunner:
             if self._steps == HELD_AT and not self._ask_held():
                 return False
             if self._steps >= self._diagonals_from and not self._ask_diagonals():
+                return False
+            if self._steps >= self._fire_from and not self._ask_fire():
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
@@ -2880,6 +2891,57 @@ class EpisodeRunner:
             horizontal,
             answer.value,
         )
+        return True
+
+    def _ask_fire(self) -> bool:
+        """Ask the game what its buttons fire (T-1213). False if the link dropped.
+
+        From ``HELD_AT`` steps in and every ``FIRE_EVERY`` after an asking, while the
+        count leaves a way to ask about and the watch sees the player at half its size
+        or more: what each button of the moves that is no direction sends with that way
+        held, from where the game is (:func:`fired`), off the record; the game is put
+        back and the answer counted. Until then it waits, a step at a time.
+        """
+        told, watch = self._shooting, self._watch
+        if told is None or watch is None or not watch.like_itself:
+            return True
+        way = told.next_way(self._agent.space)
+        if way is None:
+            return True
+        mark = watch.mark()
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                said = fired(
+                    self._connection,
+                    NOW_SLOT,
+                    buttons_that_fire(self._agent.space),
+                    way,
+                    watch=lambda: watch.trial(mark),
+                )
+                if said is None:
+                    raise EmulatorError("The link dropped while asking what the buttons fire.")
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        before = told.lines
+        told.told(way, said)
+        self._fire_from = self._steps + FIRE_EVERY
+        shots = [
+            f"{button} sends a shot {WAYS[s.direction]} ({s.size[0]} by {s.size[1]} pixels, "
+            f"{s.speed:.1f} a frame)"
+            for button, sent in said.items()
+            for s in sent
+        ]
+        log.info(
+            "The AI asked the game what its buttons fire with %s held: %s.",
+            " and ".join(way),
+            "it could not be read here" if not said else "; ".join(shots) or "nothing",
+        )
+        for direction in sorted(told.lines - before):
+            log.info("The AI can fire %s: the game showed it twice.", WAYS[direction])
         return True
 
     def _ask_control(self, fell: tuple[str, ...]) -> bool:
@@ -4317,6 +4379,7 @@ class EpisodeRunner:
                         scored=self._unseen_scored,
                         memory=read.regions if read is not None else None,
                         pressed=self._unseen_pressed,
+                        held=self._last_buttons,
                         step=self._steps,
                     )
                 self._unseen_lost = self._unseen_scored = 0
@@ -4733,6 +4796,7 @@ __all__ = [
     "DEFAULT_SETTLE_FRAMES",
     "ELSEWHERE",
     "FALL_ON",
+    "FIRE_EVERY",
     "HELD_AT",
     "KILL_SOON",
     "LOOKAHEAD_STEPS",

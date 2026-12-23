@@ -195,6 +195,10 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1215 | Only what the game says the buttons fire passes for the player's own shot. The third check on Boss's PC (23 Dec) still followed 57 sorts of thing as shots in Smash T.V. and junk all 8 ways in Bubble Bobble, and what passes for a shot is hidden from what the AI sees and dodges (T-1198). | 8 | Done | – | see PR (T-1212 to T-1215) |
+| T-1214 | The firing lines and the aim come from the game's answers (T-1213) in place of the counting of shots seen flying by, whose rules failed on a long run twice. | 8 | Done | – | see PR (T-1212 to T-1215) |
+| T-1213 | Each go asks the game what its buttons fire (T-1212), a way at a time, and the answers are kept with the game. Nothing uses them yet. | 8 | Done | – | see PR (T-1212 to T-1215) |
+| T-1212 | Ask the game what a button fires, and which way. The third check on Boss's PC (23 Dec) showed the rules for spotting shots failing on a long run for the second time (T-1205, T-1207): 57 "sorts of shot" in Smash T.V.'s crowd, and all 8 ways in Bubble Bobble, which fires left and right. The same saved moment is now played with and without the button, and what only one shows is that button's shot. Nothing uses the answers yet. | 8 | Done | – | see PR (T-1212 to T-1215) |
 | T-1211 | Diagonals are asked about at several moments of a go, and only while the AI follows the player. On Boss's PC (23 Dec) Smash T.V. was asked four times in 50 minutes and told nothing: always at step 60, where three goes in a row replayed the same moment and the AI was following a thing of another size that drifted by itself. | 8 | Done | – | see PR (T-1210, T-1211) |
 | T-1210 | Anything that ever cost the AI a life is something to aim at. In the third check on Boss's PC (23 Dec, main 72c4536) Smash T.V. played 50 minutes in the arena and made 2 aimed steps in 11,055. The firing seats only looked at kinds found to hurt, which asks that half a kind's touches cost a life; in a crowded arena most touches cost nothing, and after 20 lives lost no kind counted. | 8 | Done | – | see PR (T-1210, T-1211) |
 | T-1209 | The diagonal check learns nothing where the player moves the same whatever is held. In both checks on Boss's PC (21 and 22 Dec) Balloon Fight was settled as having no diagonals on answers where up alone, left alone and both moved the player exactly the same: it was drifting, and nothing held mattered. Such a moment now tells nothing, and a "no" saved before this is asked again. | 8 | Done | – | see PR (T-1208, T-1209) |
@@ -3257,6 +3261,75 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1215 – Only what the buttons fire is the player's own shot
+- **Status:** Done
+- **Phase:** 8 (follows T-1214).
+- **Why now:** `ShotFinder` takes any small thing that shows by the player after a press and flies off for its shot. Its shots are left out of the things the AI sees near it, dodges and is hurt by (T-1198). With junk among them, a small enemy leaving the player's side drops out of sight.
+- **Objective:** once the game has shown a line, a thing is followed as a shot only if a button of the press it followed fires that way, and it is no bigger than that shot was seen, give or take `SPARE` (2) pixels a side. Before that, as now.
+- **Scope:** `training/shooting.py` (`FiringLines.own`), `training/shots.py`, `training/vision.py`, their tests, the documents.
+- **Acceptance criteria:**
+  1. A small thing leaving the player another way than the button fires, or bigger than its shots, or after another button, is no shot: it is seen as the moving thing it is.
+  2. Where such a thing is nearer to a shot's first sighting than the shot is, the shot is still found.
+  3. A real shot is still followed; with no line shown yet nothing changes.
+  4. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
+- **Expected changes:** the three files, `tests/unit/training/test_own_shots.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the finder alone, `own` alone, and the watch on drawn screens. Deliberate breaks for each criterion.
+- **Results (23 Dec):** 7 cases pass; each of 10 deliberate breaks fails at least one. Wider tests: see T-1214.
+
+### T-1214 – The firing lines come from what the game answers
+- **Status:** Done
+- **Phase:** 8 (follows T-1213).
+- **Why now:** the answers are gathered and kept (T-1213), and the lines are still counted from things seen flying by. On Boss's PC that gave Bubble Bobble all 8 ways where it has two.
+- **Objective:** `FiringLines` reads the game's `FireAnswers`: `lines` are theirs. The aim no longer waits for a shot to be spotted: it is the way the player points when a button that fires is pressed, for `AIM_FOR` (30) steps. It points where the stick does as far as the answers bear that out: of the ways a shot was seen to go with those directions held, the nearest to the stick's, if any goes even partly that way; else the way it last pointed. So in a game that fires the way the player faces, up turns nobody. The counting of sorts and shares (T-1204, T-1205, T-1207) and its saved record go; `ShotFinder` stays, to tell the player's shots from the things it meets.
+- **Scope:** `training/shooting.py`, `training/shots.py`, `training/vision.py`, `training/episode.py` (hands the watch what the last step held), `training/service.py`, `understanding/knowledge.py`, their tests, the documents.
+- **Acceptance criteria:**
+  1. The lines are the ways the game answered, counting an answer as soon as it is given, in the run and in the next.
+  2. In a game that fires where the stick points, the aim is any of the 8 ways; in one that fires where the player faces, left or right only, whatever else is held.
+  3. A button that fires nothing leaves the aim; a press of one that does sets it, for 30 steps; a new go starts with none; a trial's presses are not the go's.
+  4. A record of lines counted the old way is not read.
+  5. The other existing tests pass; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
+- **Existing tests changed, and why:** the rules they pinned are gone, not loosened. `test_shots.py`: 6 of 16 tests, those that counted lines, shares and saved records, went; the runner test also checks `held`. `test_shot_sorts.py`: 10 of 14 went (sorts of shot); the 4 on `ShotFinder` stay as they were. `test_firing_lines_kept.py` (2) went, its place taken by `test_the_services_watch_reads_the_games_answers`. `test_firing_seats.py`: every check kept; its helpers give the lines and the shots as answers and presses. `test_episode.py`: the stand-in watch takes the new `held` argument; no check changed.
+- **Expected changes:** the six files, `tests/unit/training/test_firing_lines.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the lines and the aim alone; the watch told what is pressed; the service over two runs. Deliberate breaks for each criterion.
+- **Results (23 Dec):** 22 new cases pass. 19 deliberate breaks were tried; three slipped through at first and got tests of their own, one of which showed that a weapon that sprays gave no aim, now mended. Each of the 19 fails at least one test. Wider tests (training, understanding, learning, services, storage, integration, real games), run once over T-1212 to T-1215 together: 5 failures, all from one stand-in watch that did not take the new `held`; with that added its two files pass. The screen-reading and tool tests pass; the hopper-screen speed test failed once beside three other runs and passes 3 of 3 on its own (the code it times is unchanged).
+
+### T-1213 – A go asks what its buttons fire, and the answers are kept
+- **Status:** Done
+- **Phase:** 8 (follows T-1212).
+- **Why now:** T-1212 can put the question; nothing puts it yet.
+- **Objective:** `FireAnswers` (`training/shooting.py`) counts the answers: for each way held, how many askings could be read, and which ways each button's shots flew. A way seen in `TOLD` (2) askings or more, each from its own moment, is one the player can fire. While any of the ways the moves can hold has been read fewer than `ENOUGH` (3) times, and fewer than `MOST` (60) askings were made, a go asks from step `HELD_AT` (60) on, every `FIRE_EVERY` (60) steps, at the first step where the watch is `like_itself`: the way read least so far, about every button of the moves that is no direction, off the record. `Knowledge.fires` keeps the count once a shot was seen; a game where none was is asked again in the next run, as a weapon may come later.
+- **Scope:** `training/shooting.py`, `training/episode.py`, `training/service.py`, `understanding/knowledge.py`, their tests, the documents. **Not in it:** using the answers (T-1214).
+- **Acceptance criteria:**
+  1. A go asks at steps 60, 120, 180 and so on, the ways in turn, and each asking puts the game back; the go is played as it would have been.
+  2. Two directions together are asked about only once the moves hold them.
+  3. An asking that could not be read counts towards `MOST` only, and the others get their turn first.
+  4. One stray sighting makes no way to fire; the same way in two askings does.
+  5. The count is saved with the game, read back and gone on from; a bad record is set aside with a log line; a game with no shot seen saves nothing.
+  6. A dropped link ends the go as "disconnected".
+  7. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
+- **Expected changes:** the four files, `tests/unit/training/test_fire_answers.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the count alone; the runner on the practice game, with the question watched and stood in for; the service keeping and reading the record. Deliberate breaks for each criterion.
+- **Results (23 Dec):** 21 cases pass; each of 16 deliberate breaks fails at least one. Wider tests: see T-1214.
+
+### T-1212 – Ask the game what a button fires, and which way
+- **Status:** Done
+- **Phase:** 8 (follows the third stage 4 check on Boss's PC, 23 Dec).
+- **Why now:** three rules for telling the player's shots from other things by watching play have each passed their tests and a short recording, and failed on a longer run (T-1196, T-1205, T-1207). A fire button is held nearly all the time, so any small thing near the player has "just followed a press", and in a crowd there are always enough alike. More rules would not mend that; the question is one of cause.
+- **Approaches considered:** (1) stricter rules or higher counts: the same failure, later. (2) Compare looks after a press with looks after none, over a run: needs times without a press, which a game that wants fire held seldom gives. (3) Play one saved moment with and without the button (chosen): a game played from a save plays the same each time, so whatever only one play shows is the button's doing, and a crowd is in both and cancels. The app already asks about held buttons (T-1111) and diagonals (T-1193) this way.
+- **Objective:** `training/shooting.py`: `fired(connection, slot, buttons, toward, *, watch)` plays from the save, a frame at a time, 4 frames with nothing held and 30 with the directions `toward` held, once without a button and once with each. `shots_between` compares two plays: pieces of the screen that differ, are small, do not touch the player in either play, first show within `REACH` of it and fly on the way they went for 24 pixels or more, at 1.5 pixels a frame or more and 12 clear of where they were from the player. Each is a `Fired`: direction, size, speed. `observation/objects.py` gets `pieces(mask)`, the object finder's own grouping for a mask.
+- **Scope:** the two files, a new test file, the documents. **Not in it:** when a go asks, keeping the answers, and using them for the firing lines and the aim (T-1213, T-1214).
+- **Acceptance criteria:**
+  1. A player firing the way the stick points is read in each of 8 ways; one firing the way it faces only left or right, whatever else is held.
+  2. A button that sends nothing says none: a crowd of small fast things near the player, a jump, a run, and a part of the player outside its box included.
+  3. A shot that shows every other frame, one that shows 12 frames after the press, two in a row, and one whose button was held as the save was made are read.
+  4. Slow, big, turning or far-off things are no shots.
+  5. A button that changes over a tenth of the screen, or a player not seen at the start, is left out: not "none".
+  6. The game is put back and the pad let go; a dropped link gives None.
+  7. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` and the whole suite pass.
+- **Expected changes:** `src/retro_ai_lab/training/shooting.py` (new), `src/retro_ai_lab/observation/objects.py`, `tests/unit/training/test_shooting.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the made-up walker of T-1193 given a gun, behind a real connection, and drawn screens for the limits. Deliberate breaks, one for each rule.
+- **Results (23 Dec):** 30 cases pass. The first version of the code was written before its tests, not after; so that the tests are known to catch mistakes, 18 deliberate breaks were tried. Five slipped through at first and got tests of their own; now each of the 18 fails at least one. Wider tests: see T-1214.
 
 ### T-1211 – Ask about diagonals at several moments, and only about the player
 - **Status:** Done

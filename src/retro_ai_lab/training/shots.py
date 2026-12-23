@@ -1,18 +1,14 @@
-"""The player's own shots, and the lines they fly along (T-1196).
+"""The player's own shots, among the things on the screen (T-1196).
 
 A shot is a small thing that shows by the player soon after a press of a button that
 is not a direction, and is further from the player at the next look, as the same thing
-or one that was not in sight when it showed (T-1205). Its direction is the way it moved
-between those two looks, one of eight. A shot counts only once ``KIND_SEEN`` of its
-sort have been seen: a sort is a size, a flight and a button held for each (T-1205).
-A direction seen ``LINE_SEEN`` times, and holding at least ``LINE_SHARE`` of all the
-shots counted, is one of the game's firing lines.
+or one that was not in sight when it showed (T-1205), having flown there itself
+(T-1207). Its direction is the way it moved between those two looks, one of eight.
 
-Why a shot must repeat (T-1205): the stage 4 check on Boss's PC (T-1200) counted shots
-all 8 ways in every game, one with no shots too. A button that is not a direction is
-held at most looks (to jump or flap), so any new small thing by the player was a first
-sighting and any small thing further out its next. The player's own shots are alike
-each time; other things that happen to pass are not.
+What is found here is left out of the things the player meets (T-1198). In a crowd
+other things pass for shots, so once the game has shown what its buttons fire, only
+that is taken for one (T-1215), and which ways the player can fire is not read off them:
+the game is asked (:mod:`retro_ai_lab.training.shooting`, T-1214).
 
 A shot is followed from look to look by where it goes, not by the tracker's id: the
 tracker follows a thing at most ``DEFAULT_MAX_JUMP`` pixels a look, and a shot can fly
@@ -26,17 +22,12 @@ presses are followed by shots.
 
 from __future__ import annotations
 
-import logging
 import math
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from typing import Any
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 
-from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.learning.actions import DIRECTIONS
 from retro_ai_lab.observation.tracking import Track
-
-log = logging.getLogger(__name__)
 
 Box = tuple[int, int, int, int]  # x, y, width, height
 
@@ -48,22 +39,7 @@ SOON = 4  # steps after a press within which it shows (the next look, or 3 steps
 # (22 to 32 seen).
 AWAY = 8
 FLIGHT = 48  # pixels a shot may fly between two looks
-LINE_SEEN = 3  # shots in a direction that make it one of the game's firing lines
-# ... and the share of all the shots seen that it must hold (T-1204): a few stray things
-# one way among many shots in others are no line. A game firing all 8 ways alike has 1/8.
-LINE_SHARE = 1 / 20
 AIM_FOR = 30  # steps after a shot for which the AI is taken to aim that way
-# A sort of shot (T-1205), from the capture replayed: Bubble Bobble's shot showed 6 by 8
-# and flew 24 pixels to the next look each time, after B; nothing else repeated.
-KIND_SEEN = 3  # shots of a sort seen before its shots are counted
-KIND_SIDE = 1  # pixels each side of the size first seen may be out
-KIND_FLIGHT = 4  # pixels the flight to the next look may be out ...
-KIND_SHARE = 1 / 5  # ... or this share of it, where that is more
-# ... and the share of the commonest counted sort's shots it needs (T-1207): other things
-# make sorts too, slowly, and in a long run they would reach three.
-KIND_OF_MOST = 1 / 10
-KINDS_KEPT = 64  # sorts not yet counted that are kept; the oldest go first
-FINDER = 3  # the way of finding shots that counted saved lines (3: T-1207)
 
 # The eight directions, 0 to 7, anticlockwise from east, on a screen whose y points down.
 WAYS: tuple[str, ...] = (
@@ -161,10 +137,13 @@ class ShotFinder:
         *,
         step: int,
         pressed: Iterable[str],
+        own: Callable[[frozenset[str], int, tuple[int, int]], bool] = lambda *_: True,
     ) -> Shot | None:
         """One look: ``me`` is the player's box (None when it is not seen), ``tracks``
         the tracker's tracks, ``step`` the go's step and ``pressed`` every button held
-        since the last look. Returns the shot this look shows was fired, if any."""
+        since the last look. ``own`` says whether a thing that followed a press of these
+        buttons, flew this way and was this big may be a shot of the player's (T-1215).
+        Returns the shot this look shows was fired, if any."""
         fire = frozenset(name for name in pressed if name not in DIRECTIONS)
         if fire:
             self._pressed_at = step
@@ -185,7 +164,7 @@ class ShotFinder:
 
         taken: set[int] = set()
 
-        def next_of(seen: _Seen) -> Track | None:
+        def next_of(seen: _Seen, new: bool = False) -> Track | None:
             best: tuple[float, Track] | None = None
             for t in small:
                 if t.id in taken or away(t) < seen.away + AWAY:
@@ -193,7 +172,10 @@ class ShotFinder:
                 if t.id != seen.track and t.id in seen.before:
                     continue  # in sight already when the shot showed: not it (T-1205)
                 cx, cy = t.centre
-                flown = math.hypot(cx - seen.at[0], cy - seen.at[1])
+                dx, dy = cx - seen.at[0], cy - seen.at[1]
+                if new and not own(seen.fire, direction_of(dx, dy), seen.size):
+                    continue
+                flown = math.hypot(dx, dy)
                 # It must have flown itself (T-1207): a thing standing still is further off
                 # too when the player, or its box, moves away from it.
                 if AWAY <= flown <= FLIGHT and (best is None or flown < best[0]):
@@ -211,7 +193,7 @@ class ShotFinder:
         shot = None
         made: set[int] = set()  # first sightings made shots at this look
         for seen in self._waiting:
-            t = next_of(seen)
+            t = next_of(seen, new=True)
             if t is None:
                 continue
             cx, cy = t.centre
@@ -238,152 +220,14 @@ class ShotFinder:
         return shot
 
 
-@dataclass
-class _Kind:
-    """A sort of shot (T-1205): the size and flight of the first seen, the buttons held
-    for every one, and the shots of it seen while it is not yet counted."""
-
-    size: tuple[int, int]
-    flight: float
-    fire: frozenset[str]
-    shots: list[Shot]
-    counted: int = 0  # shots of it counted (T-1207)
-
-    def takes(self, shot: Shot) -> bool:
-        (w, h), (sw, sh) = self.size, shot.size
-        out = max(KIND_FLIGHT, KIND_SHARE * self.flight)
-        return (
-            abs(w - sw) <= KIND_SIDE
-            and abs(h - sh) <= KIND_SIDE
-            and abs(self.flight - shot.flight) <= out
-            and bool(self.fire & shot.fire)
-        )
-
-
-class FiringLines:
-    """The directions the player's shots have gone, and the way it last fired."""
-
-    def __init__(self, seen: Sequence[int] = (0,) * 8) -> None:
-        self._seen = list(seen)
-        self._last: Shot | None = None
-        self._counted: list[_Kind] = []  # sorts whose shots are counted (T-1205)
-        self._waiting: list[_Kind] = []  # sorts not yet seen KIND_SEEN times, oldest first
-
-    @property
-    def seen(self) -> tuple[int, ...]:
-        """Shots seen in each direction, 0 to 7."""
-        return tuple(self._seen)
-
-    def saw(self, shot: Shot) -> None:
-        self._seen[shot.direction] += 1
-        self._last = shot
-
-    def sighted(self, shot: Shot) -> tuple[Shot, ...]:
-        """A shot the finder found (T-1205). Returns the shots this counts: none while
-        its sort has been seen fewer than ``KIND_SEEN`` times, or fewer than
-        ``KIND_OF_MOST`` of the commonest counted sort's (T-1207), all of the sort's at
-        the time it has, in the order seen, and the shot alone after that. The same
-        step and place again is the same moment played again, and adds nothing to a
-        sort not yet counted (T-1207)."""
-        for kind in self._counted:
-            if kind.takes(shot):
-                kind.fire &= shot.fire
-                kind.counted += 1
-                self.saw(shot)
-                return (shot,)
-        for kind in self._waiting:
-            if kind.takes(shot):
-                if any(s.step == shot.step and s.at == shot.at for s in kind.shots):
-                    return ()  # one moment, played again on the way remembered (T-1207)
-                kind.fire &= shot.fire
-                kind.shots.append(shot)
-                most = max((k.counted for k in self._counted), default=0)
-                if len(kind.shots) < max(KIND_SEEN, KIND_OF_MOST * most):
-                    return ()
-                self._waiting.remove(kind)
-                self._counted.append(kind)
-                now, kind.shots = tuple(kind.shots), []
-                kind.counted = len(now)
-                for s in now:
-                    self.saw(s)
-                return now
-        self._waiting.append(_Kind(shot.size, shot.flight, shot.fire, [shot]))
-        if len(self._waiting) > KINDS_KEPT:
-            del self._waiting[0]
-        return ()
-
-    @property
-    def lines(self) -> frozenset[int]:
-        """The directions seen at least ``LINE_SEEN`` times and holding at least
-        ``LINE_SHARE`` of all the shots seen (T-1204): the game's firing lines."""
-        least = LINE_SHARE * sum(self._seen)
-        return frozenset(d for d, n in enumerate(self._seen) if n >= LINE_SEEN and n >= least)
-
-    @property
-    def shooting(self) -> bool:
-        """Whether the game has any firing line."""
-        return bool(self.lines)
-
-    def aim(self, step: int) -> int | None:
-        """The direction of the last shot while within ``AIM_FOR`` steps of it; None
-        before any shot this go or after that."""
-        last = self._last
-        if last is None or not 0 <= step - last.step <= AIM_FOR:
-            return None
-        return last.direction
-
-    def forget_aim(self) -> None:
-        """A go's start: the last shot was another go's."""
-        self._last = None
-
-    def copy(self) -> FiringLines:
-        other = FiringLines(self._seen)
-        other._last = self._last
-        other._counted = [replace(k, shots=list(k.shots)) for k in self._counted]
-        other._waiting = [replace(k, shots=list(k.shots)) for k in self._waiting]
-        return other
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"seen": list(self._seen), "finder": FINDER}
-
-    @staticmethod
-    def outdated(data: Mapping[str, Any]) -> bool:
-        """Whether a saved record was counted by an older way of finding shots, which
-        took other things for shots (T-1205)."""
-        return not isinstance(data, Mapping) or data.get("finder") != FINDER
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> FiringLines:
-        if isinstance(data, Mapping) and "seen" in data and cls.outdated(data):
-            raise ConfigurationError("these firing lines were counted by an older shot finder.")
-        seen = data.get("seen") if isinstance(data, Mapping) else None
-        if (
-            not isinstance(seen, list)
-            or len(seen) != 8
-            or not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in seen)
-        ):
-            raise ConfigurationError("firing lines must be eight counts, 0 or more.")
-        return cls(seen)
-
-
 __all__ = [
     "AIM_FOR",
     "AWAY",
-    "FINDER",
     "FLIGHT",
-    "KINDS_KEPT",
-    "KIND_FLIGHT",
-    "KIND_OF_MOST",
-    "KIND_SEEN",
-    "KIND_SHARE",
-    "KIND_SIDE",
-    "LINE_SEEN",
-    "LINE_SHARE",
     "REACH",
     "SHOT_AREA",
     "SOON",
     "WAYS",
-    "FiringLines",
     "Shot",
     "ShotFinder",
     "direction_of",

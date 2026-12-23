@@ -53,7 +53,8 @@ from retro_ai_lab.observation.signature import Box
 from retro_ai_lab.observation.sprites import SpriteTag
 from retro_ai_lab.observation.surroundings import NOTHING_BELOW, Surroundings, read
 from retro_ai_lab.observation.tracking import ObjectTracker, Track
-from retro_ai_lab.training.shots import LINE_SEEN, WAYS, FiringLines, ShotFinder
+from retro_ai_lab.training.shooting import FiringLines
+from retro_ai_lab.training.shots import ShotFinder
 from retro_ai_lab.understanding.player import PlayerFinding
 from retro_ai_lab.understanding.roles import Happening, Role, RoleLearner, within
 
@@ -263,7 +264,7 @@ class ScreenWatch:
 
     @property
     def lines(self) -> FiringLines:
-        """The directions the player's shots have gone, and its last shot (T-1196)."""
+        """The ways the player can fire, and the way it last did (T-1214)."""
         return self._lines
 
     @lines.setter
@@ -469,7 +470,7 @@ class ScreenWatch:
         other._last_me = mark.last_me
         other._measured = deque(self._measured, maxlen=self._measured.maxlen)
         other._tracker.read_like(self._tracker)  # under a still strip or not (T-1061)
-        other._lines = self._lines.copy()  # its shots are counted in its own copy
+        other._lines = self._lines.copy()  # what it fires is its own
         return other
 
     def look(
@@ -480,11 +481,14 @@ class ScreenWatch:
         scored: int = 0,
         memory: Mapping[str, bytes] | None = None,
         pressed: Iterable[str] = (),
+        held: Iterable[str] | None = None,
         step: int | None = None,
     ) -> None:
         """Look at a screen. ``pressed`` is every button held since the last look and
         ``step`` the go's step (T-1196): by them the watch finds the player's own shots;
-        without ``step`` its own count of looks stands in.
+        without ``step`` its own count of looks stands in. ``held`` is what the last
+        step alone held, by which the player points somewhere (T-1214); without it
+        ``pressed`` stands in.
 
         ``memory`` is the game's memory as it was read with this screen, region by
         region (T-1020): from it and the last look's the watch learns which byte moves
@@ -553,6 +557,8 @@ class ScreenWatch:
             self._fell_at = None  # in sight again: it did not fall out of the screen
         self._was_seen = self._box is not None
         self._step = self._looks if step is None else step
+        pressed = frozenset(pressed)
+        self._lines.look(self._step, pressed, pressed if held is None else frozenset(held))
         self._see_shots(tracks, pressed, self._step)
         self._cover_ground(lost, frame)
         self._last_frame = frame
@@ -571,24 +577,15 @@ class ScreenWatch:
     def _see_shots(self, tracks: Sequence[Track], pressed: Iterable[str], step: int) -> None:
         """The player's own shots at this look (T-1196), its own track left out."""
         mine = self._me
-        shot = self._shots.look(
-            self._box, [t for t in tracks if t.id != mine], step=step, pressed=pressed
+        self._shots.look(
+            self._box,
+            [t for t in tracks if t.id != mine],
+            step=step,
+            pressed=pressed,
+            own=self._lines.own,
         )
         # What the learner noted of a shot before it was known for one is dropped.
         self._learner.forget(self._shots.fired)
-        if shot is None:
-            return
-        # Counted only once its sort has been seen often enough (T-1205), and then
-        # maybe several at once.
-        before = self._lines.seen
-        self._lines.sighted(shot)
-        for way, (was, n) in enumerate(zip(before, self._lines.seen, strict=True)):
-            if was < LINE_SEEN <= n and not self._quiet:
-                log.info(
-                    "The AI's shots fly %s: it has seen %d, so that is one of its firing lines.",
-                    WAYS[way],
-                    n,
-                )
 
     def _memory_now(self, memory: Mapping[str, bytes] | None) -> bytes | None:
         """The memory handed over with a screen as one run of bytes, region by region
