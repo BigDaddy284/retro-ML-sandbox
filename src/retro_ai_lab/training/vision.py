@@ -279,6 +279,19 @@ class ScreenWatch:
         return self._box
 
     @property
+    def like_itself(self) -> bool:
+        """Whether the AI saw itself at the last look at half its known size or more,
+        across and up and down (T-1211): a smaller box is most likely round something
+        else that has its colours. (A box is never more than twice its size: see
+        :meth:`ColourSignature.find`.) Known without a size, wherever it is seen will
+        do."""
+        box = self.me
+        if box is None or self._sign is None:
+            return box is not None
+        _, _, w, h = box
+        return 2 * w >= self._sign.width and 2 * h >= self._sign.height
+
+    @property
     def spot(self) -> tuple[int, int]:
         """Where the AI is in the level, in pixels (T-1018): the camera's travel since
         the go began, plus where on the screen it last saw itself. On a screen that
@@ -1011,19 +1024,21 @@ class ScreenWatch:
             out.append((f"screen:{name} dx", side(pick.centre[0] - mx)))
             out.append((f"screen:{name} dy", side(pick.centre[1] - my, near=None)))
         if self._lines.shooting:
-            out.extend(self._firing(others, hurts, mx, my))
+            out.extend(self._firing(others, hurts | self.costly(), mx, my))
         return tuple(out)
 
     def _firing(
-        self, others: list[Track], hurts: set[str], mx: int, my: int
+        self, others: list[Track], targets: set[str], mx: int, my: int
     ) -> list[tuple[str, int]]:
-        """The two firing seats (T-1197): which firing line the nearest thing that
-        hurts lies on, 1 to 8 (0 for none), and whether the last shot went along it
-        (2), another way (1), or is not known (0)."""
+        """The two firing seats (T-1197): which firing line the nearest thing of a kind
+        in ``targets`` lies on, 1 to 8 (0 for none), and whether the last shot went
+        along it (2), another way (1), or is not known (0). The targets are the kinds
+        found to hurt and every kind that ever cost a life (T-1210): in a crowded game
+        most touches cost nothing, and hardly any kind is found to hurt."""
         counted = sorted(self._lines.lines)
         best: tuple[int, float, int] | None = None  # how near, how far off the line, which
         for t in others:
-            if t.kind not in hurts:
+            if t.kind not in targets:
                 continue
             dx, dy = t.centre[0] - mx, t.centre[1] - my
             if abs(dx) > PART_REACH:
@@ -1044,6 +1059,11 @@ class ScreenWatch:
         aim = self._lines.aim(self._step)
         return [("screen:line", line + 1), ("screen:aim", 0 if aim is None else 1 + (aim == line))]
 
+    def costly(self) -> frozenset[str]:
+        """The kinds a life was ever put down to, however often each was then met
+        safely (T-1052, T-1210)."""
+        return frozenset(kind for kind, ev in self._learner.evidence.items() if ev.hurt)
+
     def threats(self) -> tuple[tuple[int, str], ...]:
         """The things in sight of a kind a life was ever put down to (T-1052), within
         ``PART_REACH`` across of the player and not the player's own: each one's
@@ -1053,7 +1073,7 @@ class ScreenWatch:
         player was not seen at the last look."""
         if self._box is None:
             return ()
-        cost = {kind for kind, ev in self._learner.evidence.items() if ev.hurt}
+        cost = self.costly()
         tracks = self._tracker.tracks()
         x, y, w, h = self._box
         mx, my = x + w // 2, y + h // 2
