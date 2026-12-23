@@ -31,7 +31,7 @@ OFFERED_MANY = 3  # ... except progress values and switches: a level, a checkpoi
 SCHEMA_VERSION = 2  # 2: relationships added (older files load fine)
 # The diagonal check that answered (T-1206): a "no" from an older one (T-1200 saved
 # Smash T.V. as having none, wrongly) is asked again.
-DIAGONALS_CHECK = 2
+DIAGONALS_CHECK = 3  # 3: a drift is no answer (T-1209)
 
 
 class Confidence(Enum):

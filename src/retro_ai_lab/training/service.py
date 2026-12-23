@@ -10,6 +10,7 @@ script can call :meth:`TrainingService.train` with no GUI at all.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import os
@@ -149,6 +150,9 @@ WAY_IN_WAITS = (30, 120, 240)
 # buttons. A menu's cursor answers to the two directions of its row or column (and a
 # confirm button at most); a player to its directions and its action buttons.
 WAY_IN_BUTTONS = 3
+# Looks, 4 steps apart, for a player already known where the goes start (T-1208): a
+# fade, a card or a flicker hides it for a moment; a menu does not show it at all.
+IN_SIGHT_LOOKS = 8
 # Where no single press leads into play, the new screens the presses led to that are
 # pressed from again (T-1140): a black screen before a title, a title before a menu.
 WAY_IN_DEEPER = 3
@@ -188,6 +192,11 @@ def _changed_share(shown: Frame | None, alone: Frame | None) -> float:
 def _plays(best: tuple[PlayerFinding, object] | None) -> bool:
     """Whether what was found after the presses answers to enough buttons to be play."""
     return best is not None and len(best[0].buttons) >= WAY_IN_BUTTONS
+
+
+def _sure_of_its_looks(finding: PlayerFinding) -> bool:
+    """Fairly sure it is the AI, and it knows its colours."""
+    return finding.confidence >= Confidence.MEDIUM and finding.colours is not None
 
 
 def _same_moves(written: object, space: ActionSpace) -> bool:
@@ -1992,16 +2001,28 @@ class TrainingService:
             return
         known = knowledge.player
         sure = known is not None and known.confidence >= Confidence.MEDIUM
-        if sure and known is not None and known.colours is not None:
-            return
         harness = self._harness
         if harness is None or not harness.has_checkpoint or not harness.available():
             return
+        unseen = False  # known, but not in sight where the goes start (T-1208)
+        if sure and known is not None and known.colours is not None:
+            if self._spot_pinned or self._in_sight(harness, known):
+                return
+            unseen = True
+            log.info(
+                "The AI knows what it looks like, but it is not on the screen where the goes "
+                "start: a title or a menu, most likely. It looks for where play begins."
+            )
         harness.restore()
         try:
             found = find_player_in_game(self._connection, self._playing_buttons())
         except (ConfigurationError, UnsupportedCapabilityError) as exc:
             log.info("Could not look for itself on the screen: %s", exc)
+            return
+        if unseen and (found is None or len(found.buttons) < WAY_IN_BUTTONS):
+            # Nothing, or a menu's cursor: play has not begun.
+            if not self._way_in(harness):
+                self._seek_play = True
             return
         if found is None:
             if not sure:
@@ -2033,6 +2054,39 @@ class TrainingService:
         if knowledge.player != found:
             knowledge.player = found
             self._discovery.save()
+
+    def _in_sight(self, harness: ExperimentHarness, player: PlayerFinding) -> bool:
+        """Is the known ``player`` on the screen where the goes start (T-1208)? The game
+        runs on from there with nothing held, and its colours are looked for
+        ``IN_SIGHT_LOOKS`` times. True too where that cannot be told. The game is put
+        back at the start."""
+        if player.colours is None:
+            return True
+        try:
+            harness.restore()
+            for _ in range(IN_SIGHT_LOOKS):
+                shown = self._press_and_wait(None, 3)  # and the step it presses nothing for
+                if shown is None or player.colours.find(shown) is not None:
+                    return True
+            return False
+        except (ConfigurationError, UnsupportedCapabilityError, EmulatorError) as exc:
+            log.info("Could not look for itself where the goes start: %s", exc)
+            return True
+        finally:
+            with contextlib.suppress(EmulatorError):
+                harness.restore()
+
+    def _know_itself(self, finding: PlayerFinding) -> None:
+        """Keep what was found of the AI on the screen with the game, unless what it
+        knew is surer: fairly sure and with colours, and the finding not (T-1208)."""
+        knowledge = self._discovery.knowledge
+        if knowledge is None or knowledge.player == finding:
+            return
+        known = knowledge.player
+        if known is not None and _sure_of_its_looks(known) and not _sure_of_its_looks(finding):
+            return
+        knowledge.player = finding
+        self._discovery.save()
 
     def _way_in(self, harness: ExperimentHarness) -> bool:
         """From a start where nothing moves with the AI's buttons, press each button of
@@ -2127,10 +2181,7 @@ class TrainingService:
                 "It knows what it looks like (%s) and will pick itself out of every screen.",
                 finding.colours.describe(),
             )
-        knowledge = self._discovery.knowledge
-        if knowledge is not None and knowledge.player != finding:
-            knowledge.player = finding
-            self._discovery.save()
+        self._know_itself(finding)
         return True
 
     def _press_each(
@@ -2233,7 +2284,7 @@ class TrainingService:
         """A go found the AI on the screen (T-1124): the spot it was found at becomes the
         start of the goes, and what it found is what the AI knows of itself."""
         found, self._play_found = self._play_found, None
-        harness, knowledge = self._harness, self._discovery.knowledge
+        harness = self._harness
         if found is None or harness is None or not harness.available():
             return
         finding, go, step = found
@@ -2253,9 +2304,7 @@ class TrainingService:
                 "It knows what it looks like (%s) and will pick itself out of every screen.",
                 finding.colours.describe(),
             )
-        if knowledge is not None and knowledge.player != finding:
-            knowledge.player = finding
-            self._discovery.save()
+        self._know_itself(finding)
 
     def _wake_up(self) -> bool:
         """The game stopped listening: find the button that gets it going (T-844).

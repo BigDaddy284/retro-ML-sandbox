@@ -21,12 +21,13 @@ def saved(diagonals: bool | None, check: int | None) -> Knowledge:
 
 
 def test_the_figure() -> None:
-    assert DIAGONALS_CHECK == 2
+    assert DIAGONALS_CHECK == 3
 
 
 def test_an_old_no_is_asked_again() -> None:
     assert saved(False, None).diagonals is None
     assert saved(False, 1).diagonals is None
+    assert saved(False, 2).diagonals is None  # T-1209
 
 
 def test_an_old_yes_is_kept() -> None:
