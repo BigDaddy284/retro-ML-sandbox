@@ -141,7 +141,8 @@ def _differ(a: Frame, b: Frame) -> NDArray[np.bool_] | None:
     """Where two screens differ; None where they are not the same shape."""
     if (a.width, a.height, a.channels) != (b.width, b.height, b.channels):
         return None
-    return np.any(to_array(a) != to_array(b), axis=2)
+    differ: NDArray[np.bool_] = np.any(to_array(a) != to_array(b), axis=2)
+    return differ
 
 
 def shots_between(
