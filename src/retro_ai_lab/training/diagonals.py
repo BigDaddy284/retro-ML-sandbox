@@ -19,7 +19,8 @@ neither direction alone moved it, or one where a direction alone did not move it
 own way (up or down, or across) at least ``MOVED`` pixels, tells nothing
 (``NOTHING``): a wall there looks just like a game that ignores that direction, and
 goes that play the way remembered meet the same wall every time (T-1204). So does a
-player that each direction alone moved the same: it drifts, whatever is held (T-1209).
+player that each direction alone moved the same: it drifts, whatever is held (T-1209),
+and so does a play that began or ended on a box under half the player's size (T-1211).
 Anything else is ``ONE``. The game is put back to the save.
 
 :class:`Diagonals` counts the answers for a game: ``BOTH`` at least ``SAYS`` times,
@@ -45,11 +46,11 @@ HOLD = 8  # steps the directions are held for
 MOVED = 4  # pixels in the level that count as a move one way
 SAYS = 3  # both ways at once this many times or more ...
 TWICE = 2  # ... unless one direction alone did it this often
-ASK_UP_TO = 8  # answers asked for, at most
+ASK_UP_TO = 24  # answers asked for, at most (24: T-1211)
 
 VERTICAL = ("up", "down")
 HORIZONTAL = ("left", "right")
-# The pairs asked about, one a go, in turn.
+# The pairs asked about, one at a time, in turn.
 PAIRS: tuple[tuple[str, str], ...] = tuple((v, h) for v in VERTICAL for h in HORIZONTAL)
 
 
@@ -88,8 +89,11 @@ def crossed(
 
         boxes: list[tuple[int, int]] = []  # the player's box, width and height (T-1206)
 
+        other = False  # a play began or ended on something under half its size (T-1211)
+
         def play(held: Sequence[str]) -> tuple[int, int] | None:
             """How far the player moved in the level; None if it was lost from sight."""
+            nonlocal other
             connection.call(lambda a: a.load_state(slot))
             looking = watch()
             pressed = tuple(known[n] for n in held)
@@ -109,8 +113,10 @@ def crossed(
                     if looking.me is None:
                         return None
                     first = looking.spot
+                    other = other or not looking.like_itself
             if looking.me is None or first is None:
                 return None
+            other = other or not looking.like_itself
             x, y = looking.spot
             return (x - first[0], y - first[1])
 
@@ -139,6 +145,8 @@ def crossed(
         min(heights),
         max(heights),
     )
+    if other:
+        return Crossed.NOTHING
     if all(abs(d) < MOVED for d in (*alone_v, *alone_h)):
         return Crossed.NOTHING
     if abs(both[1] - alone_h[1]) >= MOVED and abs(both[0] - alone_v[0]) >= MOVED:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -71,6 +72,7 @@ class Mover(ToyHopper):
         super().__init__(0)
         self.moves = moves
         self.hidden = hidden
+        self.size = (W, H)  # what is drawn: another size than the player's is another thing
         self._ram[X], self._ram[Y] = 120, 100
 
     def step(self, pressed: Iterable[str] = ()) -> None:
@@ -97,7 +99,8 @@ class Mover(ToyHopper):
         px[:] = SKY
         if not self.hidden:
             x, y = self.place
-            px[y : y + H, x : x + W] = PLAYER
+            w, h = self.size
+            px[y : y + h, x : x + w] = PLAYER
         return Frame(SCREEN_WIDTH, SCREEN_HEIGHT, 3, px.tobytes(), number=self._u16(LAYOUT.frame))
 
 
@@ -209,6 +212,32 @@ def test_a_player_that_drifts_whatever_is_held_tells_nothing(hopper: Hopper) -> 
     assert nudged["left"] == MOVED - 1
 
 
+@pytest.mark.parametrize("size", [(W, 7), (4, H)])
+def test_a_thing_of_another_size_tells_nothing(hopper: Hopper, size: tuple[int, int]) -> None:
+    """T-1211: in Smash T.V. on Boss's PC the box was a thing 22 by 15, not the player's
+    15 by 36. Whatever it does, it says nothing about the player."""
+    game = plays(hopper, walks)
+    game.size = size
+    assert ask(hopper) is Crossed.NOTHING
+
+
+@pytest.mark.parametrize("small", ["first", "last"])
+def test_a_box_that_jumps_to_another_thing_tells_nothing(hopper: Hopper, small: str) -> None:
+    """At one end of the play with left alone, what is followed is something smaller."""
+    game = plays(hopper, walks)
+    left = {"frames": 0}
+
+    def moves(held: frozenset[str]) -> tuple[int, int]:
+        # Each play lets the pad go for a step, and is first looked at after it.
+        left["frames"] = left["frames"] + 1 if held == {"left"} else 0
+        ends = left["frames"] > (HOLD - 1) * FRAMES
+        game.size = (W, 7) if (ends if small == "last" else not held) else (W, H)
+        return walks(held)
+
+    game.moves = moves
+    assert ask(hopper) is Crossed.NOTHING
+
+
 def test_a_player_not_seen_tells_nothing(hopper: Hopper) -> None:
     plays(hopper, walks, hidden=True)
     assert ask(hopper) is Crossed.NOTHING
@@ -238,7 +267,7 @@ def test_a_lost_link_is_none(hopper: Hopper, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_three_boths_and_at_most_one_one_say_diagonals() -> None:
-    assert (SAYS, TWICE, ASK_UP_TO) == (3, 2, 8)
+    assert (SAYS, TWICE, ASK_UP_TO) == (3, 2, 24)  # 24: T-1211
     told = Diagonals()
     assert told.uses is None and told.worth_asking() and told.counts == (0, 0, 0)
     for _ in range(3):
@@ -322,6 +351,100 @@ def test_the_next_go_asks_the_next_pair(
     for _ in range(2):
         play(go(lab, None, watch=seen(lab), diagonals=told), lab, HELD_AT + 1)
     assert [c[1:] for c in asked.calls] == [("up", "left"), ("up", "right")]
+
+
+def a_long_go(lab: going_back.Lab, told: Diagonals, steps: int) -> EpisodeRunner:
+    """A go whose player stands where it starts, long enough to be asked again in."""
+    r = go(lab, None, watch=seen(lab), diagonals=told)
+    lab.agent.script.clear()
+    lab.agent.script.extend([lab.move()] * steps)
+    return r
+
+
+def test_a_go_asks_again_each_time_twice_as_far_in(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T-1211: a go asked once, at step 60, and three goes in a row replayed that step."""
+    lab = watched
+    asked = Asked(monkeypatch, lab)
+    r = a_long_go(lab, Diagonals(), 260)
+    at: list[int] = []
+    for i in range(250):
+        was = len(asked.calls)
+        play(r, lab, 1)
+        if len(asked.calls) != was:
+            at.append(i)
+    assert at == [HELD_AT, 2 * HELD_AT, 4 * HELD_AT]
+    assert [c[1:] for c in asked.calls] == [("up", "left"), ("up", "right"), ("down", "left")]
+    # The next go starts over.
+    r.finish()
+    lab.agent.script.clear()
+    lab.agent.script.extend([lab.move()] * (HELD_AT + 5))
+    r.begin()
+    play(r, lab, HELD_AT)
+    assert len(asked.calls) == 3
+    play(r, lab, 1)
+    assert len(asked.calls) == 4
+
+
+def test_nothing_more_is_asked_once_the_game_has_said(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = watched
+    calls: list[int] = []
+
+    def both(*a: object, **kw: object) -> Crossed:
+        calls.append(1)
+        return Crossed.BOTH
+
+    monkeypatch.setattr(episode, "crossed", both)
+    told = Diagonals()
+    told.told(Crossed.BOTH)
+    play(a_long_go(lab, told, 260), lab, 250)
+    assert len(calls) == 2 and told.uses is True
+
+
+def test_it_waits_until_what_it_follows_is_the_players_size(
+    watched: going_back.Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab = watched
+    asked = Asked(monkeypatch, lab)
+    like = {"it": False}
+    real = ScreenWatch.like_itself.fget
+    assert real is not None
+    monkeypatch.setattr(
+        ScreenWatch, "like_itself", property(lambda self: like["it"] and real(self))
+    )
+    told = Diagonals()
+    r = a_long_go(lab, told, 260)
+    play(r, lab, HELD_AT + 20)
+    assert asked.calls == [] and sum(told.counts) == 0
+    like["it"] = True
+    play(r, lab, 1)  # step 80
+    assert len(asked.calls) == 1
+    play(r, lab, 79)  # to step 160: twice as far in
+    assert len(asked.calls) == 1
+    play(r, lab, 1)
+    assert len(asked.calls) == 2
+
+
+def test_like_itself_is_half_its_known_size_or_more() -> None:
+    watch = ScreenWatch(finding())  # it is W by H, 10 by 15
+    assert watch.me is None and not watch.like_itself  # not seen yet
+    for size, like in {
+        (W, H): True,
+        (5, 8): True,
+        (20, 30): True,
+        (4, H): False,
+        (W, 7): False,
+    }.items():
+        watch._box = (120, 100, *size)
+        assert watch.like_itself is like, size
+    # Known without its colours, it has no known size: wherever it is seen will do.
+    bare = ScreenWatch(replace(finding(), colours=None))
+    assert not bare.like_itself
+    bare._box = (120, 100, W, 4)
+    assert bare.like_itself
 
 
 def test_nothing_is_asked_without_a_count_or_a_seen_player(

@@ -1319,6 +1319,7 @@ class EpisodeRunner:
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._aimed_at: int | None = None
         self._last_scored = 0
+        self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
         self._paid: dict[str, float] = {}
@@ -1696,6 +1697,7 @@ class EpisodeRunner:
         self._own = own
         self._handover = 0
         self._steps = 0
+        self._diagonals_from = HELD_AT
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._aimed_at = None
         self._last_scored = 0
@@ -2055,7 +2057,9 @@ class EpisodeRunner:
         else:
             if not self._keep_moment():
                 return False
-            if self._steps == HELD_AT and not (self._ask_held() and self._ask_diagonals()):
+            if self._steps == HELD_AT and not self._ask_held():
+                return False
+            if self._steps >= self._diagonals_from and not self._ask_diagonals():
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
@@ -2833,13 +2837,16 @@ class EpisodeRunner:
         """Ask the game whether two directions held together move the player both ways
         at once (T-1193). False if the link dropped.
 
-        Once a go, while the count is unsettled, the watch sees the player and the
-        moves hold a direction up or down and one left or right: one pair, each in
-        turn, from where the game is (:func:`crossed`), off the record; the game is
-        put back and the answer counted.
+        From ``HELD_AT`` steps in, and after each asking again from twice as far in
+        (T-1211: one moment may tell nothing, and goes that play the way remembered
+        come to the same one). While the count is unsettled, the watch sees the
+        player at half its size or more (:attr:`ScreenWatch.like_itself`) and the moves hold
+        a direction up or down and one left or right: one pair, each in turn, from
+        where the game is (:func:`crossed`), off the record; the game is put back and
+        the answer counted. Until then it waits, a step at a time.
         """
         told, watch = self._diagonals, self._watch
-        if told is None or watch is None or watch.me is None or not told.worth_asking():
+        if told is None or watch is None or not watch.like_itself or not told.worth_asking():
             return True
         vertical, horizontal = told.next_pair
         held_by_moves = {n for action in self._agent.space for n in action.buttons}
@@ -2865,6 +2872,7 @@ class EpisodeRunner:
             self._signals.stop()
             return False
         told.told(answer)
+        self._diagonals_from = 2 * self._steps
         log.info(
             "The AI asked the game whether holding two directions together moves it both "
             "ways at once: %s and %s, %s.",

@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from retro_ai_lab.learning.state import SCREEN_SEATS, StateEncoder
 from retro_ai_lab.observation.memory import MemorySnapshot
+from retro_ai_lab.observation.sprites import SpriteTag
 from retro_ai_lab.training.shots import AIM_FOR, LINE_SEEN, FiringLines, Shot
 from retro_ai_lab.training.vision import LEVEL, ScreenWatch
 from retro_ai_lab.understanding.knowledge import Knowledge
-from tests.unit.training.test_vision import HERO, WALKER, screen
+from tests.unit.training.test_vision import COIN, HERO, WALKER, screen
 from tests.unit.training.test_vision_threats import HERO_AT, cost_a_life
 from tests.unit.training.test_vision_what_cost_a_life import a_watch
 
@@ -116,3 +117,45 @@ def test_the_state_holds_both_seats() -> None:
     words = state.describe()
     assert "an enemy on its firing line=1" in words
     assert "aiming along it=2" in words
+
+
+def met_safely(watch: ScreenWatch, times: int = 3) -> None:
+    """A walker touches the hero this often and nothing is lost."""
+    for _ in range(times):
+        watch.look(screen([(HERO_AT, 100, HERO)]), step=STEP)
+        watch.look(screen([(HERO_AT, 100, HERO), (60, 100, WALKER)]), step=STEP)
+        for _ in range(51):  # touching, until the touch has waited too long
+            watch.look(screen([(49, 100, HERO), (60, 100, WALKER)]), step=STEP)
+
+
+def test_a_kind_that_ever_cost_a_life_is_aimed_at_though_mostly_met_safely() -> None:
+    # T-1210: in a crowded arena most touches cost nothing, so the kind reads as harmless.
+    watch = a_hunted_watch(0)
+    met_safely(watch)
+    (role,) = watch.roles()
+    assert role.tag is SpriteTag.OTHER
+    watch.lines.saw(Shot(0, (0, 0), STEP))
+    assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 2}
+    # Only the firing seats look at it: it is still not "found to hurt".
+    names = [name for name, _ in watch.parts()]
+    assert not any(name.startswith("screen:hurts") for name in names)
+
+
+def test_a_kind_that_never_cost_a_life_is_not_aimed_at() -> None:
+    # Touched, and nothing lost; the hero's shots do have a line.
+    watch = a_watch()
+    met_safely(watch, times=1)
+    assert [r.tag for r in watch.roles()] == [SpriteTag.OTHER]
+    watch.lines = lines(0)
+    assert walkers_at(watch, (60, 0)) == {"screen:line": 0, "screen:aim": 0}
+
+
+def test_every_kind_that_cost_a_life_is_aimed_at_not_the_last_alone() -> None:
+    watch = a_hunted_watch(0)
+    met_safely(watch)
+    # The coin costs the next life: the walker is still one to aim at.
+    watch.look(screen([(HERO_AT, 100, HERO)]), step=STEP)
+    watch.look(screen([(HERO_AT, 100, HERO), (60, 100, COIN)]), step=STEP)
+    watch.look(screen([(49, 100, HERO), (60, 100, COIN)]), step=STEP, lost=1)
+    assert len(watch.costly()) == 2
+    assert walkers_at(watch, (60, 0)) == {"screen:line": 1, "screen:aim": 0}
