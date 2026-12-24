@@ -288,6 +288,11 @@ class StateEncoder:
         return self._screen is not None
 
     @property
+    def screen(self) -> Callable[[], tuple[tuple[str, int], ...]] | None:
+        """What it reads the screen from (:meth:`set_screen`); None when it doesn't."""
+        return self._screen
+
+    @property
     def knowledge(self) -> Knowledge:
         """The knowledge the state is read from (T-940)."""
         return self._knowledge

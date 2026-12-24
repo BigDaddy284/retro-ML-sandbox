@@ -903,6 +903,10 @@ class EpisodeResult:
     aimed_steps: int = 0
     scored: int = 0
     scored_after_aimed: int = 0
+    # Of the own steps, those with an enemy on a firing line, aimed along it or not
+    # (T-1222): the aimed steps are among them, and their share of these is how
+    # often the AI aims at what it could hit.
+    lined_steps: int = 0
 
     @property
     def succeeded(self) -> bool:
@@ -923,6 +927,17 @@ class EpisodeResult:
         if self.handover:
             return f", played on its own from step {self.handover} of the way it remembers"
         return ", played on its own"
+
+    def describe_aim(self) -> str:
+        """ ", had an enemy on a firing line on 480 of 600 own steps (aiming along it
+        on 114)", or "" where no own step had one (T-1222): a game that fires nothing,
+        or a go saved before these were counted."""
+        if self.lined_steps == 0:
+            return ""
+        return (
+            f", had an enemy on a firing line on {self.lined_steps} of {self.own_steps} own "
+            f"steps (aiming along it on {self.aimed_steps or 'none'})"
+        )
 
     def describe_remembered(self) -> str:
         """ ", began with the 187 steps it remembered", or "" when it began with none (T-1014)."""
@@ -995,6 +1010,7 @@ class EpisodeResult:
             "aimed_steps": self.aimed_steps,
             "scored": self.scored,
             "scored_after_aimed": self.scored_after_aimed,
+            "lined_steps": self.lined_steps,
         }
 
     @classmethod
@@ -1024,6 +1040,7 @@ class EpisodeResult:
                 int(data.get("aimed_steps", 0)),
                 int(data.get("scored", 0)),
                 int(data.get("scored_after_aimed", 0)),
+                int(data.get("lined_steps", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1336,6 +1353,7 @@ class EpisodeRunner:
         # The go's own steps, those aimed, its score rises and those soon after an aimed
         # step (T-1199); the own step last aimed; the score rises the last step settled.
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
+        self._lined_steps = 0
         self._aimed_at: int | None = None
         self._last_scored = 0
         self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
@@ -1721,6 +1739,7 @@ class EpisodeRunner:
         self._diagonals_from = self._fire_from = HELD_AT
         self._fire_wait = FIRE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
+        self._lined_steps = 0
         self._aimed_at = None
         self._last_scored = 0
         self._frames = 0
@@ -2639,17 +2658,20 @@ class EpisodeRunner:
 
     def _count_aim(self, state: State) -> None:
         """One of the AI's own steps, acting on ``state``, is over (T-1199): its score
-        rises, those within ``KILL_SOON`` own steps after an aimed one, and whether it
-        was aimed itself (an enemy on a firing line, the last shot gone along it)."""
+        rises, those within ``KILL_SOON`` own steps after an aimed one, whether it had
+        an enemy on a firing line (T-1222), and whether it was aimed too (the last
+        shot gone along that line)."""
         self._own_played += 1
         scored = self._last_scored
         self._scored += scored
         if self._aimed_at is not None and self._own_played - self._aimed_at <= KILL_SOON:
             self._scored_after_aimed += scored
         seats = dict(state.parts)
-        if seats.get("screen:line", 0) > 0 and seats.get("screen:aim", 0) == 2:
-            self._aimed_steps += 1
-            self._aimed_at = self._own_played
+        if seats.get("screen:line", 0) > 0:
+            self._lined_steps += 1  # something to aim at, aimed at or not (T-1222)
+            if seats.get("screen:aim", 0) == 2:
+                self._aimed_steps += 1
+                self._aimed_at = self._own_played
 
     def _doubt_way(self, from_route: bool) -> None:
         """A life went on the step just played: where it was a step of the way the AI
@@ -4854,6 +4876,7 @@ class EpisodeRunner:
             self._aimed_steps,
             self._scored,
             self._scored_after_aimed,
+            self._lined_steps,
         )
         self._state = None
         return result

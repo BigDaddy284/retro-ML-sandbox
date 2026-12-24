@@ -80,6 +80,9 @@ ENCODINGS = {"u8": Encoding.U8, "u16le": Encoding.U16LE, "u16be": Encoding.U16BE
 KINDS = {"score": VariableKind.SCORE, "lives": VariableKind.LIVES}
 
 
+Screen = tuple[int, int, int, bytes]  # width, height, channels, pixels
+
+
 class Core(Protocol):
     """A console with a game in it, as little of one as the bench needs."""
 
@@ -90,7 +93,7 @@ class Core(Protocol):
 
     def ram(self) -> bytes: ...
 
-    def screen(self) -> tuple[int, int, int, bytes]: ...  # width, height, channels, pixels
+    def screen(self) -> Screen: ...
 
     def save(self) -> bytes: ...
 
@@ -262,7 +265,9 @@ class CoreAdapter(EmulatorAdapter):
         self._game = game
         self._core: Core | None = None
         self._held: frozenset[str] = frozenset()
-        self._slots: dict[str, tuple[bytes, Any]] = {}
+        self._slots: dict[str, tuple[bytes, Any, Screen]] = {}
+        # The picture of the state last put back, until the console runs a frame (T-1223).
+        self._put_back: Screen | None = None
         self.frames = 0  # of the console's clock, every one it ran
         self.loads = 0
         self.count = TruthCount()
@@ -277,6 +282,7 @@ class CoreAdapter(EmulatorAdapter):
 
     def _do_connect(self, timeout_s: float) -> None:
         self._core = self._make()
+        self._put_back = None
         self.frames = 0
         self.count = TruthCount()
         self.count.look(self._core.truth("score"), self._core.truth("lives"), 0)  # where it is
@@ -301,8 +307,16 @@ class CoreAdapter(EmulatorAdapter):
     def _do_read_memory(self, region: str, offset: int, length: int) -> bytes:
         return self.core.ram()[offset : offset + length]
 
+    def _in_sight(self) -> Screen:
+        """The picture an emulator would show now. A core draws nothing when a state is put
+        back (stable-retro's screen is black until the next frame), where an emulator
+        shows the picture it saved with the state. Without it every try the app plays
+        from a saved moment began on a black screen, and it never got sure which thing
+        on the screen it was (T-1223)."""
+        return self.core.screen() if self._put_back is None else self._put_back
+
     def _do_capture_frame(self) -> Frame:
-        width, height, channels, pixels = self.core.screen()
+        width, height, channels, pixels = self._in_sight()
         return Frame(width, height, channels, pixels, self.frames)
 
     def _do_set_input(self, pressed: frozenset[Button]) -> None:
@@ -312,6 +326,7 @@ class CoreAdapter(EmulatorAdapter):
         core = self.core
         for _ in range(n):
             core.step(self._held)
+        self._put_back = None  # the console has drawn a picture of its own
         self.frames += n
         self.count.look(core.truth("score"), core.truth("lives"), n)
 
@@ -322,12 +337,12 @@ class CoreAdapter(EmulatorAdapter):
         pass  # a core runs as fast as it is stepped
 
     def _do_save_state(self, slot: str) -> None:
-        self._slots[slot] = (self.core.save(), self.count.mark())
+        self._slots[slot] = (self.core.save(), self.count.mark(), self._in_sight())
 
     def _do_load_state(self, slot: str) -> None:
         if slot not in self._slots:
             raise ConfigurationError(f"No save state in slot {slot!r}.")
-        state, mark = self._slots[slot]
+        state, mark, self._put_back = self._slots[slot]
         self.core.load(state)
         self.loads += 1
         before = self.count.played
@@ -428,6 +443,9 @@ class Report:
     # Each go's (frame it ended at, own steps, aimed steps, score rises, rises within
     # KILL_SOON steps after an aimed step) (T-1199).
     aimed: list[tuple[int, int, int, int, int]] = field(default_factory=list)
+    # Each go's (frame it ended at, own steps, those with an enemy on a firing line,
+    # aimed steps) (T-1222).
+    lined: list[tuple[int, int, int, int]] = field(default_factory=list)
 
     @property
     def limit(self) -> int:
@@ -455,6 +473,16 @@ class Report:
                 part[i] += count
         own, aimed, scored, after = zip(*out, strict=True)
         return tuple(zip(own, aimed, scored, after, strict=True))
+
+    def lined_thirds(self) -> tuple[tuple[int, int, int], ...]:
+        """Of each third of the run: own steps, those with an enemy on a firing line and,
+        of them, those aimed along it, summed over its goes (T-1222)."""
+        out = [[0, 0, 0] for _ in range(3)]
+        for frame, *counts in self.lined:
+            part = out[min(2, 3 * frame // max(1, self.limit))]
+            for i, count in enumerate(counts):
+                part[i] += count
+        return tuple((own, lined, aimed) for own, lined, aimed in out)
 
     def _in_thirds(self, goes: Sequence[tuple[int, Played]]) -> tuple[tuple[Played, ...], ...]:
         out: tuple[list[Played], ...] = ([], [], [])
@@ -491,6 +519,10 @@ class Report:
                 {"own_steps": o, "aimed_steps": a, "scored": s, "scored_after_aimed": k}
                 for o, a, s, k in self.aimed_thirds()
             ],
+            "lined_thirds": [
+                {"own_steps": own, "lined_steps": lined, "aimed_steps": aimed}
+                for own, lined, aimed in self.lined_thirds()
+            ],
             "ai": played(self.ai),
             "random": played(self.random),
         }
@@ -520,6 +552,15 @@ class Report:
                 f"  third {number}: {after} of {scored} score rises came within {KILL_SOON} "
                 f"steps after an aimed step ({aimed} aimed steps of {own}), "
                 f"against {chance:.0%} by chance"
+            )
+        lines.append("Aiming at what it could hit:")
+        for number, (own, lined, aimed) in enumerate(self.lined_thirds(), start=1):
+            if not lined:
+                lines.append(f"  third {number}: no enemy on a firing line in the AI's own steps")
+                continue
+            lines.append(
+                f"  third {number}: an enemy on a firing line on {lined} of {own} own steps "
+                f"({lined / own:.0%}), aiming along it on {aimed} of those ({aimed / lined:.0%})"
             )
         if self.ai or self.random:
             lines.append(
@@ -619,6 +660,9 @@ def run(
                                 last.scored,
                                 last.scored_after_aimed,
                             )
+                        )
+                        report.lined.append(  # T-1222
+                            (adapter.frames, last.own_steps, last.lined_steps, last.aimed_steps)
                         )
                     if last is not None and last.handover:
                         report.handover.append(report.goes[-1])  # T-1185
