@@ -826,7 +826,9 @@ is not play" in the log).
 And where the app was started on a title or a menu and found its own way into play,
 it remembers what those screens look like: when a game goes back to one and stays
 there for four seconds, the go ends, even if a cursor moves on it (T-1216, "the
-screen shows what it showed before play began" in the log).
+screen shows what it showed before play began" in the log). A menu that lights
+the whole row its cursor is on is known by its outlines, whatever row is lit
+(T-1221).
 Where the AI's own count of lives ran out a little before such a screen, or
 before a dead one, and has not changed since, the go ends as a game over with
 the last life counted (T-1171, "So that was the last life going" in the log):

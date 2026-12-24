@@ -195,6 +195,9 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1221 | A menu from before play is known again with its cursor on another row. In the fifth check on Boss's PC (24 Dec) Smash T.V.'s MODE SELECT was up 345, 144 and 73 steps before goes ended: its cursor is a light bar on one of four rows, and with the bar on another row the screen was only 0.501 like the one noted (0.6 is needed), so the 60 steps were counted only while the cursor stood on the first row. | 8 | Done | – | see PR (T-1219 to T-1221) |
+| T-1220 | After an asking that shows no shot, the next one waits twice as long. In the fifth check on Boss's PC (24 Dec) six askings in a row of one go, 60 steps apart, found Smash T.V.'s player by the right edge of the screen and saw nothing, and a game gets 60 askings in all. | 8 | Done | – | see PR (T-1219 to T-1221) |
+| T-1219 | An asking that shows no shot at all settles nothing in a game that fires. In the fifth check on Boss's PC (24 Dec) Smash T.V.'s up and right was read 10 times with no shot from either button, and after 10 readings it would never have been asked about again, though the try before had seen that shot twice. | 8 | Done | – | see PR (T-1219 to T-1221) |
 | T-1218 | A shot that flies the way of two directions held together shows that the game uses diagonals. The walking test (T-1193) gave no answer in Smash T.V. in 14 tries of the fourth check on Boss's PC (24 Dec), so the AI never got the diagonal moves, and was never asked about diagonal shots because it did not have them. | 8 | Done | – | see PR (T-1217, T-1218) |
 | T-1217 | A way is asked about until the answer is sure, not three times. In the fourth check on Boss's PC (24 Dec) Smash T.V.'s shot to the left was seen in 1 of 3 askings, so left was never a firing line and would never have been asked about again. | 8 | Done | – | see PR (T-1217, T-1218) |
 | T-1216 | A go ends when the game is back on a menu it was led through into play. In the third check on Boss's PC (23 Dec) Smash T.V. returned to MODE SELECT after its last life, and the goes stayed there for 536 to 990 steps, paid for moving the cursor, until nothing had been gained for long enough. | 8 | Done | – | see PR (T-1216) |
@@ -3264,6 +3267,56 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1221 – A menu from before play is known again with its cursor on another row
+- **Status:** Done
+- **Phase:** 8 (follows the fifth stage 4 check on Boss's PC, 24 Dec).
+- **Why now:** T-1216 knows a screen from before play by the share of what is drawn that has the same colour (`ALIKE`, 0.6), which a small cursor leaves high. Smash T.V.'s menu marks its row by the colour of the row's whole bar. Measured on the pictures saved in the check, with the app's own sum: 1.000 with the cursor on the row it began on, 0.501 on any other. The AI's own presses move it, so in go 1 the count began 285 steps after the menu came, and in go 3 never.
+- **Measured for the choice (the same pictures, every second pixel):** the share of outlines (places where a pixel differs from its neighbour to the right or below) that two pictures have in common is 0.855 for the menu with its cursor moved, at most 0.091 for the menu against 61 pictures of play, 0.078 against the title, and at most 0.136 for the title against play. Two pictures of play 20 steps apart share 0.921 or more. The share of pixels drawn on both, tried too, tells less: 0.874 for the menu moved, but up to 0.472 for the title against play.
+- **Objective:** `training/before_play.py`: a look also shows a noted screen where `OUTLINES` (0.6) or more of the outlines on either are on both, on the same background (that share of the noted background still has its colour). The same things in the same places are the same screen, whatever their colours. A screen is likewise not noted where it shares `LIKE_PLAY` (0.3) of its outlines with the picture where play begins (a level dimmed under a card). The count of T-1216 is as it was.
+- **Scope:** `training/before_play.py`, tests, the documents. **Not in it:** knowing the title or the game's own show of itself that come before the menu (the run was begun on the menu, so they were not noted); keeping the pictures between runs.
+- **Acceptance criteria:**
+  1. A menu whose rows are bars, noted with one lit, is shown by a look with any other lit. A go back on it ends 60 steps after it came, though the cursor moves every few steps; before this it ran on.
+  2. 6 of 10 outlines in common are enough and 5 are not, whatever the colours.
+  3. The same outlines on another background are another screen, as before; with 7 tenths of the background kept they are the same, with half not.
+  4. A picture with the outlines of where play begins, in other colours, is not noted; one with a fifth of them is.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** `src/retro_ai_lab/training/before_play.py`, `tests/unit/training/test_menu_outlines.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** the pictures alone, then the runner on the practice game with the screens stood in for. Deliberate breaks for each criterion.
+- **Results (24 Dec):** 7 new cases pass, and the 21 of T-1216 unchanged. 21 deliberate breaks were tried and each fails at least one test, one of them (the colour share that passes for play, which the new outline rule had come to hide) after a test was added for it. A look costs about 0.26 ms with one picture noted and 2.6 ms with 24, the outlines of each worked out once. Wider tests: see T-1219. **Not shown:** Smash T.V. itself with the new rule, which needs a run on Boss's PC; the sums were tried on the pictures saved there.
+
+### T-1220 – After an asking that shows no shot, the next waits twice as long
+- **Status:** Done
+- **Phase:** 8 (follows T-1219).
+- **Why now:** a go asks every `FIRE_EVERY` (60) steps whatever the last asking said. Where the player stands for a while with no room for its shot (by a wall) or in a crowd its shot does not get through, one asking after another is spent there. With T-1219 such askings no longer close a way, so only the 60 a game gets (`MOST`) end them.
+- **Objective:** in a game that fires, an asking in which no shot was seen (or that could not be read) doubles the steps the go waits before its next asking: 120, 240, 480, up to `FIRE_WAIT_MOST` (960). One that sees a shot puts the wait back to 60, and so does a new go. A game that has shown no shot is asked every 60 steps as before.
+- **Scope:** `training/episode.py`, tests, the documents.
+- **Acceptance criteria:**
+  1. In a game that fires, after an asking that sees nothing the next comes 120 steps on, then 240, 480 and 960, and 960 from there on; one that could not be read counts as seeing nothing.
+  2. An asking that sees a shot is followed by the next 60 steps on.
+  3. A new go asks at its step 60 again.
+  4. A game that has shown no shot is asked every 60 steps, as before.
+  5. Every existing test passes unchanged, and the checks as in T-1219.
+- **Expected changes:** `src/retro_ai_lab/training/episode.py`, `tests/unit/training/test_fire_waits.py` (new), the documents.
+- **Test plan:** the runner on the practice game with the answers stood in for. Deliberate breaks for each criterion.
+- **Results (24 Dec):** 6 new cases pass; each of 8 deliberate breaks fails at least one. Wider tests: see T-1219.
+
+### T-1219 – An asking that shows no shot settles nothing in a game that fires
+- **Status:** Done
+- **Phase:** 8 (follows the fifth stage 4 check on Boss's PC, 24 Dec).
+- **Why now:** T-1217 leaves a way after `SURE` (10) askings that could be read. In Smash T.V. ten askings with up and right held saw nothing at all, from either button: four in go 1, where the other pairs were seen in 3 of 9 askings, and six in a row in go 2 with the player's right side 24 to 36 pixels from the screen's edge. Where no button's shot shows, the game was not seen to fire at all at that moment (no room, something in the way, the player not able to), and that says nothing of which way a shot goes with those directions held.
+- **Known and not known:** where the ten askings were made is measured (the watch's box at each). That the shots were stopped by the wall or by enemies is a guess that fits. The three askings at the start of go 2, with few enemies about, all saw their shot.
+- **Objective:** `FireAnswers` counts, for each way held, the askings in which any shot was seen (`shown`). In a game that fires, a way whose own shot stays unseen is left after `SURE` (10) askings that *showed a shot* (it flew another way), not after 10 that could be read. A way a shot is known to fly, and a game that showed no shot at all, are left after `ENOUGH` (3) readings as before, and `MOST` (60) askings stay the limit. The count is saved with the record. A record saved before this is read with the least its shots allow (the most often one button's shot was seen to go one way with those directions held), so a way given up on askings that showed nothing is asked about again.
+- **Scope:** `training/shooting.py`, tests, the documents.
+- **Acceptance criteria:**
+  1. In a game that fires, a way read 10 times with no shot seen in any of them is still asked about.
+  2. It is left after 10 askings that showed a shot going another way, however many showed nothing in between.
+  3. A way known to be a line is left after 3 readings, and a game with no shot after 3 a way, as before. 60 askings are never passed.
+  4. The new count is written and read back; a record without it is read as described; a bad count is refused.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** `src/retro_ai_lab/training/shooting.py`, `tests/unit/training/test_shown_answers.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the count alone. Deliberate breaks for each criterion.
+- **Results (24 Dec):** 13 new cases pass; each of 15 deliberate breaks fails at least one. Every test outside `tests/ui`, run once over T-1219 to T-1221 together in four parts, none changed: all pass but one speed test of code these tasks do not touch (`test_a_search_takes_at_most_85_hundredths_of_the_old_time`), which failed once while the deliberate breaks and the type checks ran beside it and passes 3 of 3 on its own. CI runs the UI tests. **Not shown:** Smash T.V. itself, which needs a run on Boss's PC.
 
 ### T-1218 – A diagonal shot shows that the game uses diagonals
 - **Status:** Done
