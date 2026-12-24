@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
-from retro_ai_lab.core.types import Button
+from retro_ai_lab.core.types import Button, Frame
 from retro_ai_lab.training.episode import EpisodeResult
 from retro_ai_lab.training.records import EpisodeRecord, Mode
 from retro_ai_lab.understanding import Encoding, VariableKind
@@ -565,3 +565,165 @@ def test_a_run_keeps_each_go_s_aimed_counts(monkeypatch: pytest.MonkeyPatch) -> 
     report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=0)
     assert len(report.goes) >= 10
     assert report.aimed == [(frame, 10, 2, 3, 1) for frame, _ in report.goes]
+
+
+# ------------------------------------------------ aiming at what it could hit (T-1222)
+
+
+def test_the_report_says_how_often_it_aimed_at_what_it_could_hit() -> None:
+    report = Report("stub", 1.0, 4)
+    # (frame it ended at, own steps, those with an enemy on a firing line, aimed steps)
+    report.lined = [
+        (1000, 200, 60, 5),
+        (1100, 200, 20, 15),
+        (2000, 50, 0, 0),
+        (3599, 300, 30, 0),
+        (3700, 100, 10, 4),  # past the limit: the last third
+    ]
+    heading = "Aiming at what it could hit:"
+    text = report.text()
+    assert heading in text
+    after = text.split(heading)[1].splitlines()[1:4]
+    lined = "an enemy on a firing line on"
+    assert after == [
+        # How often it has something to aim at, then how often it is aiming there.
+        f"  third 1: {lined} 80 of 400 own steps (20%), aiming along it on 20 of those (25%)",
+        "  third 2: no enemy on a firing line in the AI's own steps",
+        f"  third 3: {lined} 40 of 400 own steps (10%), aiming along it on 4 of those (10%)",
+    ]
+    d = report.to_dict()
+    assert d["lined_thirds"] == [
+        {"own_steps": 400, "lined_steps": 80, "aimed_steps": 20},
+        {"own_steps": 50, "lined_steps": 0, "aimed_steps": 0},
+        {"own_steps": 400, "lined_steps": 40, "aimed_steps": 4},
+    ]
+
+
+class _MadeUpLines(bench.TrainingService):
+    """As :class:`_MadeUpAims`, every go 10 own steps, 6 of them with an enemy on a
+    firing line and 2 of those aimed along it."""
+
+    def step(self) -> bool:
+        adapter = self._connection.adapter
+        assert isinstance(adapter, CoreAdapter)
+        adapter.advance_frames(40)
+        self._made = getattr(self, "_made", 0) + 1
+        if self._made % 4 == 0:
+            self._episodes += 1
+            result = EpisodeResult(
+                10, 400, 0.0, "max_steps", 10, own_steps=10, lined_steps=6, aimed_steps=2
+            )
+            self._history.append(EpisodeRecord(self._episodes, Mode.INDEPENDENT, result, 0))
+        return True
+
+
+def test_a_run_keeps_each_go_s_lined_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bench, "TrainingService", _MadeUpLines)
+    report = bench.run(StubCore, game="stub", minutes=0.5, seed=1, eval_goes=0)
+    assert len(report.goes) >= 10
+    assert report.lined == [(frame, 10, 6, 2) for frame, _ in report.goes]
+    assert report.aimed == [(frame, 10, 2, 0, 0) for frame, _ in report.goes]  # as before
+
+
+# ------------------------------- the picture of the state that was put back (T-1223)
+
+
+class BlankAfterLoad(StubCore):
+    """As a real core does, it draws nothing when a state is put back: its screen stays
+    black until the next frame."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.blank = False
+
+    def step(self, held: frozenset[str]) -> None:
+        super().step(held)
+        self.blank = False
+
+    def screen(self) -> tuple[int, int, int, bytes]:
+        if self.blank:
+            return WIDTH, HEIGHT, 3, bytes(WIDTH * HEIGHT * 3)
+        return super().screen()
+
+    def load(self, state: bytes) -> None:
+        super().load(state)
+        self.blank = True
+
+
+def _blanking() -> tuple[CoreAdapter, BlankAfterLoad]:
+    core = BlankAfterLoad()
+    adapter = CoreAdapter(core=lambda: core, game="stub")
+    adapter.connect()
+    return adapter, core
+
+
+def _dot(frame: Frame) -> int | None:
+    """Where across the screen the one lit pixel is; None on a black screen."""
+    return next((i // 3 % WIDTH for i, value in enumerate(frame.pixels) if value), None)
+
+
+def test_after_a_load_the_picture_is_the_state_s_own() -> None:
+    adapter, core = _blanking()
+    middle = WIDTH // 2
+    assert _dot(adapter.capture_frame()) == middle  # nothing was put back yet: what the core shows
+    _hold(adapter, "right", 3)
+    adapter.save_state("spot")
+    _hold(adapter, "right", 2)
+    assert _dot(adapter.capture_frame()) == middle + 5
+    for _ in range(2):  # and again after the same slot is put back once more
+        adapter.load_state("spot")
+        assert core.blank and _dot(adapter.capture_frame()) == middle + 3
+        assert adapter.capture_frame().number == adapter.frames
+        assert _dot(adapter.capture_frame()) == middle + 3  # looked at twice, the same
+
+
+def test_the_next_frame_shows_what_the_core_draws() -> None:
+    adapter, _ = _blanking()
+    adapter.save_state("spot")
+    _hold(adapter, "right", 4)
+    adapter.load_state("spot")
+    _hold(adapter, "left", 1)
+    assert _dot(adapter.capture_frame()) == WIDTH // 2 - 1
+    # A step that asks for its picture gives the core's too.
+    adapter.load_state("spot")
+    step = adapter.step(2, pressed=[Button("right", "Right")], screenshot=True)
+    assert step.frame is not None and _dot(step.frame) == WIDTH // 2 + 2
+
+
+def test_each_slot_keeps_its_own_picture() -> None:
+    adapter, core = _blanking()
+    adapter.save_state("first")
+    _hold(adapter, "right", 6)
+    adapter.save_state("second")
+    adapter.load_state("first")
+    assert _dot(adapter.capture_frame()) == WIDTH // 2
+    # Saved before the console ran a frame: what was in sight then, not the black screen.
+    adapter.save_state("copy")
+    adapter.load_state("second")
+    assert _dot(adapter.capture_frame()) == WIDTH // 2 + 6
+    adapter.load_state("copy")
+    assert core.blank and _dot(adapter.capture_frame()) == WIDTH // 2
+    assert adapter.read_memory("ram", 5, 1) == bytes([WIDTH // 2])  # the game is back too
+
+
+def test_a_console_connected_afresh_shows_its_own_picture() -> None:
+    adapter, core = _blanking()
+    adapter.save_state("spot")
+    adapter.load_state("spot")
+    adapter.disconnect()
+    adapter.connect()
+    core.blank, core.x = False, 5  # the console as it now stands
+    assert _dot(adapter.capture_frame()) == 5
+
+
+def test_a_thing_is_seen_where_it_stood_when_its_runs_begin() -> None:
+    """What it is for: the app plays one saved moment with each button held and matches
+    the things of two runs by where they stood on the first picture."""
+    adapter, _ = _blanking()
+    adapter.save_state("spot")
+    starts = []
+    for name in ("left", "right"):
+        adapter.load_state("spot")
+        starts.append(_dot(adapter.capture_frame()))
+        _hold(adapter, name, 5)
+    assert starts == [WIDTH // 2, WIDTH // 2]

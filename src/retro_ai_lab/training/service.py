@@ -1399,8 +1399,11 @@ class TrainingService:
 
         Every entrant plays its best known move for ``goes`` goes from the same
         save state; goal progress is reset before each go so each AI meets the
-        same goal; the game is put back at the end. Nothing here touches the
-        AI being trained or its brain.
+        same goal; the game is put back at the end. Each go looks at the screen
+        as the goes of training do, with eyes of its own that know what the
+        training's have learned (T-1224): a brain plays by what it sees, and
+        without them it played blind. Nothing here touches the AI being
+        trained, its brain or its eyes.
         """
         if goes < 1:
             raise ConfigurationError("goes must be at least 1.")
@@ -1418,6 +1421,8 @@ class TrainingService:
             raise ConfigurationError("Each entrant needs its own name.")
         self._checkpoint(harness)
         results: dict[str, tuple[EpisodeResult, ...]] = {}
+        encoder, eyes = self._encoder, self._eyes()
+        read = encoder.screen
         self._busy = True
         try:
             for name, learner in entrants:
@@ -1437,11 +1442,15 @@ class TrainingService:
                         harness=harness,
                         unstick_after=self._unstick_after,
                     )
+                    watch = eyes.twin() if eyes is not None else None
+                    runner.set_watch(watch)
+                    encoder.set_screen(watch.parts if watch is not None else None)
                     outcomes.append(runner.run_episode())
                 results[name] = tuple(outcomes)
             harness.restore()
             self._restore_spot()
         finally:
+            encoder.set_screen(read)
             self._busy = False
             self._runner = None
         return results
@@ -1961,31 +1970,38 @@ class TrainingService:
         self._announce("not listening")
         return False
 
+    def _eyes(self) -> ScreenWatch | None:
+        """The training's watch, or a new one where it has none for the player as it is
+        known now; None where the AI is not fairly sure which thing on the screen it is,
+        or the console can't show its screen (T-976)."""
+        knowledge = self._discovery.knowledge
+        player = knowledge.player if knowledge is not None else None
+        if player is None or player.confidence < Confidence.MEDIUM or not self._can_see:
+            return None
+        if self._watch is not None and self._watch.player == player:
+            return self._watch
+        watch = ScreenWatch(player)
+        # Its firing lines are what the game answers, as it answers (T-1214).
+        watch.lines = FiringLines(self._shooting)
+        return watch
+
     def _update_watch(self) -> None:
         """Look at the screen during goes once the AI is fairly sure which thing it is (T-976)."""
         runner = self._runner
         if runner is None:
             return
-        knowledge = self._discovery.knowledge
-        player = knowledge.player if knowledge is not None else None
-        if (
-            player is None
-            or player.confidence < Confidence.MEDIUM
-            or not self._can_see
-            or not self._mode.ai_plays
-        ):
+        watch = self._eyes() if self._mode.ai_plays else None
+        if watch is None:
             runner.set_watch(None)
             if self._encoder is not None:
                 self._encoder.set_screen(None)
             return
-        if self._watch is None or self._watch.player != player:
-            self._watch = ScreenWatch(player)
+        if self._watch is not watch:
+            self._watch = watch
             log.info(
                 "The AI will look at the screen every %d steps to learn what things are.",
                 DEFAULT_LOOK_EVERY,
             )
-            # Its firing lines are what the game answers, as it answers (T-1214).
-            self._watch.lines = FiringLines(self._shooting)
         runner.set_watch(self._watch)
         if self._encoder is not None:
             # The brain reads the nearest moving thing and the nearest thing found to
@@ -2472,7 +2488,7 @@ class TrainingService:
         why = self._runner.last_reset if self._runner is not None else ""
         earners = describe_earned(result.earned, most=None)  # the whole breakdown (T-877)
         log.info(
-            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s%s",
+            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s%s%s",
             self._episodes,
             result.ended_by,
             result.steps,
@@ -2484,6 +2500,7 @@ class TrainingService:
             result.describe_losses(),  # survival in the log (T-934)
             result.describe_ways(),  # and what going back came to (T-1009)
             result.describe_pressing(),  # and how often it pressed on (T-1011)
+            result.describe_aim(),  # and how often it aimed at what it could hit (T-1222)
             f": {why}" if result.ended_by in ("reset", "game_over") and why else "",
         )
         if self._agent is not None and self._encoder is not None:

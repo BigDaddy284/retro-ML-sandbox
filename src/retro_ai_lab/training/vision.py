@@ -37,6 +37,7 @@ beyond everything within reach.
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from collections import deque
@@ -471,6 +472,14 @@ class ScreenWatch:
         other._measured = deque(self._measured, maxlen=self._measured.maxlen)
         other._tracker.read_like(self._tracker)  # under a still strip or not (T-1061)
         other._lines = self._lines.copy()  # what it fires is its own
+        return other
+
+    def twin(self) -> ScreenWatch:
+        """A watch that knows all this one has learned and is apart from it (T-1224): for a
+        go that is no lesson, whose looks must change nothing here. Unlike a
+        :meth:`trial` it is no try from a moment of a go: it begins goes of its own."""
+        other = copy.deepcopy(self)
+        other._quiet = True
         return other
 
     def look(
