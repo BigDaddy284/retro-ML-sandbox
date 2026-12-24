@@ -823,6 +823,10 @@ against what they change where its goes start, and at the third time running tha
 it is not half the same, with nothing it sees changing in between, the go ends and
 what it remembers ends a little before that screen (T-1170, "This is a screen that
 is not play" in the log).
+And where the app was started on a title or a menu and found its own way into play,
+it remembers what those screens look like: when a game goes back to one and stays
+there for four seconds, the go ends, even if a cursor moves on it (T-1216, "the
+screen shows what it showed before play began" in the log).
 Where the AI's own count of lives ran out a little before such a screen, or
 before a dead one, and has not changed since, the go ends as a game over with
 the last life counted (T-1171, "So that was the last life going" in the log):

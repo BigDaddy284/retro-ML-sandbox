@@ -64,6 +64,7 @@ from retro_ai_lab.services.observer import MemoryObserved, ObservationService
 from retro_ai_lab.services.rewards import RewardService
 from retro_ai_lab.storage.brains import BrainStore
 from retro_ai_lab.storage.ways import WayStore
+from retro_ai_lab.training.before_play import BeforePlay
 from retro_ai_lab.training.brain import Brain
 from retro_ai_lab.training.curve import (
     DEFAULT_WINDOW,
@@ -386,6 +387,7 @@ class TrainingService:
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
         self._shooting = FireAnswers()  # and about what its buttons fire (T-1213)
+        self._before_play: BeforePlay | None = None  # the screens before play (T-1216)
         # Where the way, played as it is, ends the game: its moves then, and the step
         # (T-1201). Handovers are drawn before it while the way is the same.
         self._way_over: tuple[tuple[int, ...], int] | None = None
@@ -538,6 +540,11 @@ class TrainingService:
     def shooting(self) -> FireAnswers:
         """The game's answers about what its buttons fire, counted (T-1213)."""
         return self._shooting
+
+    @property
+    def before_play(self) -> BeforePlay | None:
+        """The screens the way into play led through, this connection (T-1216)."""
+        return self._before_play
 
     @property
     def encoder(self) -> StateEncoder | None:
@@ -1486,6 +1493,7 @@ class TrainingService:
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._diagonals = Diagonals()
         self._shooting = self._saved_fires(knowledge)
+        self._before_play = None
         self._agent = self._new_agent(space)
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
@@ -1845,6 +1853,7 @@ class TrainingService:
                     self._move_start_past_loss(suspect)
             seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
             self._runner.set_play_seeker(self._look_for_play if seeking else None)
+            self._runner.set_before_play(self._before_play)
             self._say_balance()
             kind = self.next_go_kind
             self._runner.begin(
@@ -2165,6 +2174,7 @@ class TrainingService:
                 )
             return False
         finding, presses = best
+        self._note_before_play(harness, presses[:-1])
         self._connection.call(lambda a: a.load_state(PLAY_SLOT))
         self._checkpoint(harness)
         said = ", then ".join(f"{b.name} and {w} steps" for b, w in presses[:-1])
@@ -2184,6 +2194,26 @@ class TrainingService:
             )
         self._know_itself(finding)
         return True
+
+    def _note_before_play(
+        self, harness: ExperimentHarness, leads: Sequence[tuple[Button, int]] = ()
+    ) -> None:
+        """Before the goes' start is moved to PLAY_SLOT, where play begins: note what
+        the start shows as the game runs on with nothing held, and the screen each of
+        the presses ``leads`` led to (T-1216). The game is left anywhere."""
+        try:
+            harness.restore()
+            shown = [self._press_and_wait(None, 3) for _ in range(IN_SIGHT_LOOKS)]
+            harness.restore()
+            shown += [self._press_and_wait(button, waited) for button, waited in leads]
+            self._connection.call(lambda a: a.load_state(PLAY_SLOT))
+            play = self._press_and_wait(None, 1)
+            screens = self._before_play or BeforePlay()
+            screens.saw([frame for frame in shown if frame is not None], play)
+        except (ConfigurationError, UnsupportedCapabilityError, EmulatorError) as exc:
+            log.info("Could not note what the screens before play look like: %s", exc)
+            return
+        self._before_play = screens if len(screens) else None
 
     def _press_each(
         self,
@@ -2289,6 +2319,7 @@ class TrainingService:
         if found is None or harness is None or not harness.available():
             return
         finding, go, step = found
+        self._note_before_play(harness)
         self._connection.call(lambda a: a.load_state(PLAY_SLOT))
         self._checkpoint(harness)
         self._seek_play = False
