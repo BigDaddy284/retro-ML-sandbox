@@ -66,6 +66,7 @@ EDGE = 2  # pixels round the player's box that are still the player
 MUCH = 1 / 10  # share of the screen that may differ
 TOLD = 2  # askings that saw a shot fly one way before the player is taken to fire so
 ENOUGH = 3  # askings that could be read about each way held
+SURE = 10  # askings read about a way held whose own shot stays unseen, in a game that fires
 MOST = 60  # askings in all
 SPARE = 2  # pixels a side by which a shot may be seen bigger than when it was asked about
 
@@ -83,6 +84,14 @@ WAYS_HELD: tuple[Way, ...] = (
     ("down", "right"),
     ("down", "left"),
 )
+# The direction, 0 to 7, that each of them points.
+POINTS: dict[Way, int] = {
+    way: direction_of(
+        ("right" in way) - ("left" in way),
+        ("down" in way) - ("up" in way),
+    )
+    for way in WAYS_HELD
+}
 
 
 @dataclass(frozen=True)
@@ -324,17 +333,38 @@ class FireAnswers:
         frame it flew; None where none was seen."""
         return self._looks.get((button, direction))
 
+    @property
+    def crosses(self) -> bool:
+        """Whether two directions held together fire a diagonal (T-1218): in ``TOLD``
+        askings a button sent a shot the way of the same pair held. Not a button that
+        sent one that way with one direction held too: such a weapon sprays."""
+        return any(
+            len(way) == 2
+            and direction == POINTS[way]
+            and times >= TOLD
+            and not any(len(w) == 1 and (button, w, direction) in self._shots for w in WAYS_HELD)
+            for (button, way, direction), times in self._shots.items()
+        )
+
+    def _sure(self, way: Way) -> bool:
+        """Whether enough was read with ``way`` held (T-1217): ``ENOUGH`` askings where a
+        shot is known to fly that way, or the game showed none at all; else ``SURE``, as
+        a true way may be seen in one asking of three."""
+        known = POINTS[way] in self.lines or not self.any
+        return self._read[way] >= (ENOUGH if known else SURE)
+
     def next_way(self, space: ActionSpace) -> Way | None:
-        """The way to ask about next: of those the moves can hold, the one read least,
-        then asked least, then the first. None once each was read ``ENOUGH`` times,
-        after ``MOST`` askings, or where the moves hold no button to ask about."""
+        """The way to ask about next: of those the moves can hold, and in a game that
+        fires those they could hold with diagonals too (T-1218), the one read least,
+        then asked least, then the first. None once enough was read of each, after
+        ``MOST`` askings, or where the moves hold no button to ask about."""
         if sum(self._tried.values()) >= MOST or not buttons_that_fire(space):
             return None
-        held = [action.buttons for action in space]
+        held = [action.buttons for action in (space.with_diagonals() if self.any else space)]
         open_ = [
             way
             for way in WAYS_HELD
-            if self._read[way] < ENOUGH and any(set(way) <= buttons for buttons in held)
+            if not self._sure(way) and any(set(way) <= buttons for buttons in held)
         ]
         return min(open_, key=lambda way: (self._read[way], self._tried[way]), default=None)
 
@@ -485,6 +515,7 @@ __all__ = [
     "SPARE",
     "SPEED",
     "STRAY",
+    "SURE",
     "TOLD",
     "WAYS_HELD",
     "FireAnswers",

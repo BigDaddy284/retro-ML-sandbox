@@ -1654,14 +1654,18 @@ class TrainingService:
     def _settle_diagonals(self) -> None:
         """At a go's end: once the game's answers settle whether it uses diagonals, keep
         the finding with what the AI knows of the game; where it does, the AI can now
-        press them (T-1194)."""
+        press them (T-1194). A shot that flies the way of two directions held shows that
+        it does whatever the player's walk said: it may run one way and shoot between
+        two (T-1218)."""
         knowledge = self._discovery.knowledge
-        uses = self._diagonals.uses
+        shots = self._shooting.crosses
+        uses = True if shots else self._diagonals.uses
         if (
             knowledge is None
             or self._agent is None
             or uses is None
-            or knowledge.diagonals is not None
+            or knowledge.diagonals
+            or (knowledge.diagonals is False and not shots)
         ):
             return
         knowledge.diagonals = uses
@@ -1678,8 +1682,10 @@ class TrainingService:
             return
         self._widen(wide)
         log.info(
-            "Holding two directions together moves the player both ways at once, so the AI "
-            "can now press diagonals (%d more moves).",
+            "%s, so the AI can now press diagonals (%d more moves).",
+            "With two directions held together a shot flew both ways at once"
+            if shots
+            else "Holding two directions together moves the player both ways at once",
             len(wide) - len(before),
         )
 
