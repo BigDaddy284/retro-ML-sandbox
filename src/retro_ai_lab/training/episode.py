@@ -48,6 +48,7 @@ from retro_ai_lab.services.rewards import (
     RewardProfileChanged,
     WentBack,
 )
+from retro_ai_lab.training.before_play import BeforePlay
 from retro_ai_lab.training.chance import WALK, last_chance
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.diagonals import Diagonals, crossed
@@ -184,6 +185,10 @@ NOT_PLAY_ASKS = 3
 OVER_ASK_EVERY = 40
 OVER_NOES = 3
 OVER_ASKS_MOST = 8
+# Steps running that every look shows a screen from before play (T-1216), after which
+# the go ends: at 4 frames a step 4 seconds, by which a card that comes and goes in play
+# has gone.
+BACK_FOR = 60
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
@@ -1283,6 +1288,9 @@ class EpisodeRunner:
         # Asked at looks_for_play_at whether the AI is on the screen now (T-1124); True
         # stops the asking for the go. None while nobody asks.
         self._play_seeker: Callable[[], bool] | None = None
+        self._before_play: BeforePlay | None = None  # the screens before play (T-1216)
+        self._back_since: int | None = None  # the step from which every look showed one
+        self._been_off = False  # a look has shown another screen in this go
         self._put_back_said = False  # this go's log has said a fall was the restore (T-1122)
         # Looking ahead when a thing of a kind that has cost a life comes near (T-1052),
         # where the caller asks for it and the go can search: the searches for nothing
@@ -1771,6 +1779,7 @@ class EpisodeRunner:
         self._still_said = False
         self._still_began, self._still_next, self._still_asks = -1, 0, 0
         self._over_since, self._over_asked, self._over_noes = None, 0, 0
+        self._back_since, self._been_off = None, False
         self._played_on_still = 0
         self._still_told = set()
         self._put_back_said = False
@@ -2074,7 +2083,7 @@ class EpisodeRunner:
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
-            if not self._over_asked_again():
+            if not self._over_asked_again() or self._back_before_play():
                 return False
             back = self._times_back
             if not self._look_ahead():
@@ -2752,6 +2761,57 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
+        return True
+
+    @property
+    def before_play(self) -> BeforePlay | None:
+        """The screens met before play, by which a go knows it is back there (T-1216)."""
+        return self._before_play
+
+    def set_before_play(self, screens: BeforePlay | None) -> None:
+        """What the screens before play look like (T-1216); None where it is not known."""
+        if screens is not None and not isinstance(screens, BeforePlay):
+            raise ConfigurationError("before_play must be a BeforePlay (or None).")
+        self._before_play = screens
+
+    def _look_for_a_menu(self, frame: Frame) -> None:
+        """A look at the screen: is it one from before play (T-1216)? Not asked until
+        the go has shown another: where the goes begin on such a screen it says nothing."""
+        shows = self._before_play.shows(frame) if self._before_play is not None else False
+        if shows is None:
+            return  # one colour: between any two screens
+        if not shows:
+            self._been_off, self._back_since = True, None
+        elif self._been_off and self._back_since is None:
+            self._back_since = self._steps
+
+    def _back_before_play(self) -> bool:
+        """End a go whose screen has been one from before play for ``BACK_FOR`` steps
+        (T-1216): True where it has ended. On Boss's PC goes stayed on the menu a game
+        went back to after its last life for up to 990 steps, paid for its cursor."""
+        since = self._back_since
+        if since is None or self._steps - since < BACK_FOR:
+            return False
+        if self._signals.over_after_all("shows a title or a menu from before play"):
+            return False  # the last life is counted: the go ends as this step is settled
+        lead = self._steps - since + LEAD + self._settled_before()
+        cut = False
+        if self._route is not None:
+            had = len(self._route.moves)
+            cut = self._route.dead_end(lead)
+        log.info(
+            "Since step %d the screen shows what it showed before play began, when the AI "
+            "was led from a title or a menu into the game. The game is over, or was left. "
+            "The go ends here, and what the AI remembers of it ends %d steps before that "
+            "screen%s, so that the next go plays on from where the game was still played.",
+            since,
+            lead - (self._steps - since),
+            f" (the way it began with: {len(self._route.moves)} steps of it instead of {had})"
+            if cut and self._route is not None
+            else "",
+        )
+        self._ended_by = "stuck"
+        self._signals.stop()
         return True
 
     def set_play_seeker(self, look: Callable[[], bool] | None) -> None:
@@ -4369,6 +4429,7 @@ class EpisodeRunner:
             self._unseen_lost += lost
             self._unseen_scored += scored
             if self._seen is not None:
+                self._look_for_a_menu(self._seen)
                 # The memory read with this screen goes with it (T-1020): the watch
                 # finds in it the game's own count of where its camera is.
                 read = self._observation.latest
@@ -4791,6 +4852,7 @@ class EpisodeRunner:
 
 
 __all__ = [
+    "BACK_FOR",
     "DEFAULT_FRAMES_PER_STEP",
     "DEFAULT_MAX_STEPS",
     "DEFAULT_SETTLE_FRAMES",
