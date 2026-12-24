@@ -137,6 +137,9 @@ FALL_ON = 45
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
 FIRE_EVERY = 60  # steps between two questions about what the buttons fire (T-1213)
+# The most steps a go waits between two of them: after one that saw no shot, in a game
+# that fires, it waits twice as long as before it (T-1220).
+FIRE_WAIT_MOST = 960
 # The steps of a go at which it looks for the AI on the screen, while the service asks
 # (T-1124): the goes start where nothing moves with the AI's buttons, a title or a
 # menu, and play begins somewhere on from there. Closer together early, where a menu
@@ -1337,6 +1340,7 @@ class EpisodeRunner:
         self._last_scored = 0
         self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
         self._fire_from = HELD_AT  # and about what its buttons fire (T-1213)
+        self._fire_wait = FIRE_EVERY  # steps from one such asking to the next (T-1220)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
         self._paid: dict[str, float] = {}
@@ -1715,6 +1719,7 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
+        self._fire_wait = FIRE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._aimed_at = None
         self._last_scored = 0
@@ -2960,7 +2965,10 @@ class EpisodeRunner:
         count leaves a way to ask about and the watch sees the player at half its size
         or more: what each button of the moves that is no direction sends with that way
         held, from where the game is (:func:`fired`), off the record; the game is put
-        back and the answer counted. Until then it waits, a step at a time.
+        back and the answer counted. Until then it waits, a step at a time. In a game
+        that fires, an asking that saw no shot is followed by the next twice as many
+        steps on as it followed the last, up to ``FIRE_WAIT_MOST``; one that saw a shot,
+        and a new go, put that back to ``FIRE_EVERY`` (T-1220).
         """
         told, watch = self._shooting, self._watch
         if told is None or watch is None or not watch.like_itself:
@@ -2988,7 +2996,13 @@ class EpisodeRunner:
             return False
         before = told.lines
         told.told(way, said)
-        self._fire_from = self._steps + FIRE_EVERY
+        # Where the game fires and no shot showed, the player has no room for one here,
+        # or something is in its way: the next asking waits twice as long (T-1220).
+        if any(said.values()) or not told.any:
+            self._fire_wait = FIRE_EVERY
+        else:
+            self._fire_wait = min(2 * self._fire_wait, FIRE_WAIT_MOST)
+        self._fire_from = self._steps + self._fire_wait
         shots = [
             f"{button} sends a shot {WAYS[s.direction]} ({s.size[0]} by {s.size[1]} pixels, "
             f"{s.speed:.1f} a frame)"
@@ -4859,6 +4873,7 @@ __all__ = [
     "ELSEWHERE",
     "FALL_ON",
     "FIRE_EVERY",
+    "FIRE_WAIT_MOST",
     "HELD_AT",
     "KILL_SOON",
     "LOOKAHEAD_STEPS",

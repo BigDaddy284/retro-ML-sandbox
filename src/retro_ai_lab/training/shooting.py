@@ -276,6 +276,7 @@ class FireAnswers:
     def __init__(self) -> None:
         self._read = dict.fromkeys(WAYS_HELD, 0)  # askings that could be read, by way held
         self._tried = dict.fromkeys(WAYS_HELD, 0)  # askings, by way held
+        self._shown = dict.fromkeys(WAYS_HELD, 0)  # askings that saw a shot, by way held
         # Askings in which a button, with a way held, sent a shot in a direction.
         self._shots: Counter[tuple[str, Way, int]] = Counter()
         # The biggest a button's shot was seen, and its speed when last seen.
@@ -295,6 +296,7 @@ class FireAnswers:
         if not said:
             return
         self._read[way] += 1
+        self._shown[way] += any(said.values())
         for button, shots in said.items():
             for direction in {shot.direction for shot in shots}:
                 self._shots[button, way, direction] += 1
@@ -347,11 +349,14 @@ class FireAnswers:
         )
 
     def _sure(self, way: Way) -> bool:
-        """Whether enough was read with ``way`` held (T-1217): ``ENOUGH`` askings where a
-        shot is known to fly that way, or the game showed none at all; else ``SURE``, as
-        a true way may be seen in one asking of three."""
-        known = POINTS[way] in self.lines or not self.any
-        return self._read[way] >= (ENOUGH if known else SURE)
+        """Whether enough was asked with ``way`` held (T-1217): ``ENOUGH`` askings read
+        where a shot is known to fly that way, or the game showed none at all. Else
+        ``SURE`` askings that showed a shot, going another way: one that showed none
+        (no room for it, something in its way) says nothing of where one would go
+        (T-1219)."""
+        if POINTS[way] in self.lines or not self.any:
+            return self._read[way] >= ENOUGH
+        return self._shown[way] >= SURE
 
     def next_way(self, space: ActionSpace) -> Way | None:
         """The way to ask about next: of those the moves can hold, and in a game that
@@ -371,7 +376,12 @@ class FireAnswers:
     def to_dict(self) -> dict[str, Any]:
         return {
             "ways": [
-                {"held": list(way), "read": self._read[way], "tried": self._tried[way]}
+                {
+                    "held": list(way),
+                    "read": self._read[way],
+                    "tried": self._tried[way],
+                    "shown": self._shown[way],
+                }
                 for way in WAYS_HELD
                 if self._tried[way]
             ],
@@ -391,6 +401,7 @@ class FireAnswers:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> FireAnswers:
         told = cls()
+        unsaid: list[Way] = []  # ways saved before what showed was counted (T-1219)
         try:
             for item in data["ways"]:
                 way = told._way(item["held"])
@@ -398,6 +409,13 @@ class FireAnswers:
                 if way is None or not (_whole(read) and _whole(tried) and 0 <= read <= tried):
                     raise ValueError("a way held")
                 told._read[way], told._tried[way] = read, tried
+                if "shown" not in item:
+                    unsaid.append(way)
+                    continue
+                shown = item["shown"]
+                if not (_whole(shown) and 0 <= shown <= read):
+                    raise ValueError("what showed with a way held")
+                told._shown[way] = shown
             for item in data["shots"]:
                 way, button, times = told._way(item["held"]), item["button"], item["times"]
                 direction, (w, h), speed = item["way"], item["size"], float(item["speed"])
@@ -411,6 +429,10 @@ class FireAnswers:
                     raise ValueError("a shot")
                 told._shots[button, way, direction] = times
                 told._looks[button, direction] = ((w, h), speed)
+            for way in unsaid:
+                # The least its shots allow: the most often one was seen going one way.
+                seen = [times for (_, held, _), times in told._shots.items() if held == way]
+                told._shown[way] = min(max(seen, default=0), told._read[way])
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad record of what the buttons fire: {exc}") from exc
         return told
