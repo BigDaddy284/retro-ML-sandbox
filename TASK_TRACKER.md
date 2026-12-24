@@ -195,6 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1218 | A shot that flies the way of two directions held together shows that the game uses diagonals. The walking test (T-1193) gave no answer in Smash T.V. in 14 tries of the fourth check on Boss's PC (24 Dec), so the AI never got the diagonal moves, and was never asked about diagonal shots because it did not have them. | 8 | Done | – | see PR (T-1217, T-1218) |
+| T-1217 | A way is asked about until the answer is sure, not three times. In the fourth check on Boss's PC (24 Dec) Smash T.V.'s shot to the left was seen in 1 of 3 askings, so left was never a firing line and would never have been asked about again. | 8 | Done | – | see PR (T-1217, T-1218) |
 | T-1216 | A go ends when the game is back on a menu it was led through into play. In the third check on Boss's PC (23 Dec) Smash T.V. returned to MODE SELECT after its last life, and the goes stayed there for 536 to 990 steps, paid for moving the cursor, until nothing had been gained for long enough. | 8 | Done | – | see PR (T-1216) |
 | T-1215 | Only what the game says the buttons fire passes for the player's own shot. The third check on Boss's PC (23 Dec) still followed 57 sorts of thing as shots in Smash T.V. and junk all 8 ways in Bubble Bobble, and what passes for a shot is hidden from what the AI sees and dodges (T-1198). | 8 | Done | – | see PR (T-1212 to T-1215) |
 | T-1214 | The firing lines and the aim come from the game's answers (T-1213) in place of the counting of shots seen flying by, whose rules failed on a long run twice. | 8 | Done | – | see PR (T-1212 to T-1215) |
@@ -3262,6 +3264,38 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1218 – A diagonal shot shows that the game uses diagonals
+- **Status:** Done
+- **Phase:** 8 (follows T-1217).
+- **Why now:** whether two directions together move the player both ways is read off its walk (T-1193), and in Smash T.V. that could not be read once in 14 tries. The question of what the buttons fire is put about two directions only where the moves hold them (T-1213). So neither could start the other.
+- **Objective:** once a shot of any kind was seen, a go asks about the pairs its moves *would* hold with diagonals too. Where one button's shot flew the way of the same pair held in `TOLD` (2) askings, and that button never sent one that way with a single direction held (a weapon that sprays does), the game uses diagonals (`FireAnswers.crosses`): at the go's end the finding is kept and the moves are widened as in T-1194. This holds against a "no" from the walk too: a player may run right and shoot up and right.
+- **Scope:** `training/shooting.py`, `training/service.py`, tests, the documents. **Not in it:** taking a "yes" back.
+- **Acceptance criteria:**
+  1. In a game that fires, with moves that hold no diagonal, the four pairs are asked about; one with no left and right, or no up and down, is not. In a game that showed no shot they are not.
+  2. A diagonal shot seen twice with the same pair held widens the moves at the go's end, keeps what was learned, saves the finding and says so once.
+  3. Seen once, or once each with two pairs, or by two buttons once each, or with one direction held too, it does not.
+  4. It settles a game whose walk gave no answer, and one whose walk said no. A walk's answers settle as before.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the two files, `tests/unit/training/test_sure_answers.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the count alone, then the service at a go's end. Deliberate breaks for each criterion.
+- **Results (24 Dec):** 24 new cases pass, for both tasks. 23 deliberate breaks were tried: 22 fail at least one test, one of them after a test was added for it. The other, leaving out the check that two directions were held, changes nothing: a shot one direction alone sends is ruled out by the next check. The tests round the change pass, none changed, and CI runs the whole suite. **Not shown:** Smash T.V. itself, which needs a run on Boss's PC. Asking more costs time there: at most 60 askings in a game's life, 3 to 9 seconds each.
+
+### T-1217 – A way is asked about until the answer is sure
+- **Status:** Done
+- **Phase:** 8 (follows the fourth stage 4 check on Boss's PC, 24 Dec).
+- **Why now:** `next_way` drops a way once it was read `ENOUGH` (3) times whatever was said. A shot is missed in many askings (the player at the wall, an enemy in the way, a shot out already), so a true way may be seen once in three.
+- **Objective:** in a game that showed any shot, a way held is asked about until a shot is known to fly that way (it is one of `lines`) and it was read `ENOUGH` times, or until it was read `SURE` (10) times. A way seen in one asking of three is then found 9 times in 10. A game that showed no shot is left after `ENOUGH`, and `MOST` (60) askings stay the limit.
+- **Scope:** `training/shooting.py`, tests, the documents.
+- **Acceptance criteria:**
+  1. A way seen once in three readings is asked about again, and is left once seen twice.
+  2. A way that never shows its own shot is left after 10 readings; one that does, after 3.
+  3. A game with no shot at all is asked 3 times a way, as before. 60 askings are never passed.
+  4. A record saved before this goes on from where it stood.
+  5. Every existing test passes unchanged, and the checks as in T-1218.
+- **Expected changes:** `src/retro_ai_lab/training/shooting.py`, `tests/unit/training/test_sure_answers.py` (new), the documents.
+- **Test plan:** the count alone. Deliberate breaks for each criterion.
+- **Results (24 Dec):** see T-1218, tested together.
 
 ### T-1216 – A go ends when the game is back on a menu from before play
 - **Status:** Done
