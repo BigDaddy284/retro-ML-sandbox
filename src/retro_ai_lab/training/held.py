@@ -15,6 +15,11 @@ not, the moment tells nothing (``NOTHING``: in the air, in a pause, or a button
 with no use). Every play starts with a step with nothing pressed, so the press is
 a fresh one whatever was held when the save was made.
 
+A console's memory can keep how long a button was held with nothing in the game to
+show for it: on Airstriker a stray byte or two passed for "holding fire does more".
+So where the memory says more and the screen can be seen, the two are played again
+with pictures, and holding does more only where they differ (T-1227).
+
 :class:`Holding` counts the answers for each button: one press doing all of it at
 least ``TAPS`` times, with holding doing more once at most, is a button the game
 wants pressed again and again (T-1110's ``ActionSpace.tap``). Holding doing more
@@ -67,6 +72,7 @@ def held(
     seconds: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     unpressed: dict[tuple[object, ...], list[tuple[bytes, ...]]] | None = None,
+    seen: bool = False,
 ) -> Held | None:
     """Ask the game, from the save in ``slot``, whether holding ``button`` does more
     than pressing it once (see the module). ``reads`` are what the app reads of the
@@ -81,6 +87,9 @@ def held(
     depend on the button, are kept in ``unpressed`` where the caller hands one in:
     the next button asked about from the same save, with the same reads, plays them
     no more. The answers are the same.
+
+    ``seen`` says the emulator can show its screen: a difference in memory then counts
+    only where the pictures differ too (T-1227), for two plays more where there is one.
     """
     if not slot or not isinstance(slot, str):
         raise ConfigurationError("The question needs the name of the save to start from.")
@@ -120,6 +129,22 @@ def held(
                 seen.append(tuple(result.reads))
         return seen
 
+    def pictures(presses: Sequence[tuple[Button, ...]], look_from: int) -> list[bytes]:
+        """The screen after each step from ``look_from`` on (counted from 1)."""
+        connection.call(lambda a: a.load_state(slot))
+        shown = []
+        for i, pressed in enumerate(presses, 1):
+
+            def step(
+                a: EmulatorAdapter, p: tuple[Button, ...] = pressed, look: bool = i >= look_from
+            ) -> StepResult:
+                return a.step(frames_per_step, pressed=p, screenshot=look)
+
+            frame = connection.call(step).frame
+            if frame is not None:
+                shown.append(frame.pixels)
+        return shown
+
     did = False
     try:
         for way in ways:
@@ -135,7 +160,9 @@ def held(
             # two steps after the longer press let go (step hold + 3), and what no
             # press at all is compared with.
             pressed_once = play(once, 4)
-            if play(longer, hold + 3) != pressed_once[hold - 1 :]:
+            if play(longer, hold + 3) != pressed_once[hold - 1 :] and not (
+                seen and pictures(longer, hold + 3) == pictures(once, hold + 3)
+            ):
                 return Held.MATTERS
             if not did:
                 key = (slot, way, steps, frames_per_step, wanted)

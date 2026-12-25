@@ -2894,6 +2894,7 @@ class EpisodeRunner:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
             with fast, app_work.timed("step: search"):
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                seen = self._connection.call(lambda a: a.capabilities()).screen_capture
                 for button in asked:
                     answer = held(
                         self._connection,
@@ -2904,6 +2905,7 @@ class EpisodeRunner:
                         reads=self._observation.snapshot_reads(),
                         seconds=self._way_seconds,
                         unpressed=unpressed,
+                        seen=seen,  # what holds more must show (T-1227)
                         **self._clocked,
                     )
                     if answer is None:

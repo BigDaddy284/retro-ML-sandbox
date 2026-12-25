@@ -665,7 +665,9 @@ for a few steps and, again, presses it once, standing still and walking each
 way, and compares what the game went through once both had let go. One press
 doing all that holding did, three times, makes that a button the AI presses
 again and again: down on one step, up on the next, for as long as it holds it.
-Holding doing more twice (a higher jump) keeps it held. A moment where one
+Holding doing more twice (a higher jump) keeps it held. Holding only does more
+where it shows on the screen, if the emulator can show it: a game's memory can
+note how long a button was held and do nothing with it. A moment where one
 press does nothing at all (in the air, a pause) is not counted. The log says
 what the game answered ("a, holding does more; b, one press does it all") and
 when a button starts being pressed again and again. It needs save states and

@@ -891,6 +891,8 @@ class DiscoveryService:
         """A go starts: remember how often every byte had changed so far (T-870)."""
         with self._lock:
             tracker = self._observation.tracker
+            if self._detector is not None:
+                self._detector.begin_go()
             self._aftermath.begin()  # nothing is matched across the game being put back
             # Only the bytes that moved (T-1093): one that has not has changed 0 times,
             # which is what credit_played takes for a byte it is not given.

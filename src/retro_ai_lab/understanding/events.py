@@ -277,8 +277,11 @@ class EventDetector:
         self._rose_last: dict[_Place, int] = {}
         # How often each score fell in play, by place (T-1157): a real score does not
         # fall but at a new game; a count of things, a timer or an animation byte
-        # taken for one falls again and again. Not across a put-back or a new go.
+        # taken for one falls again and again. Not across a put-back or a new go; nor
+        # the first time in a go that it falls to where it starts: a press after the
+        # last life begins a new game while the go is still on (T-1228).
         self._falls: dict[_Place, int] = {}
+        self._began_anew: set[_Place] = set()  # the scores that did so in this go
         # How often each score rose by a sum that is no multiple of ``ROUND``, by
         # place (T-1159): points come in round sums; a timer or a count of things
         # taken for a score rises by ones, twos and fives. Kept as the rises are.
@@ -317,7 +320,7 @@ class EventDetector:
 
     def falls(self, variable_id: str) -> int:
         """How often the score at this value's place fell in play while it was watched
-        as a score (T-1157)."""
+        as a score (T-1157), a new game begun in the go left out (T-1228)."""
         if variable_id not in self._knowledge:
             return 0
         return self._falls.get(_place(self._knowledge.get(variable_id)), 0)
@@ -339,7 +342,12 @@ class EventDetector:
         """Report every move of these values as UP or DOWN, whatever their kind (T-860)."""
         self._asked = frozenset(str(i) for i in var_ids)
 
+    def begin_go(self) -> None:
+        """A go starts: a new game begun in it is no fall of the score, once (T-1228)."""
+        self._began_anew.clear()
+
     def reset(self) -> None:
+        self.begin_go()
         self._watches.clear()
         self._rose_last = {}
         self._observed = 0
@@ -450,7 +458,12 @@ class EventDetector:
                     self._odd_rises[place] = self._odd_rises.get(place, 0) + 1
             elif var.kind is VariableKind.SCORE and value < watch.last:
                 place = _place(var)
-                self._falls[place] = self._falls.get(place, 0) + 1
+                if put_back:
+                    pass  # the app's doing (T-1228)
+                elif place not in self._began_anew and self._at_a_start(watch, value):
+                    self._began_anew.add(place)  # a new game, begun in the go (T-1228)
+                else:
+                    self._falls[place] = self._falls.get(place, 0) + 1
             if value != watch.last:
                 stirred.append(watch)
                 if not watch.moved:
@@ -540,7 +553,7 @@ class EventDetector:
         _carry(self._rises, old, new)
         for count in (self._low, self._high, self._falls, self._odd_rises):
             _carry(count, old, new)
-        for places in (self._said, self._counts_down):
+        for places in (self._said, self._counts_down, self._began_anew):
             if old in places:
                 places.discard(old)
                 places.add(new)
