@@ -11,6 +11,10 @@ so holding fire fires once. The space can be told which (T-1110); a move that
 holds one of them then presses it on a step after one that did not and lets it
 go on the next. Which buttons is the game's to say, not the menu's: no move is
 added or taken away, and a brain saved with the space still fits it.
+
+Other buttons do nothing in a game, and every move that holds one is a copy of the
+move without it. The space can be told which (T-1230): those moves stay in the menu,
+but only the others (``live``) are picked, and each stands for the one it copies.
 """
 
 from __future__ import annotations
@@ -68,6 +72,9 @@ class ActionSpace:
         self._near: dict[int, tuple[int, ...]] = {}  # the moves one button away, as asked
         self._buttons = frozenset(b for a in items for b in a.buttons)
         self._tapped: frozenset[str] = frozenset()  # pressed again and again (T-1110)
+        self._idle: frozenset[str] = frozenset()  # that do nothing in this game (T-1230)
+        self._live = tuple(range(len(items)))  # the moves that differ
+        self._stands = self._live  # for each move, the one it comes to
 
     @classmethod
     def from_buttons(
@@ -104,8 +111,8 @@ class ActionSpace:
         """These moves, then the diagonals (T-1194): each up-or-down direction the moves
         hold with each left-or-right one (up before down, left before right), alone and
         then with each other button the moves hold on its own, in the moves' order.
-        The old moves keep their numbers; the tapped buttons are kept. Where there is
-        nothing to add, this space itself."""
+        The old moves keep their numbers; the tapped and the idle buttons are kept.
+        Where there is nothing to add, this space itself."""
         alone = [next(iter(a.buttons)) for a in self._actions if len(a.buttons) == 1]
         ups = [d for d in VERTICAL if d in alone]
         acrosses = [d for d in HORIZONTAL if d in alone]
@@ -117,6 +124,7 @@ class ActionSpace:
             return self
         wider = ActionSpace([a.buttons for a in self._actions] + new)
         wider._tapped = self._tapped
+        wider.rest(self._idle)
         return wider
 
     # ------------------------------------------------------------ container
@@ -153,6 +161,9 @@ class ActionSpace:
         It is not part of what makes two spaces the same, and is not written down:
         it is the game's, found out afresh.
         """
+        self._tapped = self._named(buttons)
+
+    def _named(self, buttons: Iterable[str]) -> frozenset[str]:
         if isinstance(buttons, str):
             raise ConfigurationError("Name the buttons one by one, not as one string.")
         told = frozenset(buttons)
@@ -161,7 +172,7 @@ class ActionSpace:
         unknown = sorted(told - self._buttons)
         if unknown:
             raise ConfigurationError(f"No move holds {unknown}.")
-        self._tapped = told
+        return told
 
     def pressed(self, index: int, before: Iterable[str] = ()) -> frozenset[str]:
         """What move ``index`` holds on a step after one that held ``before``.
@@ -187,6 +198,38 @@ class ActionSpace:
             out.append(before)
         return out
 
+    # ------------------------------------------------- that do nothing
+
+    @property
+    def idle(self) -> frozenset[str]:
+        """The buttons that do nothing in this game (T-1230)."""
+        return self._idle
+
+    def rest(self, buttons: Iterable[str]) -> None:
+        """From now on leave out the moves that hold these buttons, which do nothing.
+
+        Replaces what was told before; a direction and buttons the moves never hold
+        are refused. Like :meth:`tap` it is the game's: it is not part of what makes
+        two spaces the same, and is not written down. A move whose buttons without
+        the idle ones are no move of this space is a move like any other.
+        """
+        told = self._named(buttons)
+        if told.intersection(DIRECTIONS):
+            raise ConfigurationError("A direction is never idle.")
+        self._idle = told
+        self._stands = tuple(self._by_buttons.get(a.buttons - told, a).index for a in self._actions)
+        self._live = tuple(i for i, stands in enumerate(self._stands) if i == stands)
+        self._near.clear()
+
+    @property
+    def live(self) -> tuple[int, ...]:
+        """The moves that differ from each other, as far as the idle buttons go."""
+        return self._live
+
+    def stands_for(self, index: int) -> int:
+        """The live move that move ``index`` comes to, its idle buttons left out."""
+        return self._stands[self[index].index]
+
     def index_of(self, buttons: Iterable[str]) -> int:
         key = frozenset(buttons)
         try:
@@ -207,7 +250,7 @@ class ActionSpace:
         return best
 
     def sample(self, rng: Random) -> int:
-        return rng.randrange(len(self._actions))
+        return self._live[rng.randrange(len(self._live))]
 
     def near(self, index: int) -> tuple[int, ...]:
         """The moves one button away from this one that keep a button it holds.
@@ -215,15 +258,15 @@ class ActionSpace:
         One button more, or one of two let go. Letting go of everything is
         stopping, not a small change, and from holding nothing every button is
         one away, so neither counts: controls with no combinations have no
-        near moves at all.
+        near moves at all. Moves with an idle button are left out (T-1230).
         """
         buttons = self[index].buttons
         found = self._near.get(index)
         if found is None:
             found = self._near[index] = tuple(
-                a.index
-                for a in self._actions
-                if len(a.buttons ^ buttons) == 1 and a.buttons & buttons
+                i
+                for i in self._live
+                if len(self[i].buttons ^ buttons) == 1 and self[i].buttons & buttons
             )
         return found
 
@@ -237,7 +280,7 @@ class ActionSpace:
         every combination hardly ever keeps the run-up. Where no move is near
         it is the plain pick, with the same single draw.
         """
-        near = self.near(index)
+        near = self.near(self.stands_for(index))
         if near and rng.random() < NEAR_SHARE:
             return rng.choice(near)
         return self.sample(rng)

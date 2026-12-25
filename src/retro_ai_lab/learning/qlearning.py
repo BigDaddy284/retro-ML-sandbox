@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from random import Random
 from typing import Any, ClassVar
@@ -177,11 +177,12 @@ class QTable:
     def value(self, state: State, action: int) -> float:
         return self.values(state)[action]
 
-    def best(self, state: State, rng: Random | None = None) -> int:
-        values = self.values(state)
-        top = max(values)
-        ties = [i for i, v in enumerate(values) if v == top]
-        return ties[0] if rng is None or len(ties) == 1 else rng.choice(ties)
+    def best(
+        self, state: State, rng: Random | None = None, among: Sequence[int] | None = None
+    ) -> int:
+        """The move worth most here, of ``among`` where it is given; the first of
+        equals, or any of them where there is an ``rng``."""
+        return best_of(self.values(state), among, rng)
 
     def widen(self, actions: int) -> None:
         """Room for more moves, after the ones it has (T-1194): each new one starts at
@@ -208,6 +209,17 @@ class QTable:
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad Q-table: {exc}") from exc
         return table
+
+
+def best_of(
+    values: Sequence[float], among: Sequence[int] | None = None, rng: Random | None = None
+) -> int:
+    """The move whose value is highest, of ``among`` where it is given (T-1230): the first
+    of equals, or any of them where there is an ``rng``."""
+    moves = range(len(values)) if among is None else among
+    top = max(values[i] for i in moves)
+    ties = [i for i in moves if values[i] == top]
+    return ties[0] if rng is None or len(ties) == 1 else rng.choice(ties)
 
 
 @register_learner
@@ -287,7 +299,7 @@ class QLearningAgent:
         return self._last_decision
 
     def choose(self, state: State) -> int:
-        own = self._table.best(state)  # what it would do; a try is made around it (T-998)
+        own = self.greedy(state)  # what it would do; a try is made around it (T-998)
         tried = self._runs.next(  # T-983
             self._rng, self._epsilon, lambda rng: self._space.sample_near(rng, own)
         )
@@ -295,20 +307,20 @@ class QLearningAgent:
             action = tried
             explored = True
         else:
-            action = self._table.best(state, self._rng)
+            action = self._table.best(state, self._rng, self._space.live)
             explored = False
         self._last_decision = Decision(action, explored, self._table.value(state, action))
         return action
 
     def greedy(self, state: State) -> int:
-        return self._table.best(state)
+        return self._table.best(state, among=self._space.live)
 
     def values(self, state: State) -> tuple[float, ...]:
         """The table's score for every action in a situation (zeros when unseen)."""
         return self._table.values(state)
 
     def policy(self) -> dict[str, int]:
-        return {key: self._table.best(State.from_key(key)) for key in self._table.known_states()}
+        return {key: self.greedy(State.from_key(key)) for key in self._table.known_states()}
 
     # ------------------------------------------------------------ learning
 
@@ -327,12 +339,13 @@ class QLearningAgent:
         ``reward`` is the return over ``steps`` steps and ``next_state`` the situation
         after them (T-963), so the future is discounted by gamma to that power.
         """
-        self._space[action]  # validates the index
+        action = self._space.stands_for(action)  # validates the index; idle buttons out
         if not math.isfinite(reward):
             raise ConfigurationError("reward must be a finite number.")
         _check_steps(steps)
         row = self._table.row(state)
-        future = 0.0 if done else max(self._table.values(next_state))
+        ahead = self._table.values(next_state)
+        future = 0.0 if done else max(ahead[i] for i in self._space.live)
         target = reward + self._settings.gamma**steps * future
         row[action] += self._settings.alpha * (target - row[action])
         self._updates += 1

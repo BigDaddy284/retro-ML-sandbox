@@ -1427,6 +1427,10 @@ class TrainingService:
         try:
             for name, learner in entrants:
                 player = GreedyPlayer(learner)
+                if self._holding is not None:
+                    # Its moves may be its own, and what to tap is the game's (T-1229).
+                    known = {b for move in player.space for b in move.buttons}
+                    player.space.tap(self._holding.tapped & known)
                 outcomes = []
                 for _ in range(goes):
                     if self._goals is not None and self._goals.enabled:
