@@ -673,6 +673,18 @@ what the game answered ("a, holding does more; b, one press does it all") and
 when a button starts being pressed again and again. It needs save states and
 going back, and each button is asked about eight times at most.
 
+A pad often has buttons that a game doesn't use, and with each of them in the
+AI's moves, alone and with every direction, most of its practice goes on moves
+that are the same. So the AI finds out which do nothing: at a few moments of a
+go (after 60 steps, 120, 240 and so on) it goes back to the same moment with
+each button pressed and not pressed, and compares the pictures. A button that
+shows nothing at six different moments is left out of its moves and of the ways
+it tries from a saved moment. It goes on asking about those once a go, and one
+that does something after all (a weapon found, a new move) is back for good.
+The log says which are left out. It needs save states, going back and an
+emulator that can show its screen, and it is found out again each time a game
+is connected.
+
 A brain that has lost lives at a spot can turn timid: it stops short and
 waits, loses nothing, and so never finds the way past. Where the AI can go
 back, it does not let that stand. When a go has been paid nothing for 24
