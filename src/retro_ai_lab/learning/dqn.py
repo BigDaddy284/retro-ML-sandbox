@@ -21,7 +21,7 @@ import numpy as np
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.learning.exploring import ResultsWatch, Runs
-from retro_ai_lab.learning.features import DEFAULT_WIDTH, FeatureMap
+from retro_ai_lab.learning.features import DEFAULT_WIDTH, LINES, FeatureMap
 from retro_ai_lab.learning.learner import Decision, Learner, register_learner
 from retro_ai_lab.learning.network import DEFAULT_LEARNING_RATE, Network
 from retro_ai_lab.learning.qlearning import (
@@ -131,6 +131,10 @@ class DQNLearner:
         self._features = FeatureMap(c.width)
         sizes = (self._features.size, *c.hidden, len(self._space))
         self._net = Network(sizes, seed=self._rng.getrandbits(32), learning_rate=c.learning_rate)
+        # Added to a network made without them, so that a game with no firing line is
+        # learned exactly as it was before they were there (T-1235).
+        self._features.add_lines(LINES)
+        self._net.add_inputs(LINES)
         self._target = self._net.copy()
         self._replay = ReplayBuffer(c.replay_capacity, seed=self._rng.getrandbits(32))
         self._seen: dict[str, State] = {}
@@ -423,12 +427,19 @@ class DQNLearner:
             agent._episodes = int(data.get("episodes", 0))
             agent._results.load(data.get("results"))
             agent._runs.load(data.get("run"), actions=len(saved))
-            if "features" in data:
-                agent._features = FeatureMap.from_dict(data["features"])
+            agent._features = (
+                FeatureMap.from_dict(data["features"])
+                if "features" in data
+                else FeatureMap(agent._config.width)
+            )
             agent._net = Network.from_dict(data["network"])
             agent._target = (
                 Network.from_dict(data["target"]) if "target" in data else agent._net.copy()
             )
+            if not agent._features.lines:  # saved before T-1235
+                agent._features.add_lines(LINES)
+                agent._net.add_inputs(LINES)
+                agent._target.add_inputs(LINES)
             expected = (agent._features.size, *agent._config.hidden, len(saved))
             if agent._net.sizes != expected or agent._target.sizes != expected:
                 raise ConfigurationError("The network does not match the controls and features.")

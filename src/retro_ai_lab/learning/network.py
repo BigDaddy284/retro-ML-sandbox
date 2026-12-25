@@ -173,6 +173,18 @@ class Network:
         for mine, theirs in zip(self.parameters, other.parameters, strict=True):
             mine[...] = theirs
 
+    def add_inputs(self, more: int) -> None:
+        """``more`` inputs after the ones there are (T-1235). They weigh nothing until
+        something is learned with them, so every answer stays what it was, and the
+        optimiser carries on."""
+        if isinstance(more, bool) or not isinstance(more, int) or more < 1:
+            raise ConfigurationError("The inputs to add must be a whole number of at least 1.")
+        self._sizes = (self._sizes[0] + more, *self._sizes[1:])
+        none = np.zeros((more, self._sizes[1]))
+        self._weights[0] = np.vstack((self._weights[0], none))
+        self._m[0] = np.vstack((self._m[0], none))
+        self._v[0] = np.vstack((self._v[0], none))
+
     # ------------------------------------------------------------ persistence
 
     def to_dict(self) -> dict[str, Any]:
