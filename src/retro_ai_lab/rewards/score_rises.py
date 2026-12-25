@@ -13,6 +13,9 @@ game was connected, where the AI's best score guess rises in separate jumps
 the best the go has reached. Like the ground row, it is added once, unless a
 person removed it, and is theirs to change. Ground walked on a screen that never
 scrolls does not hold it back (T-1144): there the one screen is the whole game.
+Nor does any ground where the AI's buttons are known to fire shots (T-1226): what is
+shot is what the game pays for, and a shooter's background scrolls by itself, which
+reads as new ground go after go.
 """
 
 from __future__ import annotations
@@ -41,6 +44,11 @@ SCORE_RISES_NOTE = (
     "ground to cover in this game, so the score is how it can tell it is doing well."
 )
 
+SCORE_FIRES_NOTE = (
+    "Each time the score goes up, past the best this go. Added because the AI's buttons "
+    "fire shots in this game, so the score is how it can tell that a shot was a good one."
+)
+
 
 def in_jumps(rises: int, in_a_row: int) -> bool:
     """Does a score that rose ``rises`` times, ``in_a_row`` of them straight after a
@@ -67,7 +75,7 @@ def round_sums(rises: int, odd: int) -> bool:
     return odd * ODD_ONE_IN <= rises
 
 
-def score_rises_behaviour(score: Variable, name: str) -> Behaviour:
+def score_rises_behaviour(score: Variable, name: str, note: str = SCORE_RISES_NOTE) -> Behaviour:
     return Behaviour(
         SCORE_RISES_ID,
         f"{name} goes up",
@@ -75,19 +83,21 @@ def score_rises_behaviour(score: Variable, name: str) -> Behaviour:
         Trigger(EventKind.UP, score.id),
         suggested=SCORE_RISES_POINTS,
         value=SCORE_RISES_POINTS,
-        notes=SCORE_RISES_NOTE,
+        notes=note,
     )
 
 
-def ensure_score_rises_row(profile: RewardProfile, score: Variable, name: str) -> bool:
+def ensure_score_rises_row(
+    profile: RewardProfile, score: Variable, name: str, note: str = SCORE_RISES_NOTE
+) -> bool:
     """Add the row for ``score``, or point the row at it where the AI's best score
-    guess has changed, keeping its points and its switch. Nothing where a person
+    guess has changed, keeping its points, its switch and its note. Nothing where a person
     removed it (``profile.dismissed``). Says whether the profile changed."""
     if SCORE_RISES_ID in profile.dismissed:
         return False
     had = profile.find(SCORE_RISES_ID)
     if had is None:
-        profile.add(score_rises_behaviour(score, name))
+        profile.add(score_rises_behaviour(score, name, note))
         profile.reset_to_suggested(SCORE_RISES_ID)  # the profile's personality weighs it
         return True
     if had.trigger.variable_id == score.id:
@@ -108,6 +118,7 @@ __all__ = [
     "ODD_ONE_IN",
     "RISES_IN_A_ROW",
     "RISES_SEEN",
+    "SCORE_FIRES_NOTE",
     "SCORE_RISES_ID",
     "SCORE_RISES_NOTE",
     "SCORE_RISES_POINTS",

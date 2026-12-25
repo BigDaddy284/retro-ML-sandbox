@@ -23,7 +23,9 @@ from retro_ai_lab.rewards.model import Behaviour, RewardProfile
 from retro_ai_lab.rewards.own import is_own, own_behaviour, own_id
 from retro_ai_lab.rewards.personalities import Personality, apply_personality
 from retro_ai_lab.rewards.score_rises import (
+    SCORE_FIRES_NOTE,
     SCORE_RISES_ID,
+    SCORE_RISES_NOTE,
     ensure_score_rises_row,
     in_jumps,
     round_sums,
@@ -107,11 +109,14 @@ class GoStarted:
     ``still`` says the screen has not been seen to scroll for a good while as the go
     starts (T-1152, ``Ground.still``): there is no new ground to be got to by going
     anywhere, whatever scrolled before.
+
+    ``fires`` says the game has shown that the AI's buttons fire shots (T-1226).
     """
 
     frame: int
     in_play: bool = True
     still: bool = False
+    fires: bool = False
 
 
 # Events that pay only past the go's best so far (T-878): a step back and forward
@@ -181,6 +186,7 @@ class RewardService:
         # played on one screen the score is the game's own measure of doing well.
         self._goes = 0
         self._in_play = False  # the go now started in play (T-1148)
+        self._fires = False  # the last go began with buttons known to fire (T-1226)
         self._ground = False
         self._best: dict[str, int] = {}  # per go: the best each progress/score reached
         self._happened: set[tuple[EventKind, str | None]] = set()  # per go: switches paid
@@ -498,6 +504,7 @@ class RewardService:
         # cannot get past (a menu's counter) is no measure of playing well.
         self._goes += int(event.in_play)
         self._in_play = event.in_play
+        self._fires = event.fires
         # Where the screen has stood still for a good while, the ground covered on it
         # once is no ground to be had now (T-1152): a game of one screen that slid in
         # a new round while the player could not be steered, or a scroller's room
@@ -605,8 +612,9 @@ class RewardService:
     def _may_add_score_row(self) -> bool:
         """In a go begun in play, after a whole go begun in play, with no ground covered
         on a screen that scrolls (T-1089, T-1144, T-1145) since the screen last stood
-        still at a go's start (T-1152)."""
-        return self._in_play and self._goes >= 2 and not self._ground
+        still at a go's start (T-1152); or, ground or not, where the AI's buttons fire
+        shots (T-1226): there the score says which of them were any good."""
+        return self._in_play and self._goes >= 2 and (self._fires or not self._ground)
 
     def _paid_as_score(self, score: Variable) -> bool:
         """May the score row pay this guess (T-1157)? One a person confirmed, always;
@@ -651,14 +659,22 @@ class RewardService:
                 return
             rises, in_a_row = self._discovery.score_rises(score.id)
             logger.info(
-                "%s rose %d times, %d of them straight after another, and no new ground "
-                "was found in a whole go: from now on each rise of it pays.",
+                "%s rose %d times, %d of them straight after another, and %s: from now on "
+                "each rise of it pays.",
                 score.display_name,
                 rises,
                 in_a_row,
+                "the AI's buttons fire shots"
+                if self._ground
+                else "no new ground was found in a whole go",
             )
         had = profile.find(SCORE_RISES_ID)
-        if not ensure_score_rises_row(profile, score, plain_names((score,))[score.id]):
+        if not ensure_score_rises_row(
+            profile,
+            score,
+            plain_names((score,))[score.id],
+            SCORE_FIRES_NOTE if self._ground else SCORE_RISES_NOTE,
+        ):
             return
         self._ask_for_own()
         if had is None:

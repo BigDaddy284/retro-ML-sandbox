@@ -1850,7 +1850,11 @@ class EpisodeRunner:
         # T-878; a go that looks for play as it goes starts off it (T-1145); the screen
         # has stood still for a good while, whatever scrolled before (T-1152)
         still = self._watch is not None and self._watch.still
-        self._bus.publish(GoStarted(self._observation.frame, self._play_seeker is None, still))
+        # and the game has shown, twice, that the AI's buttons fire shots (T-1226)
+        fires = self._shooting is not None and bool(self._shooting.lines)
+        self._bus.publish(
+            GoStarted(self._observation.frame, self._play_seeker is None, still, fires)
+        )
         self._state = self._sighted(self._encoder.encode(snapshot), NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._begin_route()
@@ -2890,6 +2894,7 @@ class EpisodeRunner:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
             with fast, app_work.timed("step: search"):
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                seen = self._connection.call(lambda a: a.capabilities()).screen_capture
                 for button in asked:
                     answer = held(
                         self._connection,
@@ -2900,6 +2905,7 @@ class EpisodeRunner:
                         reads=self._observation.snapshot_reads(),
                         seconds=self._way_seconds,
                         unpressed=unpressed,
+                        seen=seen,  # what holds more must show (T-1227)
                         **self._clocked,
                     )
                     if answer is None:
