@@ -130,6 +130,28 @@ def test_the_count_is_written_and_read_back() -> None:
         Knowledge.from_dict(old)
 
 
+def test_shots_against_the_way_held_are_dropped_from_an_older_record() -> None:
+    """T-1234: what went by with the background as the player ran was taken for a shot."""
+    told = FireAnswers()
+    for _ in range(2):
+        told.told(("right",), {"a": (shot(WEST),), "b": (shot(E),)})
+        told.told(("left",), {"a": (shot(E),)})
+        told.told(("up", "right"), {"a": (shot(WEST),)})
+        told.told(("up",), {"b": (shot(E),)})  # fires ahead, whatever is held
+        told.told(("right",), {"c": (shot(7),)})  # one step from the way held, round the circle
+    data = told.to_dict()
+    assert FireAnswers.from_dict(data).lines == {E, 7, WEST}  # a record of today is as it was
+    del data["back"]
+    old = FireAnswers.from_dict(data)
+    assert old.lines == {E, 7} and old.buttons == {"b", "c"}
+    assert old.looks("a", WEST) is None and old.looks("b", E) is not None
+    # The ways that showed nothing else are asked about as if they had shown nothing.
+    shown = {tuple(w["held"]): w["shown"] for w in old.to_dict()["ways"]}
+    assert shown == {("right",): 4, ("left",): 0, ("up", "right"): 0, ("up",): 2}
+    # Read again, it stays as it is.
+    assert FireAnswers.from_dict(old.to_dict()).to_dict() == old.to_dict()
+
+
 @pytest.mark.parametrize(
     "bad",
     [

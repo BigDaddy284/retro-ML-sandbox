@@ -227,6 +227,9 @@ def way_slot(game_id: str) -> str:
 # in these slots; the numbers are the prototype's.
 BACK_SLOTS = ("back0", "back1", "back2", "back3", "back4", "back5")
 WAYS_PER_GO = 3  # searches a go may make
+# How much of the game's time going back may take, as a share of what the goes played
+# (T-1233). Without it the searches took 77 to 85% of an hour of the free console game.
+SEARCH_SHARE = 1.0
 WAY_SECONDS = 15.0  # the longest a search may hold a step up, on any machine
 # Times a go may go back by the life count alone, where the AI is not sure which
 # thing on the screen is itself (T-1099). Such a search is two dozen short plays at
@@ -314,6 +317,7 @@ class TrainingService:
         lookahead: int = LOOKAHEAD_STEPS,
         rewards: RewardService | None = None,
         ways_per_go: int = WAYS_PER_GO,
+        search_share: float | None = SEARCH_SHARE,
         way_seconds: float | None = WAY_SECONDS,
         way_clock: Callable[[], float] | None = None,
         remember: bool = True,
@@ -333,6 +337,12 @@ class TrainingService:
             raise ConfigurationError("ask_before_waking must be True or False.")
         if isinstance(ways_per_go, bool) or not isinstance(ways_per_go, int) or ways_per_go < 0:
             raise ConfigurationError("ways_per_go must be a whole number, 0 or more.")
+        if search_share is not None and (
+            isinstance(search_share, bool)
+            or not isinstance(search_share, (int, float))
+            or not search_share >= 0
+        ):
+            raise ConfigurationError("search_share must be 0 or more (or None).")
         if isinstance(keeps_per_go, bool) or not isinstance(keeps_per_go, int) or keeps_per_go < 0:
             raise ConfigurationError("keeps_per_go must be a whole number, 0 or more.")
         if (
@@ -369,6 +379,7 @@ class TrainingService:
         self._frames_per_step = frames_per_step
         self._max_steps = max_steps
         self._lookahead = lookahead  # steps a return spans when the AI learns (T-963)
+        self._search_share = search_share
         self._ways_per_go = ways_per_go  # going back for a way past a life lost (T-1009)
         self._way_seconds = way_seconds
         self._way_clock = way_clock  # what going back is timed on, None for real time (T-1084)
@@ -1823,6 +1834,7 @@ class TrainingService:
                 moments=Moments(BACK_SLOTS) if goes_back else None,
                 route=self._route if goes_back and self._remember else None,
                 ways_per_go=self._ways_per_go if goes_back else 0,
+                search_share=self._search_share,
                 keeps_per_go=self._keeps_per_go if goes_back else 0,
                 way_seconds=self._way_seconds,
                 way_clock=self._way_clock,
@@ -2826,6 +2838,7 @@ __all__ = [
     "PRESS_AFTER",
     "RESET_SUSPECT_GOES",
     "RESET_SUSPECT_STEPS",
+    "SEARCH_SHARE",
     "UNTIL_OVER_MOST_FRAMES",
     "WAYS_PER_GO",
     "WAY_FORMAT",

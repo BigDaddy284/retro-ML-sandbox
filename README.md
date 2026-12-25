@@ -535,7 +535,12 @@ something about the place and not the game: the AI leaves going back alone
 for the next 4 goes and then goes back again (the log says "the AI leaves
 going back alone for the next 4 goes and then goes back again"). If that
 comes to nothing again it leaves it for 8 goes, then 16, and never more
-than 32; a way found makes the next rest 4 goes again. A search has time for part of its
+than 32; a way found makes the next rest 4 goes again. In a game where the AI's
+buttons fire shots, or whose screen stands still, what matters is what comes at
+the player and not a way along, so there going back takes no more of the game's
+time than playing does: where the searches so far took more, the AI plays on
+without one until it has caught up (the log says
+"Going back has taken as much of the game's time as it may"). A search has time for part of its
 list of changes only, so one that found nothing is not made again from
 the top: the next search at that place carries on with the changes the
 last one did not get to (the log says "This search carries on with the

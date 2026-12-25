@@ -15,8 +15,8 @@ import itertools
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -1074,6 +1074,7 @@ class EpisodeRunner:
         deaths: DeathWatch | None = None,
         moments: Moments | None = None,
         ways_per_go: int = 0,
+        search_share: float | None = None,
         keeps_per_go: int = 0,
         way_tries: int = BUDGET,
         way_seconds: float | None = None,
@@ -1143,6 +1144,12 @@ class EpisodeRunner:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < least:
                 raise ConfigurationError(f"{what} must be a whole number, {least} or more.")
+        if search_share is not None and (
+            isinstance(search_share, bool)
+            or not isinstance(search_share, (int, float))
+            or not search_share >= 0
+        ):
+            raise ConfigurationError("search_share must be 0 or more (or None).")
         if way_seconds is not None and (
             isinstance(way_seconds, bool)
             or not isinstance(way_seconds, (int, float))
@@ -1224,6 +1231,12 @@ class EpisodeRunner:
         self._cannot_save = False
         # At a life lost, go back and look for a way past (T-1007).
         self._ways_per_go = ways_per_go
+        # Going back may take so many times the frames the goes played, from the first
+        # go on; None: as many as it likes (T-1233).
+        self._search_share = search_share
+        self._back_frames = 0
+        self._played_frames = 0
+        self._share_said = False  # this go has said that going back waits
         # Going back by the life count alone, where the go has no watch of the screen
         # (T-1099): as often a go as this, and never with 0.
         self._keeps_per_go = keeps_per_go
@@ -1787,6 +1800,7 @@ class EpisodeRunner:
         self._keeps_missed = 0
         self._keeping = False
         self._stood_left = self._ways_per_go
+        self._share_said = False
         looks = self._looks_ahead and not self._ahead_gave_up and not own
         self._ahead_left = self._ways_per_go if looks else 0
         self._ways_ahead = 0
@@ -1867,7 +1881,7 @@ class EpisodeRunner:
         # has stood still for a good while, whatever scrolled before (T-1152)
         still = self._watch is not None and self._watch.still
         # and the game has shown, twice, that the AI's buttons fire shots (T-1226)
-        fires = self._shooting is not None and bool(self._shooting.lines)
+        fires = self._fires
         self._bus.publish(
             GoStarted(self._observation.frame, self._play_seeker is None, still, fires)
         )
@@ -3594,7 +3608,7 @@ class EpisodeRunner:
             return True  # still on the way found past the last life seen going
         threats = watch.threats()
         new = [kind for track, kind in threats if track not in self._minded]
-        if not new:
+        if not new or not self._may_go_back():
             return True
         knowledge = self._encoder.knowledge
         lives = [knowledge.get(i) for i in sorted(self._signals.watched or ()) if i in knowledge]
@@ -3613,7 +3627,7 @@ class EpisodeRunner:
             return True
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: look ahead"):
+            with fast, app_work.timed("step: look ahead"), self._going_back():
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
                 seen = play(
                     self._connection,
@@ -3700,6 +3714,46 @@ class EpisodeRunner:
         the same place of the go and as near as it says, the nearest."""
         return _about(self._sought, where)
 
+    @property
+    def _fires(self) -> bool:
+        """Whether the game has shown that the AI's buttons fire shots (T-1226)."""
+        return self._shooting is not None and bool(self._shooting.lines)
+
+    def _may_go_back(self) -> bool:
+        """Whether going back has taken no more of the game's time than it may (T-1233).
+
+        The learner learns by playing: on the free console game the searches took four
+        frames in five, and an hour held two goes. Only where the AI's buttons fire
+        shots or the screen stands still, though: there what matters is what comes at
+        the player, which a way found tells little of. Where there is ground to get
+        along, the ways found are what gets it along, and they may take their time.
+        """
+        share = self._search_share
+        if share is None or self._back_frames <= share * self._played_frames:
+            return True
+        if not (self._fires or (self._watch is not None and self._watch.still)):
+            return True
+        if not self._share_said:
+            self._share_said = True
+            log.info(
+                "Going back has taken as much of the game's time as it may (%s frames, "
+                "against %s played), so the AI leaves it alone until it has played more.",
+                f"{self._back_frames:,}",
+                f"{self._played_frames:,}",
+            )
+        return False
+
+    @contextmanager
+    def _going_back(self) -> Iterator[None]:
+        """Count the frames played in here as spent on going back (T-1233)."""
+        adapter = self._connection.adapter
+        before = adapter.frames_run if adapter is not None else 0
+        try:
+            yield
+        finally:
+            if adapter is not None:
+                self._back_frames += adapter.frames_run - before
+
     def _seek(self, *, stood: bool = False, coming: tuple[int, ...] = (), near: str = "") -> bool:
         """A life just went: go back and look for a way past (T-1007). False if the link dropped.
 
@@ -3744,6 +3798,10 @@ class EpisodeRunner:
             return True if stood or coming else self._keep()
         if moments is None or not self._ways_per_go:
             return True  # nothing here searches: the moments are the caller's (T-1005)
+        if not coming and not self._may_go_back():
+            if not stood:
+                moments.forget()
+            return True
         if stood:
             self._stood_sought = True
         start = self._way_back(stood=stood, ahead=len(coming))
@@ -3791,7 +3849,7 @@ class EpisodeRunner:
         paid = self._paid_moves()  # the best-paid button's move is the plain way (T-1012)
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: search"):
+            with fast, app_work.timed("step: search"), self._going_back():
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
                 if self._last_chance and not stood:
                     moment, trace, live = self._settled(moment, trace, lives, coming)
@@ -4628,6 +4686,7 @@ class EpisodeRunner:
                     self._on_learned(Transition(state, action, reward, next_state, done, source))
         self._reward += reward
         self._steps += 1
+        self._played_frames += self._frames_per_step
         if reward > 0:
             self._paid_at = self.own_steps
         if self._route is not None:
