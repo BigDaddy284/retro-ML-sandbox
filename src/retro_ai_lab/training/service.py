@@ -86,6 +86,7 @@ from retro_ai_lab.training.episode import (
     describe_earned,
 )
 from retro_ai_lab.training.held import Holding
+from retro_ai_lab.training.idle import Idle
 from retro_ai_lab.training.insights import (
     BehaviourChange,
     Experiment,
@@ -385,6 +386,7 @@ class TrainingService:
         self._said_stale = False  # the log has said the way is stale (T-1185)
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
+        self._idle = Idle()  # and which buttons do nothing (T-1231)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
         self._shooting = FireAnswers()  # and about what its buttons fire (T-1213)
         self._before_play: BeforePlay | None = None  # the screens before play (T-1216)
@@ -1427,10 +1429,11 @@ class TrainingService:
         try:
             for name, learner in entrants:
                 player = GreedyPlayer(learner)
-                if self._holding is not None:
-                    # Its moves may be its own, and what to tap is the game's (T-1229).
-                    known = {b for move in player.space for b in move.buttons}
-                    player.space.tap(self._holding.tapped & known)
+                # Its moves may be its own; what to tap and what does nothing is the game's
+                # (T-1229, T-1231).
+                known = {b for move in player.space for b in move.buttons}
+                player.space.tap(self._holding.tapped & known)
+                player.space.rest(self._idle.idle & known)
                 outcomes = []
                 for _ in range(goes):
                     if self._goals is not None and self._goals.enabled:
@@ -1504,6 +1507,7 @@ class TrainingService:
         # Where the game has said it uses diagonals, they are among the moves (T-1194).
         space = narrow.with_diagonals() if knowledge.diagonals else narrow
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
+        self._idle = Idle()  # and which do nothing (T-1231)
         self._diagonals = Diagonals()
         self._shooting = self._saved_fires(knowledge)
         self._before_play = None
@@ -1833,6 +1837,7 @@ class TrainingService:
                 fall_answered=self._discovery.fall_answered if goes_back else None,
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
+                idle=self._idle if goes_back else None,
                 diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
                 shooting=self._shooting if goes_back else None,
                 fell_at_once=self._discovery.fell_at_once,

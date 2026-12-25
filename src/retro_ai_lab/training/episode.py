@@ -65,6 +65,7 @@ from retro_ai_lab.training.earned import (
     still_screen,
 )
 from retro_ai_lab.training.held import Held, Holding, held
+from retro_ai_lab.training.idle import QUIET, Idle, shows
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
@@ -136,6 +137,9 @@ FALL_ON = 45
 # The step of a go on which it asks the game which buttons want pressing again and
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
+# Once each button is settled, a go looks in on the idle ones once, at one of so many steps
+# in turn, each twice as far in as the one before (T-1231): 60, 120, 240, 480.
+IDLE_STEPS = 4
 FIRE_EVERY = 60  # steps between two questions about what the buttons fire (T-1213)
 # The most steps a go waits between two of them: after one that saw no shot, in a game
 # that fires, it waits twice as long as before it (T-1220).
@@ -1087,6 +1091,7 @@ class EpisodeRunner:
         fall_worth_asking: Callable[[str], bool] | None = None,
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
+        idle: Idle | None = None,
         diagonals: Diagonals | None = None,
         shooting: FireAnswers | None = None,
         fell_at_once: Callable[[str, int, int], object] | None = None,
@@ -1114,6 +1119,8 @@ class EpisodeRunner:
             raise ConfigurationError("control_worth_asking and control_answered must be callable.")
         if holding is not None and not isinstance(holding, Holding):
             raise ConfigurationError("holding must be a Holding (or None).")
+        if idle is not None and not isinstance(idle, Idle):
+            raise ConfigurationError("idle must be an Idle (or None).")
         if diagonals is not None and not isinstance(diagonals, Diagonals):
             raise ConfigurationError("diagonals must be a Diagonals (or None).")
         if shooting is not None and not isinstance(shooting, FireAnswers):
@@ -1242,6 +1249,8 @@ class EpisodeRunner:
         self._played_on: frozenset[str] = frozenset()
         # The game's answers about holding each button, counted (T-1112).
         self._holding = holding
+        # What the game showed of each button, counted (T-1231).
+        self._idle = idle
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
         # The game's answers about what its buttons fire, counted (T-1213).
@@ -1358,6 +1367,7 @@ class EpisodeRunner:
         self._last_scored = 0
         self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
         self._fire_from = HELD_AT  # and about what its buttons fire (T-1213)
+        self._idle_from: int | None = HELD_AT  # and which do nothing; None: not again (T-1231)
         self._fire_wait = FIRE_EVERY  # steps from one such asking to the next (T-1220)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
@@ -1737,6 +1747,10 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
+        self._idle_from = HELD_AT
+        if self._idle is not None and self._idle.settled(self._pressed_by_moves()):
+            # Only the idle ones are left to look in on: once a go, not always as far in.
+            self._idle_from = HELD_AT << (self._idle.askings % IDLE_STEPS)
         self._fire_wait = FIRE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._lined_steps = 0
@@ -1821,6 +1835,8 @@ class EpisodeRunner:
         self._watch_deaths(self._encoder.knowledge)
         if self._holding is not None:
             self._agent.space.tap(self._holding.tapped)  # what the game has said (T-1112)
+        if self._idle is not None:
+            self._agent.space.rest(self._idle.idle)  # and which do nothing in it (T-1231)
         score = self._encoder.knowledge.best(VariableKind.SCORE)
         self._signals.watch_scores(frozenset({score.id}) if score is not None else frozenset())
         self._seen = None
@@ -2104,6 +2120,12 @@ class EpisodeRunner:
             if not self._keep_moment():
                 return False
             if self._steps == HELD_AT and not self._ask_held():
+                return False
+            if (
+                self._idle_from is not None
+                and self._steps >= self._idle_from
+                and not self._ask_idle()
+            ):
                 return False
             if self._steps >= self._diagonals_from and not self._ask_diagonals():
                 return False
@@ -2935,6 +2957,74 @@ class EpisodeRunner:
                     "it" if len(now) == 1 else "them",
                     "it" if len(now) == 1 else "them",
                 )
+        return True
+
+    def _pressed_by_moves(self) -> set[str]:
+        """The buttons the AI's moves hold, the directions aside."""
+        return {n for action in self._agent.space for n in action.buttons}.difference(DIRECTIONS)
+
+    def _ask_idle(self) -> bool:
+        """Ask the game which buttons do nothing in it (T-1231). False if the link
+        dropped.
+
+        From ``HELD_AT`` steps in, and while a button is undecided again from twice as
+        far in; once all are settled, once a go. The buttons nothing has shown of yet
+        are pressed from where the game is (:func:`shows`), off the record, and the game
+        put back; the AI's moves leave the idle ones out (T-1230).
+        """
+        idle, space = self._idle, self._agent.space
+        buttons = self._pressed_by_moves()
+        asked = idle.worth_asking(buttons) if idle is not None else ()
+        if idle is None or not asked:
+            self._idle_from = None
+            return True
+        held_by_moves = {n for action in space for n in action.buttons}
+        try:
+            if not self._connection.call(lambda a: a.capabilities()).screen_capture:
+                self._idle_from = None  # no picture to go by
+                return True
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                said = shows(
+                    self._connection,
+                    NOW_SLOT,
+                    asked,
+                    [d for d in DIRECTIONS if d in held_by_moves],
+                    frames_per_step=self._frames_per_step,
+                    seconds=self._way_seconds,
+                    **self._clocked,
+                )
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        was = idle.idle
+        settled = idle.settled(buttons)
+        idle.told(said)
+        now = idle.idle
+        done = settled or idle.settled(buttons)
+        self._idle_from = None if done else 2 * self._steps
+        if now != space.idle:
+            space.rest(now)
+        if now - was:
+            one = len(now - was) == 1
+            log.info(
+                "Pressing %s shows nothing on the screen at %d different moments: %s nothing "
+                "in this game as far as the AI has seen, so its moves leave %s out from now "
+                "on. It still asks now and then.",
+                " or ".join(sorted(now - was)),
+                QUIET,
+                "it does" if one else "they do",
+                "it" if one else "them",
+            )
+        if was - now:
+            log.info(
+                "Pressing %s does something after all: the AI's moves hold %s again.",
+                " or ".join(sorted(was - now)),
+                "it" if len(was - now) == 1 else "them",
+            )
         return True
 
     def _ask_diagonals(self) -> bool:
