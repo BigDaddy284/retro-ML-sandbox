@@ -1850,7 +1850,11 @@ class EpisodeRunner:
         # T-878; a go that looks for play as it goes starts off it (T-1145); the screen
         # has stood still for a good while, whatever scrolled before (T-1152)
         still = self._watch is not None and self._watch.still
-        self._bus.publish(GoStarted(self._observation.frame, self._play_seeker is None, still))
+        # and the game has shown, twice, that the AI's buttons fire shots (T-1226)
+        fires = self._shooting is not None and bool(self._shooting.lines)
+        self._bus.publish(
+            GoStarted(self._observation.frame, self._play_seeker is None, still, fires)
+        )
         self._state = self._sighted(self._encoder.encode(snapshot), NO_MOVE, fresh=True)
         self._states.add(self._state.key)
         self._begin_route()

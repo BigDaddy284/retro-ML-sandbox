@@ -1096,6 +1096,11 @@ the go has reached. The log says when it comes ("from now on each rise of it
 pays"). It follows the AI's best score guess; change its points, switch it
 off or remove it like any other.
 
+In a game where the AI has seen its buttons fire shots, the row is added
+even where there is new ground to find (T-1226). There the score is what
+tells the AI that a shot hit something, and a shooter's background often
+scrolls by itself, which counts as new ground. New ground still pays too.
+
 The app uses the same look as Stills & Reels and StackSpace: dark by default,
 with the blue-to-purple accent. The button at the right of the toolbar switches
 between "Dark mode", "Light mode" and "Match Windows", and the app remembers

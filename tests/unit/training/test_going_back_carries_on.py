@@ -367,7 +367,8 @@ def test_short_searches_get_over_the_gap_between_them(
     lab: Lab, caplog: pytest.LogCaptureFixture
 ) -> None:
     # Eight tries a search: the way over is the seventeenth change in the list.
-    r, _ = searching(lab, ways_per_go=1, give_up_after=None, way_tries=8)
+    # The clock stands still, so a busy machine says 0.0 s too.
+    r, _ = searching(lab, ways_per_go=1, give_up_after=None, way_tries=8, way_clock=lambda: 0.0)
     with caplog.at_level(logging.INFO, logger="retro_ai_lab.training.episode"):
         assert goes_until_over(lab, r, 8) == 4
     assert carrying(caplog) == ["once", "2 times", "3 times"]

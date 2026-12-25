@@ -348,6 +348,11 @@ def test_the_knowledge_can_be_read_while_another_thread_rewrites_it() -> None:
     def rel(i: int, j: int) -> Relationship:
         return Relationship(f"flag_on:v{i}", f"flag_on:v{j}", 3, 5, 5, 10)
 
+    def to(i: int, n: int) -> int:
+        # Never i itself, however many rounds a slow reader leaves the writer: a value has
+        # no relationship with itself, and round 399 used to ask for one.
+        return (i + n % 399) % 400 + 1
+
     stop = threading.Event()
     failures: list[BaseException] = []
 
@@ -357,9 +362,9 @@ def test_the_knowledge_can_be_read_while_another_thread_rewrites_it() -> None:
             while not stop.is_set():
                 n += 1
                 for i in range(1, 60):
-                    k.set_relationship(rel(i, (i + n) % 400 + 1))
+                    k.set_relationship(rel(i, to(i, n)))
                 for i in range(1, 60):
-                    k.remove_relationship(rel(i, (i + n) % 400 + 1).id)
+                    k.remove_relationship(rel(i, to(i, n)).id)
                 k.support("v1", Evidence("t", "", 0.1))
         except BaseException as exc:
             failures.append(exc)
