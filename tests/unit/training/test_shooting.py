@@ -22,8 +22,9 @@ from retro_ai_lab.emulator.fake.toy_hopper import (
     SCREEN_WIDTH,
 )
 from retro_ai_lab.training import shooting
-from retro_ai_lab.training.shooting import Fired, fired, shots_between
+from retro_ai_lab.training.shooting import LEAD, LOOK, Fired, fired, shots_between
 from retro_ai_lab.training.vision import ScreenWatch
+from retro_ai_lab.understanding.player import find_player_in_game
 from tests.unit.training import test_trial as trial_tests
 from tests.unit.training.test_diagonals_asked import SKY, H, Mover, Moves, W, finding, plays, walks
 from tests.unit.training.test_trial import SPOT, Hopper
@@ -396,3 +397,43 @@ def test_a_player_lost_for_a_while_is_where_it_was_last_seen() -> None:
     assert shots_between(plain, now) == (Fired(E, (6, 4), 4.0),)  # type: ignore[arg-type]
     now[0] = (now[0][0], None)  # type: ignore[index]
     assert shots_between(plain, now) is None  # type: ignore[arg-type]
+
+
+# ------------------------------------------------------------ what goes by with the background
+
+
+def test_a_coin_a_jump_takes_is_no_shot(hopper: Hopper) -> None:
+    """T-1234: the coin is on the screen of one play only, and goes by as the player runs."""
+    pads = {b.name: b for b in hopper.adapter.buttons()}
+    player = find_player_in_game(
+        hopper.connection, [n for n in pads if n not in ("start", "select")]
+    )
+    assert player is not None
+    hopper.game.reset()
+    watch = ScreenWatch(player)
+    right, jump = pads["right"], pads["a"]
+    for n in range(35):  # over the first gap and up to the first coin
+        hopper.adapter.step(8, pressed=(right, jump) if n % 4 == 0 else (right,))
+    taken = 0
+    for _ in range(2):
+        for toward in ("right", "left"):
+            hopper.adapter.save_state(SPOT)
+            said = fired(
+                hopper.connection, SPOT, ("a",), (toward,), watch=lambda: watch.trial(watch.mark())
+            )
+            assert said == {"a": ()}
+            had = hopper.game.state.coins
+            hopper.adapter.step(LEAD, pressed=())
+            hopper.adapter.step(LOOK, pressed=(pads[toward], jump))
+            taken += hopper.game.state.coins > had
+            hopper.adapter.load_state(SPOT)
+        hopper.adapter.step(8, pressed=(right,))
+    assert taken >= 1  # a jump asked about did take a coin
+
+
+def test_a_shot_back_against_the_way_held_is_left_out(hopper: Hopper) -> None:
+    # A gun that fires left whatever is held shows it with any way held but those right.
+    put(hopper, Shooter(Gun(lambda held: (-1, 0) if held - {"b"} else None)))
+    for toward, way in TOWARD.items():
+        seen = ways(ask(hopper, *toward))
+        assert seen == (set() if way in (E, NE, SE) else {WEST})

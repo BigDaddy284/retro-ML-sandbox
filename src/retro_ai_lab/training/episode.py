@@ -15,8 +15,8 @@ import itertools
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -65,6 +65,7 @@ from retro_ai_lab.training.earned import (
     still_screen,
 )
 from retro_ai_lab.training.held import Held, Holding, held
+from retro_ai_lab.training.idle import QUIET, Idle, shows
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
@@ -136,6 +137,9 @@ FALL_ON = 45
 # The step of a go on which it asks the game which buttons want pressing again and
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
+# Once each button is settled, a go looks in on the idle ones once, at one of so many steps
+# in turn, each twice as far in as the one before (T-1231): 60, 120, 240, 480.
+IDLE_STEPS = 4
 FIRE_EVERY = 60  # steps between two questions about what the buttons fire (T-1213)
 # The most steps a go waits between two of them: after one that saw no shot, in a game
 # that fires, it waits twice as long as before it (T-1220).
@@ -1070,6 +1074,7 @@ class EpisodeRunner:
         deaths: DeathWatch | None = None,
         moments: Moments | None = None,
         ways_per_go: int = 0,
+        search_share: float | None = None,
         keeps_per_go: int = 0,
         way_tries: int = BUDGET,
         way_seconds: float | None = None,
@@ -1087,6 +1092,7 @@ class EpisodeRunner:
         fall_worth_asking: Callable[[str], bool] | None = None,
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
+        idle: Idle | None = None,
         diagonals: Diagonals | None = None,
         shooting: FireAnswers | None = None,
         fell_at_once: Callable[[str, int, int], object] | None = None,
@@ -1114,6 +1120,8 @@ class EpisodeRunner:
             raise ConfigurationError("control_worth_asking and control_answered must be callable.")
         if holding is not None and not isinstance(holding, Holding):
             raise ConfigurationError("holding must be a Holding (or None).")
+        if idle is not None and not isinstance(idle, Idle):
+            raise ConfigurationError("idle must be an Idle (or None).")
         if diagonals is not None and not isinstance(diagonals, Diagonals):
             raise ConfigurationError("diagonals must be a Diagonals (or None).")
         if shooting is not None and not isinstance(shooting, FireAnswers):
@@ -1136,6 +1144,12 @@ class EpisodeRunner:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < least:
                 raise ConfigurationError(f"{what} must be a whole number, {least} or more.")
+        if search_share is not None and (
+            isinstance(search_share, bool)
+            or not isinstance(search_share, (int, float))
+            or not search_share >= 0
+        ):
+            raise ConfigurationError("search_share must be 0 or more (or None).")
         if way_seconds is not None and (
             isinstance(way_seconds, bool)
             or not isinstance(way_seconds, (int, float))
@@ -1217,6 +1231,12 @@ class EpisodeRunner:
         self._cannot_save = False
         # At a life lost, go back and look for a way past (T-1007).
         self._ways_per_go = ways_per_go
+        # Going back may take so many times the frames the goes played, from the first
+        # go on; None: as many as it likes (T-1233).
+        self._search_share = search_share
+        self._back_frames = 0
+        self._played_frames = 0
+        self._share_said = False  # this go has said that going back waits
         # Going back by the life count alone, where the go has no watch of the screen
         # (T-1099): as often a go as this, and never with 0.
         self._keeps_per_go = keeps_per_go
@@ -1242,6 +1262,8 @@ class EpisodeRunner:
         self._played_on: frozenset[str] = frozenset()
         # The game's answers about holding each button, counted (T-1112).
         self._holding = holding
+        # What the game showed of each button, counted (T-1231).
+        self._idle = idle
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
         # The game's answers about what its buttons fire, counted (T-1213).
@@ -1358,6 +1380,7 @@ class EpisodeRunner:
         self._last_scored = 0
         self._diagonals_from = HELD_AT  # the step it next asks about diagonals from (T-1211)
         self._fire_from = HELD_AT  # and about what its buttons fire (T-1213)
+        self._idle_from: int | None = HELD_AT  # and which do nothing; None: not again (T-1231)
         self._fire_wait = FIRE_EVERY  # steps from one such asking to the next (T-1220)
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
@@ -1737,6 +1760,10 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
+        self._idle_from = HELD_AT
+        if self._idle is not None and self._idle.settled(self._pressed_by_moves()):
+            # Only the idle ones are left to look in on: once a go, not always as far in.
+            self._idle_from = HELD_AT << (self._idle.askings % IDLE_STEPS)
         self._fire_wait = FIRE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._lined_steps = 0
@@ -1773,6 +1800,7 @@ class EpisodeRunner:
         self._keeps_missed = 0
         self._keeping = False
         self._stood_left = self._ways_per_go
+        self._share_said = False
         looks = self._looks_ahead and not self._ahead_gave_up and not own
         self._ahead_left = self._ways_per_go if looks else 0
         self._ways_ahead = 0
@@ -1821,6 +1849,8 @@ class EpisodeRunner:
         self._watch_deaths(self._encoder.knowledge)
         if self._holding is not None:
             self._agent.space.tap(self._holding.tapped)  # what the game has said (T-1112)
+        if self._idle is not None:
+            self._agent.space.rest(self._idle.idle)  # and which do nothing in it (T-1231)
         score = self._encoder.knowledge.best(VariableKind.SCORE)
         self._signals.watch_scores(frozenset({score.id}) if score is not None else frozenset())
         self._seen = None
@@ -1851,7 +1881,7 @@ class EpisodeRunner:
         # has stood still for a good while, whatever scrolled before (T-1152)
         still = self._watch is not None and self._watch.still
         # and the game has shown, twice, that the AI's buttons fire shots (T-1226)
-        fires = self._shooting is not None and bool(self._shooting.lines)
+        fires = self._fires
         self._bus.publish(
             GoStarted(self._observation.frame, self._play_seeker is None, still, fires)
         )
@@ -2104,6 +2134,12 @@ class EpisodeRunner:
             if not self._keep_moment():
                 return False
             if self._steps == HELD_AT and not self._ask_held():
+                return False
+            if (
+                self._idle_from is not None
+                and self._steps >= self._idle_from
+                and not self._ask_idle()
+            ):
                 return False
             if self._steps >= self._diagonals_from and not self._ask_diagonals():
                 return False
@@ -2937,6 +2973,74 @@ class EpisodeRunner:
                 )
         return True
 
+    def _pressed_by_moves(self) -> set[str]:
+        """The buttons the AI's moves hold, the directions aside."""
+        return {n for action in self._agent.space for n in action.buttons}.difference(DIRECTIONS)
+
+    def _ask_idle(self) -> bool:
+        """Ask the game which buttons do nothing in it (T-1231). False if the link
+        dropped.
+
+        From ``HELD_AT`` steps in, and while a button is undecided again from twice as
+        far in; once all are settled, once a go. The buttons nothing has shown of yet
+        are pressed from where the game is (:func:`shows`), off the record, and the game
+        put back; the AI's moves leave the idle ones out (T-1230).
+        """
+        idle, space = self._idle, self._agent.space
+        buttons = self._pressed_by_moves()
+        asked = idle.worth_asking(buttons) if idle is not None else ()
+        if idle is None or not asked:
+            self._idle_from = None
+            return True
+        held_by_moves = {n for action in space for n in action.buttons}
+        try:
+            if not self._connection.call(lambda a: a.capabilities()).screen_capture:
+                self._idle_from = None  # no picture to go by
+                return True
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                said = shows(
+                    self._connection,
+                    NOW_SLOT,
+                    asked,
+                    [d for d in DIRECTIONS if d in held_by_moves],
+                    frames_per_step=self._frames_per_step,
+                    seconds=self._way_seconds,
+                    **self._clocked,
+                )
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        was = idle.idle
+        settled = idle.settled(buttons)
+        idle.told(said)
+        now = idle.idle
+        done = settled or idle.settled(buttons)
+        self._idle_from = None if done else 2 * self._steps
+        if now != space.idle:
+            space.rest(now)
+        if now - was:
+            one = len(now - was) == 1
+            log.info(
+                "Pressing %s shows nothing on the screen at %d different moments: %s nothing "
+                "in this game as far as the AI has seen, so its moves leave %s out from now "
+                "on. It still asks now and then.",
+                " or ".join(sorted(now - was)),
+                QUIET,
+                "it does" if one else "they do",
+                "it" if one else "them",
+            )
+        if was - now:
+            log.info(
+                "Pressing %s does something after all: the AI's moves hold %s again.",
+                " or ".join(sorted(was - now)),
+                "it" if len(was - now) == 1 else "them",
+            )
+        return True
+
     def _ask_diagonals(self) -> bool:
         """Ask the game whether two directions held together move the player both ways
         at once (T-1193). False if the link dropped.
@@ -3340,7 +3444,7 @@ class EpisodeRunner:
         plain = self._plain_move()
         assert plain is not None  # moves were made since the moment a search would go to
         held = space.buttons_for(plain)
-        others = [m for m in range(len(space)) if m != plain]
+        others = [m for m in space.live if m != space.stands_for(plain)]
         other = next((m for m in others if not held & space.buttons_for(m)), None)
         if other is None and others:
             other = others[0]
@@ -3504,7 +3608,7 @@ class EpisodeRunner:
             return True  # still on the way found past the last life seen going
         threats = watch.threats()
         new = [kind for track, kind in threats if track not in self._minded]
-        if not new:
+        if not new or not self._may_go_back():
             return True
         knowledge = self._encoder.knowledge
         lives = [knowledge.get(i) for i in sorted(self._signals.watched or ()) if i in knowledge]
@@ -3523,7 +3627,7 @@ class EpisodeRunner:
             return True
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: look ahead"):
+            with fast, app_work.timed("step: look ahead"), self._going_back():
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
                 seen = play(
                     self._connection,
@@ -3610,6 +3714,46 @@ class EpisodeRunner:
         the same place of the go and as near as it says, the nearest."""
         return _about(self._sought, where)
 
+    @property
+    def _fires(self) -> bool:
+        """Whether the game has shown that the AI's buttons fire shots (T-1226)."""
+        return self._shooting is not None and bool(self._shooting.lines)
+
+    def _may_go_back(self) -> bool:
+        """Whether going back has taken no more of the game's time than it may (T-1233).
+
+        The learner learns by playing: on the free console game the searches took four
+        frames in five, and an hour held two goes. Only where the AI's buttons fire
+        shots or the screen stands still, though: there what matters is what comes at
+        the player, which a way found tells little of. Where there is ground to get
+        along, the ways found are what gets it along, and they may take their time.
+        """
+        share = self._search_share
+        if share is None or self._back_frames <= share * self._played_frames:
+            return True
+        if not (self._fires or (self._watch is not None and self._watch.still)):
+            return True
+        if not self._share_said:
+            self._share_said = True
+            log.info(
+                "Going back has taken as much of the game's time as it may (%s frames, "
+                "against %s played), so the AI leaves it alone until it has played more.",
+                f"{self._back_frames:,}",
+                f"{self._played_frames:,}",
+            )
+        return False
+
+    @contextmanager
+    def _going_back(self) -> Iterator[None]:
+        """Count the frames played in here as spent on going back (T-1233)."""
+        adapter = self._connection.adapter
+        before = adapter.frames_run if adapter is not None else 0
+        try:
+            yield
+        finally:
+            if adapter is not None:
+                self._back_frames += adapter.frames_run - before
+
     def _seek(self, *, stood: bool = False, coming: tuple[int, ...] = (), near: str = "") -> bool:
         """A life just went: go back and look for a way past (T-1007). False if the link dropped.
 
@@ -3654,6 +3798,10 @@ class EpisodeRunner:
             return True if stood or coming else self._keep()
         if moments is None or not self._ways_per_go:
             return True  # nothing here searches: the moments are the caller's (T-1005)
+        if not coming and not self._may_go_back():
+            if not stood:
+                moments.forget()
+            return True
         if stood:
             self._stood_sought = True
         start = self._way_back(stood=stood, ahead=len(coming))
@@ -3701,7 +3849,7 @@ class EpisodeRunner:
         paid = self._paid_moves()  # the best-paid button's move is the plain way (T-1012)
         try:
             fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: search"):
+            with fast, app_work.timed("step: search"), self._going_back():
                 self._connection.call(lambda a: a.save_state(NOW_SLOT))
                 if self._last_chance and not stood:
                     moment, trace, live = self._settled(moment, trace, lives, coming)
@@ -4538,6 +4686,7 @@ class EpisodeRunner:
                     self._on_learned(Transition(state, action, reward, next_state, done, source))
         self._reward += reward
         self._steps += 1
+        self._played_frames += self._frames_per_step
         if reward > 0:
             self._paid_at = self.own_steps
         if self._route is not None:

@@ -21,6 +21,10 @@ button makes it run or jump). A shot is a small piece that
   and ``CLEAR`` pixels further from the player than it was then. Part of a player that
   jumps is seen to fly too where the box is round its colours alone, but stays by it.
 
+One that flies back against the way held is left out (T-1234): as the player runs, the
+background goes by that way, and a coin that a jump takes is on the screen of one play
+only. A button that fires one way whatever is held shows it with the other ways held.
+
 Where a good part of the screen differs (``MUCH``: the button moved the camera, or
 opened a menu) or the player is lost from sight, nothing can be read off it.
 
@@ -205,6 +209,12 @@ def shots_between(
     return tuple(shot for path in paths if (shot := path.shot()) is not None)
 
 
+def _back(way: Way, direction: int) -> bool:
+    """Whether a shot that way flies back against the directions held (T-1234)."""
+    turned = abs(direction - POINTS[way])
+    return min(turned, 8 - turned) > 2
+
+
 def fired(
     connection: ConnectionService,
     slot: str,
@@ -249,13 +259,14 @@ def fired(
                     seen.append((frame, looking.me))
             return seen
 
+        way = _way(toward)
         said: dict[str, tuple[Fired, ...]] = {}
         plain = play(toward)
         for button in dict.fromkeys(buttons) if plain is not None else ():
             pressed = play((*toward, button))
             shots = shots_between(plain, pressed) if plain and pressed else None
             if shots is not None:
-                said[button] = shots
+                said[button] = tuple(s for s in shots if way is None or not _back(way, s.direction))
         connection.call(lambda a: a.load_state(slot))
     except EmulatorError:
         return None
@@ -263,6 +274,11 @@ def fired(
         with contextlib.suppress(EmulatorError):
             connection.call(lambda a: a.set_input(()))
     return said
+
+
+def _way(held: Sequence[str]) -> Way | None:
+    """The way of :data:`WAYS_HELD` that these directions are; None for any others."""
+    return next((way for way in WAYS_HELD if set(way) == set(held)), None)
 
 
 def buttons_that_fire(space: ActionSpace) -> tuple[str, ...]:
@@ -282,14 +298,10 @@ class FireAnswers:
         # The biggest a button's shot was seen, and its speed when last seen.
         self._looks: dict[tuple[str, int], tuple[tuple[int, int], float]] = {}
 
-    @staticmethod
-    def _way(held: Sequence[str]) -> Way | None:
-        return next((way for way in WAYS_HELD if set(way) == set(held)), None)
-
     def told(self, held: Sequence[str], said: Mapping[str, Sequence[Fired]]) -> None:
         """One asking, with the directions ``held``: what :func:`fired` said. An asking
         that said nothing of any button could not be read."""
-        way = self._way(held)
+        way = _way(held)
         if way is None:
             raise ConfigurationError("An answer is about one direction held, or two that cross.")
         self._tried[way] += 1
@@ -320,7 +332,7 @@ class FireAnswers:
 
     def sends(self, button: str, held: Sequence[str]) -> frozenset[int]:
         """The ways, of :attr:`lines`, that ``button`` was seen to fire with ``held``."""
-        way = self._way(held)
+        way = _way(held)
         lines = self.lines
         return frozenset(d for b, w, d in self._shots if b == button and w == way and d in lines)
 
@@ -347,6 +359,19 @@ class FireAnswers:
             and not any(len(w) == 1 and (button, w, direction) in self._shots for w in WAYS_HELD)
             for (button, way, direction), times in self._shots.items()
         )
+
+    def _drop_back(self) -> None:
+        """Forget the shots that flew back against the way held, in a record from before
+        they were left out (T-1234)."""
+        for button, way, direction in list(self._shots):
+            if _back(way, direction):
+                del self._shots[button, way, direction]
+        for way in WAYS_HELD:
+            if not any(held == way for _, held, _ in self._shots):
+                self._shown[way] = 0
+        for button, direction in list(self._looks):
+            if not any((b, d) == (button, direction) for b, _, d in self._shots):
+                del self._looks[button, direction]
 
     def _sure(self, way: Way) -> bool:
         """Whether enough was asked with ``way`` held (T-1217): ``ENOUGH`` askings read
@@ -375,6 +400,7 @@ class FireAnswers:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "back": True,  # those that fly back against the way held left out (T-1234)
             "ways": [
                 {
                     "held": list(way),
@@ -404,7 +430,7 @@ class FireAnswers:
         unsaid: list[Way] = []  # ways saved before what showed was counted (T-1219)
         try:
             for item in data["ways"]:
-                way = told._way(item["held"])
+                way = _way(item["held"])
                 read, tried = item["read"], item["tried"]
                 if way is None or not (_whole(read) and _whole(tried) and 0 <= read <= tried):
                     raise ValueError("a way held")
@@ -417,7 +443,7 @@ class FireAnswers:
                     raise ValueError("what showed with a way held")
                 told._shown[way] = shown
             for item in data["shots"]:
-                way, button, times = told._way(item["held"]), item["button"], item["times"]
+                way, button, times = _way(item["held"]), item["button"], item["times"]
                 direction, (w, h), speed = item["way"], item["size"], float(item["speed"])
                 if (
                     way is None
@@ -433,6 +459,8 @@ class FireAnswers:
                 # The least its shots allow: the most often one was seen going one way.
                 seen = [times for (_, held, _), times in told._shots.items() if held == way]
                 told._shown[way] = min(max(seen, default=0), told._read[way])
+            if not data.get("back"):
+                told._drop_back()
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad record of what the buttons fire: {exc}") from exc
         return told

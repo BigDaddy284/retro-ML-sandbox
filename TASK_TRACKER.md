@@ -195,10 +195,16 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
-| T-1228 | A new game begun inside a go is no fall of the score. A score that falls more than once in ten rises is not paid as one (T-1157). On the free console game a press after the last life begins a new game in the same go, the score goes back to 0, and the app held that against it: 9 rises and 3 falls after six goes, all three of them new games. The first time in a go that a score falls all the way back to its start no longer counts. | 8 | Done | – | see PR (T-1225 to T-1228) |
-| T-1227 | Whether a button wants holding is judged by what can be seen. The question whether a button wants holding or pressing again and again (T-1111) took any byte of memory that differed between the two for its answer. On the free console game a stray byte or two of the console's differs so with nothing behind it; the AI was told twice that holding fire does more, which settled it, and held a button that fires once a press. Now, where the memory says so, the two are played again and their pictures compared: only if they differ does holding do more. | 8 | Done | – | see PR (T-1225 to T-1228) |
-| T-1226 | In a game where the AI's buttons fire shots, every rise of the score pays, new ground or not. On the free console game (24 Dec, 300 minutes) the AI found the real score by its second go and was never paid for it in 11 goes: the row that pays each rise (T-1089) is held back while the AI covers ground on a scrolling screen (T-1144), and a shooter's background scrolls by itself. | 8 | Done | – | see PR (T-1225 to T-1228) |
-| T-1225 | Two of the project's own tests are steady on a busy computer. Both failed once in a run of the wider tests here (24 Dec) beside a long bench run, and passed in CI and on their own: one asked for a search to take 0.0 s by a real clock, the other asked for a relationship of a value with itself in its writer's 399th round. | 8 | Done | – | see PR (T-1225 to T-1228) |
+| T-1234 | A coin a jump picks up is no longer taken for a shot. It shows in the play without the jump and not in the one with it, and goes by with the background as the player runs, so the practice platform game was taken for one whose buttons fire. | 8 | Done | see the section | see PR #446 |
+| T-1233 | In a game whose buttons fire shots, or whose screen stands still, going back for a way past a life lost takes no more of the game's time than playing does. On the free console game the searches took 77 to 85% of an hour of game time, and the AI got one or two goes in. | 8 | Done | see the section | see PR #446 |
+| T-1232 | The app's own searches from a saved moment (a way past a life lost, whether a rise or a fall was anyone's doing, the last chance, the pause over a lost life) try only moves that differ, once the game's buttons that do nothing are known. | 8 | Done | see the section | see PR #446 |
+| T-1231 | A go finds out which buttons do nothing in the game. From saved moments of play each button is pressed and not pressed and the pictures compared; one of which nothing shows at six different moments is idle, and the AI's moves leave it out (T-1230). The idle ones are asked about again in every go, and one that ever shows something is back for good. | 8 | Done | see the section | see PR #446 |
+| T-1230 | A brain can be told which buttons are idle, and then chooses only among moves that differ. Every button of the pad is in the AI's moves alone and with each direction; on the free console game six of seven do nothing, so 30 of the 40 moves were copies of another. Told so, the moves that hold an idle button are never chosen or tried, and what was learned with one counts for the move without it. Nothing tells it yet (T-1231). | 8 | Done | – | see PR #446 |
+| T-1229 | In a race each AI taps the buttons the game wants tapped. What the game said about pressing a button again and again (T-1112) was told to the training's own moves; a saved AI in the Compare panel has moves of its own, was told nothing, and held a fire button that fires once a press. | 8 | Done | – | see PR #446 |
+| T-1228 | A new game begun inside a go is no fall of the score. A score that falls more than once in ten rises is not paid as one (T-1157). On the free console game a press after the last life begins a new game in the same go, the score goes back to 0, and the app held that against it: 9 rises and 3 falls after six goes, all three of them new games. The first time in a go that a score falls all the way back to its start no longer counts. | 8 | Done | – | see PR #445 |
+| T-1227 | Whether a button wants holding is judged by what can be seen. The question whether a button wants holding or pressing again and again (T-1111) took any byte of memory that differed between the two for its answer. On the free console game a stray byte or two of the console's differs so with nothing behind it; the AI was told twice that holding fire does more, which settled it, and held a button that fires once a press. Now, where the memory says so, the two are played again and their pictures compared: only if they differ does holding do more. | 8 | Done | – | see PR #445 |
+| T-1226 | In a game where the AI's buttons fire shots, every rise of the score pays, new ground or not. On the free console game (24 Dec, 300 minutes) the AI found the real score by its second go and was never paid for it in 11 goes: the row that pays each rise (T-1089) is held back while the AI covers ground on a scrolling screen (T-1144), and a shooter's background scrolls by itself. | 8 | Done | – | see PR #445 |
+| T-1225 | Two of the project's own tests are steady on a busy computer. Both failed once in a run of the wider tests here (24 Dec) beside a long bench run, and passed in CI and on their own: one asked for a search to take 0.0 s by a real clock, the other asked for a relationship of a value with itself in its writer's 399th round. | 8 | Done | – | see PR #445 |
 | T-1224 | In a race each AI looks at the screen as it does when it learns. A race of saved AIs (the Compare panel), and the real-game bench's judging of what the AI learned, played every go without looking: a brain that had learned to go by what is around it, what hurts and what is on its firing line was handed the last look of its training for the whole race, or nothing at all, and played blind. | 8 | Done | – | see PR (T-1222 to T-1224) |
 | T-1223 | The bench's console shows the picture of the state it put back, as an emulator does. In the free console game (24 Dec) the AI never got sure which thing it was, so in every run of the bench it has played without looking at the screen: no enemies, no asking what its buttons fire, no aiming. The core draws nothing when a state is put back, so the first picture of each try was black, and the ship was first seen a step to the left or to the right of where it stood: two things of one button each. | 8 | Done | – | see PR (T-1222 to T-1224) |
 | T-1222 | A go counts its own steps with an enemy on a firing line. The fifth check on Boss's PC (24 Dec) could say that Smash T.V. was aiming along a line with an enemy on it on 1,380 of its 9,373 own steps, but not on how many of those steps anything stood on a line. So it could not say whether the AI aims at what it could hit, nor whether it does so more as the goes pass. | 8 | Done | – | see PR (T-1222 to T-1224) |
@@ -3274,6 +3280,117 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1234 – A shot does not fly back against the way held
+- **Status:** Done
+- **Phase:** 8 (found by an existing test while T-1233 was made; it stands before T-1233, which goes by it).
+- **Why:** asked what its buttons fire (T-1212), the practice platform game answered "a sends a shot left (8 by 8 pixels, 2.0 a frame)" with right held, and the other way with left: the jump took a coin. The coin is on the screen of one play only and goes by at the pace of the camera. Two such answers make the game one that fires (T-1213): its score is then paid whatever the ground (T-1226), it gets firing lines (T-1214), and going back would be held to T-1233's limit. Coins, blocks and pick-ups are in most platform games.
+- **Objective:** as the player runs, the background goes by against the way held. So a piece that flies back that way (135 degrees off it or more) is left out. A button that fires one way whatever is held shows it with the other ways held. Telling scenery by the camera's measured travel was tried first and dropped: from one frame to the next the camera is not measured well enough on the practice games (still at 0 while the coin went by at 2 pixels a frame, and moving where only shots flew).
+- **Scope:** `training/shooting.py`, tests, the documents. **Not in it:** a player that slides on the way it ran while the other way is held; two such answers would still make a shot.
+- **Acceptance criteria:**
+  1. On the practice platform game, a jump that takes a coin sends no shot, running either way.
+  2. A gun that fires left whatever is held is seen to with up, down or left held, and not with right.
+  3. Such shots in a record saved before this are dropped when it is read, and the rest of it stays.
+  4. Every existing test passes unchanged, or its change is named here with the reason; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Expected changes:** the files above, `tests/unit/training/test_shooting.py` and `test_fire_answers.py` (new cases), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the practice platform game at the coin (criterion 1); a made-up gun (2); saved answers (3). Deliberate breaks for each.
+- **Report:** 3 new cases (2 in `test_shooting.py`, 1 in `test_fire_answers.py`); no existing test changed. 8 deliberate breaks, all noticed (two, the way round the circle and a shot's look kept after it is dropped, only after the test of saved answers was made stricter). `test_lives_lost_to_a_walker_are_put_down_to_it` and two tests of `test_ways_from_elsewhere.py`, which T-1233 had failing, pass again.
+
+### T-1233 – No more time going back than playing
+- **Status:** Done
+- **Phase:** 8 (follows T-1231, whose bench runs showed it).
+- **Why (measured, 25 Dec):** in six runs of 60 minutes of the console's clock on the free game, 77 to 85% of the frames went on looking ahead and on searches for a way past a life lost, and each run got two or three goes in. A search is 120 plays at most, and four times as many frames go on it as a whole go plays. What stops searching today is eight for nothing in a row; some find a way, so it never stops. Tried in a scratch copy (points a go, seeds 0 and 1): without a limit 13 and 17, going back for as many frames as it plays at most 151 and 109, never going back 95 and 72 (random buttons 121 and 134 to 138).
+- **Objective:** the runner counts the console's frames spent on searches and looks ahead, and those played. While more were spent than ``SEARCH_SHARE`` times those played, a life lost gets no search, nothing is looked ahead for and a standstill is not searched. Counted from the start of training, so what is saved up by playing can be spent later. Only where the AI's buttons fire shots or the screen stands still: applied everywhere, the existing tests caught it taking the practice platform game from 14 levels finished or more in 12 goes to none. Where there is ground to get along, the ways found are what gets the AI along it.
+- **Scope:** `emulator/base.py` (a count of the frames the game was moved on), `training/episode.py`, `training/service.py`, tests, the documents. **Not in it:** the questions to the game (about a tenth of the frames); going back by the life count alone (T-1099), two dozen short plays at most.
+- **Acceptance criteria:**
+  1. The adapter counts the frames it was told to run, by a step or by themselves, and a refused call counts nothing.
+  2. With a share set, a search is made while no more was spent going back than the share of what was played, and else none, with the go going on as where no search can be made. Playing on earns the next one. The log says so, once a go.
+  3. Without a share every go is as before. The app sets one.
+  4. Where no button fires and the screen scrolls, nothing changes: the practice platform game's existing tests pass as they are.
+  5. Every existing test passes unchanged, or its change is named here with the reason; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Expected changes:** the files above, `tests/unit/training/test_time_going_back.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** the count on the practice adapter (criterion 1); goes on the practice hopper that lose lives, look ahead and stand still, with and without a share (2, 3); the training service (3); the practice benches' tests and the real-game bench (4). Deliberate breaks for criteria 1 to 3.
+- **Report:** 13 cases in a new file; no existing test changed. 20 deliberate breaks, all noticed. Real-game bench (free console game, 60 minutes of the console's clock, 30 goes judged, as the app plays, points a go against random buttons in the same run; taken before T-1234, which changes nothing where the game truly fires):
+
+  | | seed 0 | seed 1 |
+  |---|---|---|
+  | With T-1231 and T-1232, no limit | 13 (random 126) | 17 (129) |
+  | With the limit | 169 (143) | 67 (134) |
+
+  11 and 12 goes were got in, against two or three. One run is ahead of random buttons and one is still well behind: two runs do not settle which is the rule.
+
+### T-1232 – The searches from a saved moment leave idle buttons out
+- **Status:** Done
+- **Phase:** 8 (follows T-1231).
+- **Why:** these searches go through every move of the pad. With six idle buttons 30 of 40 plays are copies of another, and a search's time and tries run out on them. A trace may also hold moves made before a button was found idle: around such a move the near ones must be those near the move it stands for.
+- **Objective:** `ActionSpace.near(i)` is the near moves of the one `i` stands for, and `others(i)` every live move that plays unlike `i`, the near ones first. `last_chance` and `rose_anyway` ask those, `fell_anyway` and `keep_life` the live moves, and the question about the pause over a lost life takes its other move from them.
+- **Scope:** `learning/actions.py`, `training/chance.py`, `training/earned.py`, `training/keep.py`, `training/episode.py`, tests, the documents. **Not in it:** the check of the start spot that loses a life by itself, which tries single buttons and seldom runs.
+- **Acceptance criteria:**
+  1. With a button idle none of these searches plays a move that holds it, but for what the trace did; each move that differs is still tried once.
+  2. A trace made with an idle button is compared with moves other than the one it stands for.
+  3. With nothing idle every search plays the same moves in the same order, with the same random draws.
+  4. Every existing test passes unchanged, or its change is named here with the reason; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Expected changes:** the files above, `tests/unit/training/test_idle_not_searched.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** each search with a stand-in game that notes the moves (criteria 1, 2); the existing tests of the searches (3); the bench on the free console game. Deliberate breaks for each place.
+- **Report:** 5 tests in a new file; no existing test changed. 12 deliberate breaks, all noticed. The bench figures are under T-1231.
+
+### T-1231 – A go finds out which buttons do nothing
+- **Status:** Done
+- **Phase:** 8 (follows T-1230, which nothing tells yet).
+- **Why not the answers there are:** the question about holding (T-1112) says "it tells nothing here" of a button that did nothing, but asks at step 60 only, and goes that play the way remembered come to the same moment each time; in the air a jump button does nothing either. And it goes by the memory, where stray bytes differ (T-1227).
+- **Objective:** a new question, `training/idle.shows`: from a saved moment the game is played with nothing held and with a direction held, and each so with a button pressed too; what differs on the screen is the button's doing. A moment at which no direction shows (a pause, a death) tells nothing. `Idle` counts: nothing shown at `QUIET` (6) moments, each unlike the others, makes a button idle; anything shown, ever, makes it a button like any other for good. A go asks at steps 60, 120, 240 and so on while a button is undecided; once all are settled, once a go about the idle ones, at a step that changes from go to go. The answers are told to the moves (T-1230) as they come, at each go's start, and to the entrants of a race (T-1229).
+- **Scope:** `training/idle.py` (new), `training/episode.py`, `training/service.py`, tests, the documents. **Not in it:** the app's searches and its other questions (T-1232); keeping the answers from one session to the next.
+- **Acceptance criteria:**
+  1. On the practice hopper on the ground, jump shows and the button with no use does not. In a moment where no direction shows, the answer is None. What only the memory holds does not count.
+  2. A button that shows only with a direction held shows. The save is as it was, the pad let go; nonsense is refused; out of time, the buttons not reached are left out.
+  3. Six moments with nothing shown make a button idle; the same moment six times does not; anything shown takes it out for good.
+  4. A go asks on its steps, puts the game back and goes on exactly as one that did not ask; it says in plain words which buttons it leaves out, and which it takes back. With every button having shown something, or no count handed in, or no picture to be had, nothing is asked.
+  5. The service hands the count over where a go can go back, begins a new one with each game connected, and tells a race's entrants.
+  6. Every existing test passes unchanged, or its change is named here with the reason; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_idle.py` and `tests/unit/training/test_idle_asked.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** the question on the practice hopper and made-up versions of it behind a real connection (criteria 1, 2); the count alone (3); a go on the practice hopper (4); the training service (5); the bench on the free console game against T-1230's figures. Deliberate breaks for criteria 1 to 5.
+- **Report:** 16 tests in two new files. One existing test changed, found by CI: `test_every_go_after_the_first_begins_from_memory_and_what_is_remembered_grows` took it that the way remembered never gets shorter. Which way is found changes with the buttons left out, and when a guessed reward is dropped the way is cut to fit, which the log says ("the AI remembers 47 steps of it instead of 56"). The test now allows a cut only where the log says exactly that one, and still asks that the last way is longer than the first. 26 deliberate breaks, all noticed (one, a button that shows only with nothing else held, only after a test was added for it). On the free console game the six buttons without a use were found, and only those, in 4 of 6 runs on 25 Dec; the other two played only two goes. Real-game bench, 60 minutes of the console's clock, 30 goes judged, points a go against random buttons:
+
+  | | seed 0 | seed 1 |
+  |---|---|---|
+  | Going back switched off, before (T-1228) | 20 (random 121) | 97 (131) |
+  | Going back switched off, with T-1231 and T-1232 | 155 (141) | 105 (138) |
+  | As the app plays, before | 13 (126) | 10 (140) |
+  | As the app plays, with T-1231 and T-1232 | 13 (126) | 17 (129) |
+
+  As the app plays there is no gain to be seen: with going back on, a run gets one or two goes in 60 minutes of the console's clock, about 83% of its frames going on searches from saved moments. That is the next cause to look at. The figures given for T-1226 to T-1230 were taken with going back switched off too.
+
+### T-1230 – A brain chooses only among moves that differ
+- **Status:** Done
+- **Phase:** 8 (follows T-1227; found on tracing what the AI does when it plays its best move).
+- **Why now (measured, 25 Dec):** on the free console game a, c, x, y, z and mode do nothing (asked 8 times each: "it tells nothing here" every time, in three runs). They are in 30 of the 40 moves. An AI paid for the score alone, judged at its best move, made "z" 954 times of 6,000 and fired in about a quarter of its moves. With the six left out by hand (T-1226 to T-1228 in, 60 minutes, seeds 0 and 1) it fired in 80 to 90% of them, and got 129 and 161 points a go against 20 and 97 with them.
+- **Objective:** `ActionSpace.rest(buttons)` tells the moves which buttons are idle, as `tap` tells which are tapped: no move is added or taken away, so a saved brain still fits. `live` gives the moves that hold none of them, `stands_for(i)` the move that `i` comes to without them. The three brains choose, try and look ahead among the live moves only, and take a step made with an idle button for a step of the move it stands for, also one already in their memory.
+- **Scope:** `learning/actions.py`, `learning/qlearning.py`, `learning/dqn.py`, `learning/screen.py`, tests, the documents. **Not in it:** finding out which buttons are idle (T-1231); the app's own searches (T-1232).
+- **Acceptance criteria:**
+  1. `rest` replaces what was told before, and refuses a direction, a button no move holds and nonsense; it changes neither equality nor what is written down. A wider space (diagonals) keeps it.
+  2. With nothing idle everything is as before, to the last random draw.
+  3. With idle buttons, `sample`, `near` and `sample_near` give live moves only, and so does each brain's `choose`, `greedy` and `policy`, whatever value a dead move has.
+  4. A step learned with an idle button teaches the move it stands for, and the future is the best live move's; steps already in memory count the same from then on.
+  5. A button no longer idle has its moves back.
+  6. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the four files above, `tests/unit/learning/test_idle_buttons.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the moves alone (criteria 1 to 3, 5); each brain with made-up values and steps (criteria 2 to 5). Deliberate breaks for each criterion.
+- **Results (25 Dec):** 22 new cases pass; before the change they failed, as nothing could be told which buttons are idle. 22 deliberate breaks, each fails at least one test, one of them after a test was sharpened. Every existing test of the brains and of comparing saved AIs passes unchanged; `ruff` and both `mypy` checks pass. The whole suite runs in the pull request's CI.
+
+### T-1229 – In a race each AI taps the buttons the game wants tapped
+- **Status:** Done
+- **Phase:** 8 (follows T-1227; found on reading how the bench and the Compare panel judge an AI).
+- **Cause:** `comparison/service.compete` builds each entrant with `learner_of`, whose `ActionSpace` is new; `ActionSpace.tapped` is not written down with a brain ("it is the game's, found out afresh"); and only the training's runner, which has the `Holding`, tells a space what to tap.
+- **Objective:** `TrainingService.compete` tells each entrant's moves what the game has said is tapped, as far as they hold those buttons. Where the game has said nothing, nothing is tapped.
+- **Scope:** `training/service.py` (`compete`), tests, the documents. **Not in it:** keeping the game's answers from one session to the next (a race before any training since the game was connected still holds).
+- **Acceptance criteria:**
+  1. Entrants with moves of their own press a tapped button on every other step of a race, each of them, from the first step of their go.
+  2. What an entrant's moves were told before gives way to what this game said; a button none of its moves holds is left out, with no error.
+  3. The training's own moves are as they were after a race.
+  4. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** `src/retro_ai_lab/training/service.py`, `tests/unit/training/test_race_taps_buttons.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the practice game raced by an AI that always presses b, the game's answers stood in for, and the pad read at every step. Deliberate breaks for criteria 1 to 3.
+- **Results (25 Dec):** 4 new cases pass, 3 of which failed before (the fourth holds the training's own moves as they were). 6 deliberate breaks, each fails at least one test. The race tests of T-1224 pass unchanged; `ruff` and both `mypy` checks pass. The whole suite runs in the pull request's CI.
 
 ### T-1228 – A new game begun inside a go is no fall of the score
 - **Status:** Done

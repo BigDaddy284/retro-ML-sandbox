@@ -182,10 +182,7 @@ def rose_anyway(
         before, top = end_of(trace)
         if top <= before:
             return None
-        made = trace[0]
-        near = space.near(made)
-        others = (*near, *(m for m in range(len(space)) if m != made and m not in near))
-        for other in others:
+        for other in space.others(trace[0]):
             if end_of([other] * length)[1] < top:
                 return Rise(False, plays)
         return Rise(True, plays)
@@ -300,7 +297,7 @@ def fell_anyway(
     began = clock()
     first: tuple[int, ...] | None = None
     screens: set[bytes | None] = set()
-    for plays, move in enumerate(range(len(space)), start=1):
+    for plays, move in enumerate(space.live, start=1):
         if seconds is not None and clock() - began >= seconds:
             return None
         fell, screen = falls(
@@ -318,7 +315,7 @@ def fell_anyway(
             return Fall(False, plays)
     if len(screens) == 1 and None not in screens:
         return None  # every play ended on the same screen: the game was not listening
-    return Fall(True, len(space))
+    return Fall(True, len(space.live))
 
 
 CONTROL_BEFORE = 8  # steps before a fall at which the game is asked

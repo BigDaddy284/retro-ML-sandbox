@@ -3,6 +3,7 @@ with the best go so far, where its goes go back by the life count."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 
 import pytest
@@ -57,10 +58,11 @@ def test_the_next_go_of_an_ai_that_cannot_find_itself_begins_with_the_way(
 
 
 def test_every_go_after_the_first_begins_from_memory_and_what_is_remembered_grows(
-    lab: Lab, unseen: None, monkeypatch: pytest.MonkeyPatch
+    lab: Lab, unseen: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Six goes of the same learner (it only walks right), with the way and without.
     No search is held to the clock here, so the goes are the same on any machine."""
+    caplog.set_level(logging.INFO, logger="retro_ai_lab.training")
     began: dict[bool, list[int]] = {}
     for remember in (True, False):
         t = lab.training(
@@ -76,8 +78,14 @@ def test_every_go_after_the_first_begins_from_memory_and_what_is_remembered_grow
     assert began[False] == [0] * 6
     with_it = began[True]
     assert with_it[0] == 0 and all(steps > 0 for steps in with_it[1:])
-    # No go here left less remembered than it began with, and a later one left more.
-    assert with_it == sorted(with_it) and with_it[-1] > with_it[1]
+    # A later go left more remembered than the first, and none left less than it began
+    # with, but where what paid for the end of the way is gone from the rewards: then the
+    # way is cut to where it is still paid, and the log says from what to what.
+    assert with_it[-1] > with_it[1]
+    said = [r.getMessage() for r in caplog.records if "Gone from the rewards" in r.getMessage()]
+    for before, after in itertools.pairwise(with_it):
+        cut = f"the AI remembers {after} steps of it instead of {before},"
+        assert after >= before or any(cut in line for line in said)
 
 
 def test_a_service_not_asked_to_go_back_by_the_count_remembers_nothing_there(

@@ -29,6 +29,7 @@ from retro_ai_lab.learning.qlearning import (
     Settings,
     _check,
     _rng_state,
+    best_of,
     settings_from_saved,
     tries_words,
 )
@@ -218,9 +219,7 @@ class DQNLearner:
         return tuple(self._seen.values())
 
     def _best(self, values: list[float], rng: Random | None = None) -> int:
-        top = max(values)
-        ties = [i for i, v in enumerate(values) if v == top]
-        return ties[0] if rng is None or len(ties) == 1 else rng.choice(ties)
+        return best_of(values, self._space.live, rng)
 
     def choose(self, state: State) -> int:
         values = self._q(state)
@@ -244,7 +243,9 @@ class DQNLearner:
         if not self._seen:
             return {}
         rows = self._net.forward(self._features.batch(self._seen.values()))
-        return {key: int(np.argmax(row)) for key, row in zip(self._seen, rows, strict=True)}
+        live = self._space.live
+        best = rows[:, live].argmax(axis=1)
+        return {key: live[int(i)] for key, i in zip(self._seen, best, strict=True)}
 
     # ------------------------------------------------------------ learning
 
@@ -270,7 +271,7 @@ class DQNLearner:
         ``reward`` is the return over ``steps`` steps and ``next_state`` the situation
         after them (T-963); the memory keeps the span, and training discounts by it.
         """
-        self._space[action]  # validates the index
+        action = self._space.stands_for(action)  # validates the index; idle buttons out
         if not isinstance(reward, int | float) or not math.isfinite(reward):
             raise ConfigurationError("reward must be a finite number.")
         self._replay.append(
@@ -287,13 +288,14 @@ class DQNLearner:
         batch = self._replay.sample(self._config.batch_size)
         x = self._features.batch(t.state for t in batch)
         x_next = self._features.batch(t.next_state for t in batch)
-        future = self._target.forward(x_next).max(axis=1)
+        future = self._target.forward(x_next)[:, self._space.live].max(axis=1)
         targets = np.zeros((len(batch), len(self._space)))
         mask = np.zeros_like(targets)
         gamma = self._settings.gamma
         for i, t in enumerate(batch):
-            targets[i, t.action] = t.reward + (0.0 if t.done else gamma**t.steps * future[i])
-            mask[i, t.action] = 1.0
+            move = self._space.stands_for(t.action)  # idle found since (T-1230)
+            targets[i, move] = t.reward + (0.0 if t.done else gamma**t.steps * future[i])
+            mask[i, move] = 1.0
         self._net.train_step(x, targets, mask)
         self._trained += 1
         if self._trained % self._config.target_sync == 0:

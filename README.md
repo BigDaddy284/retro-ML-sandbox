@@ -535,7 +535,12 @@ something about the place and not the game: the AI leaves going back alone
 for the next 4 goes and then goes back again (the log says "the AI leaves
 going back alone for the next 4 goes and then goes back again"). If that
 comes to nothing again it leaves it for 8 goes, then 16, and never more
-than 32; a way found makes the next rest 4 goes again. A search has time for part of its
+than 32; a way found makes the next rest 4 goes again. In a game where the AI's
+buttons fire shots, or whose screen stands still, what matters is what comes at
+the player and not a way along, so there going back takes no more of the game's
+time than playing does: where the searches so far took more, the AI plays on
+without one until it has caught up (the log says
+"Going back has taken as much of the game's time as it may"). A search has time for part of its
 list of changes only, so one that found nothing is not made again from
 the top: the next search at that place carries on with the changes the
 last one did not get to (the log says "This search carries on with the
@@ -672,6 +677,18 @@ press does nothing at all (in the air, a pause) is not counted. The log says
 what the game answered ("a, holding does more; b, one press does it all") and
 when a button starts being pressed again and again. It needs save states and
 going back, and each button is asked about eight times at most.
+
+A pad often has buttons that a game doesn't use, and with each of them in the
+AI's moves, alone and with every direction, most of its practice goes on moves
+that are the same. So the AI finds out which do nothing: at a few moments of a
+go (after 60 steps, 120, 240 and so on) it goes back to the same moment with
+each button pressed and not pressed, and compares the pictures. A button that
+shows nothing at six different moments is left out of its moves and of the ways
+it tries from a saved moment. It goes on asking about those once a go, and one
+that does something after all (a weapon found, a new move) is back for good.
+The log says which are left out. It needs save states, going back and an
+emulator that can show its screen, and it is found out again each time a game
+is connected.
 
 A brain that has lost lives at a spot can turn timid: it stops short and
 waits, loses nothing, and so never finds the way past. Where the AI can go

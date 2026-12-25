@@ -158,9 +158,7 @@ def last_chance(
 
     def settled(step: int) -> bool:
         """Whether every other move, held from ``step`` to the end, changes nothing."""
-        made = trace[step]
-        near = space.near(made)
-        others = (*near, *(m for m in range(len(space)) if m != made and m not in near))
+        others = space.others(trace[step])
         return all(same((*trace[:step], *([other] * (length - step)))) for other in others)
 
     # Settled from here on, as far as is known: the end says nothing (past the last

@@ -36,6 +36,7 @@ from retro_ai_lab.learning.qlearning import (
     Settings,
     _check,
     _rng_state,
+    best_of,
     settings_from_saved,
     tries_words,
 )
@@ -251,9 +252,7 @@ class ScreenLearner:
         return self._q(state)[action]
 
     def _best(self, values: list[float], rng: Random | None = None) -> int:
-        top = max(values)
-        ties = [i for i, v in enumerate(values) if v == top]
-        return ties[0] if rng is None or len(ties) == 1 else rng.choice(ties)
+        return best_of(values, self._space.live, rng)
 
     def choose(self, state: State) -> int:
         values = self._q(state)
@@ -295,7 +294,7 @@ class ScreenLearner:
         after them, as the runner hands them (T-963). A step that shows no picture
         before or after teaches nothing and is counted in :attr:`unseen`.
         """
-        self._space[action]  # validates the index
+        action = self._space.stands_for(action)  # validates the index; idle buttons out
         if not isinstance(reward, int | float) or not math.isfinite(reward):
             raise ConfigurationError("reward must be a finite number.")
         _positive(steps, "steps")
@@ -331,14 +330,16 @@ class ScreenLearner:
         x_next = inputs([step[3] for step in batch], moves)
         # The learning network says which move it would make next; the target says
         # what that move is worth.
-        chosen = self._net.forward(x_next).argmax(axis=1)
+        live = np.array(self._space.live)
+        chosen = live[self._net.forward(x_next)[:, live].argmax(axis=1)]
         future = self._target.forward(x_next)[np.arange(len(batch)), chosen]
         targets = np.zeros((len(batch), moves))
         mask = np.zeros_like(targets)
         gamma = self._settings.gamma
         for i, (_, action, reward, _, done, steps) in enumerate(batch):
-            targets[i, action] = reward + (0.0 if done else gamma**steps * future[i])
-            mask[i, action] = 1.0
+            move = self._space.stands_for(action)  # idle found since (T-1230)
+            targets[i, move] = reward + (0.0 if done else gamma**steps * future[i])
+            mask[i, move] = 1.0
         self._net.train_step(x, targets, mask)
         self._trained += 1
         if self._trained % self._config.target_sync == 0:

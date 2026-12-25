@@ -54,6 +54,7 @@ class EmulatorAdapter(ABC):
         # all go through here, and a socket cannot interleave two requests.
         self._lock = threading.RLock()
         self._states_loaded = 0
+        self._frames_run = 0
 
     # ------------------------------------------------------------ lifecycle
 
@@ -64,6 +65,13 @@ class EmulatorAdapter(ABC):
         snapshot read after one is the app's doing, whoever loaded it, and whoever
         reads the game's memory can tell by this count having moved."""
         return self._states_loaded
+
+    @final
+    @property
+    def frames_run(self) -> int:
+        """How many frames the game was moved on through this adapter, those played off
+        the record too (T-1233): what the app's own plays cost is told by it."""
+        return self._frames_run
 
     @final
     @property
@@ -263,6 +271,7 @@ class EmulatorAdapter(ABC):
             if screenshot:
                 self._require("screen_capture")
             result = self._do_step(frames, held, wanted, screenshot, watch)
+            self._frames_run += frames
             if len(result.reads) != len(wanted):
                 raise ConfigurationError(
                     f"Backend answered {len(result.reads)} reads for {len(wanted)} requested."
@@ -296,6 +305,7 @@ class EmulatorAdapter(ABC):
             self._require("frame_advance")
             _check_int(n, "frame count", minimum=1)
             self._do_advance_frames(n)
+            self._frames_run += n
 
     @final
     def set_speed(self, multiplier: float) -> None:
