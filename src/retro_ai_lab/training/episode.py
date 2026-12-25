@@ -3430,7 +3430,7 @@ class EpisodeRunner:
         plain = self._plain_move()
         assert plain is not None  # moves were made since the moment a search would go to
         held = space.buttons_for(plain)
-        others = [m for m in range(len(space)) if m != plain]
+        others = [m for m in space.live if m != space.stands_for(plain)]
         other = next((m for m in others if not held & space.buttons_for(m)), None)
         if other is None and others:
             other = others[0]

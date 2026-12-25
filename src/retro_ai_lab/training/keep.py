@@ -94,7 +94,7 @@ def keep_life(
     _whole(tries, "tries", 1)
     if seconds is not None and not seconds > 0:
         raise ConfigurationError("seconds must be above 0 (or None).")
-    size = len(space)
+    live = space.live  # the moves that differ (T-1232)
     rng = Random(seed)
     length = len(trace) + carry_on
     began = clock()
@@ -103,7 +103,8 @@ def keep_life(
         if seconds is not None and made and clock() - began >= seconds:
             return Kept(None, made, clock() - began, out_of_time=True, furthest=furthest)
         at = rng.randrange(len(trace))
-        moves = other_moves(trace, at, length, size, rng)
+        picked = other_moves(trace, at, length, len(live), rng)
+        moves = (*trace[:at], *(live[m] for m in picked[at:]))
         seen = play(connection, slot, moves, space, frames_per_step=frames_per_step, lives=lives)
         made += 1
         furthest = max(furthest, seen.steps)

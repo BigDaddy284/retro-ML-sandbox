@@ -258,8 +258,10 @@ class ActionSpace:
         One button more, or one of two let go. Letting go of everything is
         stopping, not a small change, and from holding nothing every button is
         one away, so neither counts: controls with no combinations have no
-        near moves at all. Moves with an idle button are left out (T-1230).
+        near moves at all. Moves with an idle button are left out (T-1230), and a
+        move that holds one is taken for the move it stands for (T-1232).
         """
+        index = self.stands_for(index)
         buttons = self[index].buttons
         found = self._near.get(index)
         if found is None:
@@ -269,6 +271,11 @@ class ActionSpace:
                 if len(self[i].buttons ^ buttons) == 1 and self[i].buttons & buttons
             )
         return found
+
+    def others(self, index: int) -> tuple[int, ...]:
+        """Every live move that plays unlike this one, the near ones first (T-1232)."""
+        near, same = self.near(index), self.stands_for(index)
+        return (*near, *(i for i in self._live if i != same and i not in near))
 
     def sample_near(self, rng: Random, index: int) -> int:
         """A move to try around ``index``, the move that would otherwise be made (T-998).
@@ -280,7 +287,7 @@ class ActionSpace:
         every combination hardly ever keeps the run-up. Where no move is near
         it is the plain pick, with the same single draw.
         """
-        near = self.near(self.stands_for(index))
+        near = self.near(index)
         if near and rng.random() < NEAR_SHARE:
             return rng.choice(near)
         return self.sample(rng)
