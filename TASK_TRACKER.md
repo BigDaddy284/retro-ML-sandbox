@@ -195,6 +195,12 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1248 | The AI plays on with the best move a lesson found, and asks for lessons where they tell something. Through the app, 75 lessons in 100 told it nothing. | 8 | Done | – | see its PR |
+| T-1247 | The app's training has lessons: each AI has a learner of them, saved with it, told about in the log, and playing with it in races. Only where the score row pays. | 8 | Done | – | see its PR |
+| T-1246 | A go asks for lessons as it is played, and where the learner of them is trusted it chooses the moves instead of the brain. Only where the caller says that the score pays. Nobody hands it to a go yet. | 8 | Done | – | see its PR |
+| T-1245 | The learner of lessons: a small network that learns from the exact view which move came to most, and that is judged on each lesson before it learns from it. It is trusted only once its choices there are worth more than a move at random and more than the brain's. Nothing asks it yet. | 8 | Done | – | see its PR |
+| T-1244 | One lesson, asked off the record: from a saved moment each of some moves is held for 8 steps and followed by the same 16 moves drawn by chance, and what each came to (rises of the score, less a life lost) is told. Nothing asks for one yet. | 8 | Done | – | see its PR |
+| T-1243 | The exact view: where each thing round the player is, how big it is and where it will be in a moment, as numbers a network can learn from. What the brain is told today is too rough to choose a move by: on moments from goes it had not seen a network picked no better from it than one move made always (26 Dec, free console shooter); from this view it picked nearly twice as well. | 8 | Done | – | see its PR |
 | T-1242 | What the AI aims at is first of all a thing that keeps moving. On Boss's Smash T.V. (26 Dec) only 54% of its targets were enemies: the kinds a life was ever put down to take in doors, blood and floor. Of the things on a firing line that moved between each of their last three sightings and are no speck, 84% were. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1241 | A score that rises after the game over screen counts as play only where the game is being played. On Boss's Smash T.V. (26 Dec) the high score is written there; once the app followed that value too, it took it for play going on and stopped ending goes at that screen after 29 of them. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1240 | The AI finds out during play whether what it goes by is itself, and learns its looks again where it is not. On Boss's Smash T.V. (26 Dec) it learned its colours in the empty first room, mostly a green its enemies have too: its box lay on the player in 1 look of 5, on clumps of enemies otherwise. | 8 | Done | – | see PR (T-1239, T-1240) |
@@ -3287,6 +3293,105 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1248 – The best move of a lesson is played
+- **Status:** Done
+- **Phase:** 8 (goal 4 of `docs/superpowers/specs/2026-12-26-lessons-design.md`: it is enough to play well).
+- **Why:** measured through the app on the free console shooter (T-1247's code, seeds 0 and 1, 180 minutes of the console's clock), few lessons told the AI anything. The app's first 440 lessons of seed 0 were recorded and set beside the test set-up's 1,166: all moves came to the same in 71 of 100 against 38, and the best move was worth 0.29 more than the average against 0.83 to 1.0. The rows themselves are as good (the app's view, given the test set-up's lessons, picks as well as the test set-up's: +0.41 and +0.55 against +0.40 and +0.47). What differs is the play: in the test set-up the AI played on with the best move a lesson found, so it lived long among enemies; in the app it played the brain's choice, died early, and waited after the game over with lessons going on.
+- **Objective:** the move a lesson finds best is played until the next choice, and lessons are asked where they tell something.
+- **Scope:** `training/taught.py`, `training/episode.py` (its steps counted apart), `tests/real_games/bench.py`, tests, the documents. **Not in it:** what a lesson is, the learner, its proof, races.
+- **Acceptance criteria:**
+  1. After a lesson in which the moves differ, the one that came to the most is played until the next choice. Of several as good, the learner's own where trusted, else the brain's, else one by chance.
+  2. A lesson in which all came to the same leaves the choice as it was, and the next lesson waits 2 choices, then 4 at most, until one tells something. Else a lesson is due at every choice, and at every eighth once there are plenty.
+  3. The go's result and the log say on how many steps such a move was played, apart from the learner's own choices. Records saved before can still be read.
+  4. The bench judges the AI with what its lessons taught, a share of the learner's choices random as of the brain's, and says on how many steps it chose. It gave the learner of lessons only where no move was random, which is never, so the first four runs judged the brain alone (120 and 91 points a go before this task, 130 and 56 with it, random buttons 136 to 139) and say nothing about lessons.
+  5. On the free console shooter the AI judged alone, with its lessons, does better than random buttons.
+  6. Every test of before this branch passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Expected changes:** the files above, `tests/unit/training/test_taught.py`, `test_lessons_in_a_go.py`, `test_lessons_in_training.py` (all three new on this branch), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** `Taught` by itself for 1 and 2, a go of the practice game for 1 and 3, the bench's own tests for 4, the bench for 5. Deliberate breaks for each.
+- **Result:** as planned. 9 new test cases and 24 deliberate breaks, each caught; no test of before this branch changed. Free console shooter, 180 minutes of the console's clock, 20 goes judged alone (seeds 0 to 3): 271, 325, 272 and 323 points a go against 128, 121, 113 and 124 for random buttons, from 549 to 592 lessons; the learner chose on 99.8% of the judged steps. Of the lessons 35 in 100 (seed 0) and 24 in 100 (seed 1) told nothing, against 71. While taught it makes 1,500 points a go and more (seed 1), which is the lessons' play and not its own. On Boss's Smash T.V. the first half hour made 51,100 points per 1,000 play steps against 34,200 for the build without lessons on the same seed and 48,100 for random buttons, with 4.7 lives lost against 8.6; the learner had not led yet, so that too is the lessons' play.
+
+### T-1247 – Lessons in the app's training
+- **Status:** Done
+- **Phase:** 8 (last part of `docs/superpowers/specs/2026-12-26-lessons-design.md`; measured in T-1248).
+- **Why:** goals 1, 3 and 4 of the design.
+- **Objective:** the training service gives its goes the AI's learner of lessons, keeps it with the AI, and lets a saved AI use its own in a race.
+- **Scope:** `training/service.py`, `training/brain.py`, `services/rewards.py` (which value the score row pays for), `comparison/` (a saved AI's learner in a race), `tests/real_games/bench.py` (the AI is judged with it), tests, the documents.
+- **Acceptance criteria:**
+  1. Goes have lessons where the game can be saved and going back is on, and only while the score row (T-1089, T-1226) is there and pays: the value it pays for is the lessons' score. A person who takes the row away or switches it off ends them.
+  2. What was learned from lessons is saved with the AI once there is any, and picked up again. A record that can't be used is left out with a line in the log and costs nothing else of the AI. "Start from scratch" forgets it; new moves (diagonals) keep its lessons.
+  3. In a race a saved AI plays with its own learner of lessons where that is trusted, and nothing is learned.
+  4. After each go with lessons the log says in plain words how many it had, how the learner did in its tests, and once each time it begins or stops choosing the moves.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_lessons_in_training.py`, `tests/unit/services/test_the_score_that_pays.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** the reward service's answer for 1; the training service on the practice game for 1 to 4; a race of two saved AIs for 3. Deliberate breaks for each.
+- **Result:** as planned. 13 new test cases; no existing test changed. 20 deliberate breaks: one went unnoticed at first and got its test. What it does for play is measured in T-1248.
+
+### T-1246 – Lessons in a go
+- **Status:** Done
+- **Phase:** 8 (fourth part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why:** goals 1 and 3 of the design.
+- **Objective:** a go that is handed the learner of lessons asks for a lesson at every second of its choices, and plays the learner's move where that is trusted.
+- **Scope:** `training/taught.py` (new: when a choice and a lesson are due, and the exact view for them), `training/episode.py` (the asking off the record, the choosing, the go's counts), `training/vision.py` (how wide the last screen was), tests, the documents. **Not in it:** the service, saving, races (T-1247).
+- **Acceptance criteria:**
+  1. A choice is due every `KEEP` (4) steps of the go, on the step after a look, where the AI chooses for itself: not while a way is played. A trusted learner's choice is held until the next is due; a way that comes between ends it.
+  2. A lesson is asked at every `LESSON_EVERY`th (2nd) choice, at every `LATER_EVERY`th (8th) once the learner has `PLENTY` (3,000) of them. It tries the brain's own best move among the others. The game is put back to where it was; nothing about the go is changed by it, and its frames count for nothing in the go.
+  3. Without a score that pays, without a count of lives to read, or before the player was seen, no lesson is asked; without a score that pays the brain chooses.
+  4. A go's lessons are learned from when it ends. After the game was put back, speeds are not told across the jump.
+  5. The go's result says how many lessons it had and how many steps the learner chose, in the log line too. A link that drops during a lesson ends the go as elsewhere.
+  6. Without a learner of lessons a go is what it was. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_taught.py` and `tests/unit/training/test_lessons_in_a_go.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** made-up looks for 1 to 4; goes on the practice platform game, with a stand-in for the learner, for 1 to 6. Deliberate breaks for each.
+- **Result:** as planned. 25 new test cases; no existing test changed. 33 deliberate breaks: one went unnoticed at first and got its test.
+
+### T-1245 – The learner of lessons, and its proof
+- **Status:** Done
+- **Phase:** 8 (third part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 3, 4 and 6; and goal 3: it may only lead where it has shown that it does better, so that no game is hurt by it.
+- **Objective:** a learner that is told lessons (an exact view and what each move tried came to), learns between goes, chooses a move for a view, says whether its choices can be trusted, and can be saved.
+- **Scope:** `learning/pupil.py` (new), tests, the documents. **Not in it:** asking it in a go, and where it is saved (T-1246).
+- **Acceptance criteria:**
+  1. It learns which move is best from the view, also from lessons that tried only some of the moves. It chooses among the moves that differ.
+  2. Lessons of a go are judged by what it knew before that go, since moments of one go are alike. What is judged: what its choice among the moves tried came to, against the average of the moves tried; and the same for the move the AI's brain would have made, which every lesson tries.
+  3. It is trusted from `LEAST` judged lessons on, while over the last `JUDGED` its choices came to clearly more than the average (`SURE` standard errors) and to more than the brain's. Where nothing can be told from the view, or the brain does as well, it is not.
+  4. It keeps the last `KEPT` lessons. Saved and loaded it chooses the same, is as trusted, and still has its lessons. Bad data is refused. With more moves (diagonals found) it learns afresh from the lessons it has.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/learning/test_pupil.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** made-up lessons whose best move is known from the view (1 to 3), from nothing (3), or known to the brain too (3). Deliberate breaks for each.
+- **Result:** at first it was judged against the one move that did best before; on 2,000 lessons recorded from the free shooter that said little (its choices +0.16 to +0.35, the one move +0.09 to +0.32, the trust coming and going) and is not the question. It is whether it does better than the brain would, so every lesson now tries the brain's move too. 36 new test cases; no existing test changed. 31 deliberate breaks: two went unnoticed at first and got a test each.
+
+### T-1244 – A lesson: every move from the same moment
+- **Status:** Done
+- **Phase:** 8 (second part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 1, 2, 5 and 6: a move held for 8 steps and judged over 16 more tells which move is best at a moment; a move of one step does not.
+- **Objective:** a function that plays one lesson from a save and says what each move tried came to, and one that draws which moves are tried.
+- **Scope:** `training/lessons.py` (new), `training/trial.py` (a try can count the score's rises), tests, the documents. **Not in it:** a network, or asking for lessons in a go (T-1245, T-1246).
+- **Acceptance criteria:**
+  1. A try told which value is the score counts the steps in which it rose past the best of the try. One that flickers between two numbers rises once. Without a score nothing about a try changes.
+  2. A lesson plays each move held for `HOLD` steps, then the same `AFTER` moves for all of them, each from the same save, off the record. A button the game wants tapped is tapped.
+  3. A move is worth its rises, less `LIFE` where a life went, which ends its try.
+  4. Where the AI has more than `MOVES_A_LESSON` moves that differ, so many are drawn by chance, each once; otherwise all are tried. Moves with an idle button are never tried.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_lessons.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the practice platform game's coins for 1; the plays a lesson asks for, and what it makes of their outcomes, for 2 to 4; one lesson on the practice game from end to end. Deliberate breaks for each.
+- **Result:** as planned. 19 new test cases; no existing test changed. 24 deliberate breaks: two went unnoticed at first; one showed a check that did nothing (removed), the other got a test of its own.
+
+### T-1243 – The exact view of what is round the player
+- **Status:** Done
+- **Phase:** 8 (first part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 3, 6 and 7.
+- **Objective:** from the player's box and the things the screen watch follows, a row of numbers of a fixed length: a grid of 11 by 11 points round the player for each of four sizes of thing and for its own shots, the same grid for where each will be 8 steps on, and where the player is across the screen.
+- **Scope:** `learning/places.py` (new), `ScreenWatch.things()` in `training/vision.py`, tests, the documents. **Not in it:** anything that reads the row; lessons (T-1244 on).
+- **Acceptance criteria:**
+  1. A thing on a point of the grid counts whole there, one between points is shared by how near it is to each, one past the grid's edge or bigger than 30 pixels does not count. Up to 6, 9, 15 and 30 pixels are four sizes; the player's own shots are a fifth kind whatever their size.
+  2. Where a thing will be is by its own speed on the screen since the row before in the same go. Without one (its first row, a go's first row, a row more than 12 steps on, or the game put back) it stands where it is.
+  3. Where the player was not seen, its last place in the go is taken; before it was ever seen there is no row.
+  4. The row's length is always the same and says nothing of names or numbers that differ from run to run.
+  5. `ScreenWatch.things()` gives what is in sight, the player itself left out and its shots marked.
+  6. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/learning/test_places.py` and `tests/unit/training/test_things_in_sight.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the row, number by number, for 1 to 4; made-up screens for 5. Deliberate breaks for each.
+- **Result:** as planned. 35 new test cases; no existing test changed. 26 deliberate breaks: 25 noticed, and the last (forgetting where things were at a reset) changes nothing that can be seen, since no speed is told across a reset anyway.
 
 ### T-1242 – What moves is aimed at first
 - **Status:** Done

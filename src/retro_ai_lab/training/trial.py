@@ -48,6 +48,9 @@ class Outcome:
     # Where the watch last had the AI in the level (:attr:`ScreenWatch.spot`, T-1018);
     # None without a watch. Not part of what a try came to either.
     spot: tuple[int, int] | None = field(default=None, compare=False)
+    # Steps the score rose in past the best of the try, where it was told which value
+    # that is (T-1244). Not part of what a try came to for a search either.
+    rises: int = field(default=0, compare=False)
 
     @property
     def past(self) -> bool:
@@ -72,6 +75,7 @@ def play(
     watch: ScreenWatch | None = None,
     look_every: int = DEFAULT_LOOK_EVERY,
     end: bool = False,
+    score: Variable | None = None,
 ) -> Outcome:
     """Load the save in ``slot`` and play ``moves``, one step of ``frames_per_step``
     frames each, until they are done or one of the ``lives`` values goes down.
@@ -80,7 +84,8 @@ def play(
     ``look_every`` steps, on the steps a go would look, and its count of ground new
     to the life is the outcome's, with the spot it last had the AI at. With ``end``
     the screen after the last move is the outcome's ``screen`` (T-1018): what a try
-    without a watch can be told apart by. The pad is let go at the end. The game is
+    without a watch can be told apart by. With ``score`` the steps that value rose in
+    are the outcome's ``rises`` (T-1244). The pad is let go at the end. The game is
     left where the try ended: putting it back is the caller's. An emulator error
     comes out as it is.
     """
@@ -94,6 +99,8 @@ def play(
         raise ConfigurationError("watch must be a ScreenWatch.")
     if any(not isinstance(v, Variable) for v in lives):
         raise ConfigurationError("lives must be variables the AI reads.")
+    if score is not None and not isinstance(score, Variable):
+        raise ConfigurationError("score must be a variable the AI reads.")
     known = {b.name: b for b in connection.call(lambda a: a.buttons())}
     held = []
     # Pressed again and again where the game wants it so (T-1110); refuses a move
@@ -103,21 +110,24 @@ def play(
         if unknown:
             raise ConfigurationError(f"Unknown buttons for this game: {unknown}.")
         held.append(tuple(known[n] for n in sorted(names)))
-    reads = tuple((v.region, v.offset, v.width) for v in lives)
+    told = (*lives, *(() if score is None else (score,)))  # the score last
+    reads = tuple((v.region, v.offset, v.width) for v in told)
 
     def values(raw: Sequence[bytes]) -> list[int]:
-        return [decode(data, v.encoding) for data, v in zip(raw, lives, strict=True)]
+        return [decode(data, v.encoding) for data, v in zip(raw, told, strict=True)]
 
     def step(pressed: tuple[Button, ...], look: bool) -> StepResult:
         return connection.call(
             lambda a: a.step(frames_per_step, pressed=pressed, reads=reads, screenshot=look)
         )
 
-    steps, lost = 0, False
+    steps, lost, rises, best = 0, False, 0, 0
     screen: bytes | None = None
     try:
         connection.call(lambda a: a.load_state(slot))
         was = values(connection.call(lambda a: a.read_many(reads))) if reads else []
+        if score is not None:
+            best = was.pop()
         for pressed in held:
             looks = watch is not None and steps % look_every == 0
             last = end and steps == len(held) - 1
@@ -128,6 +138,10 @@ def play(
             if last and result.frame is not None:
                 screen = result.frame.pixels
             now = values(result.reads) if reads else []
+            if score is not None:
+                points = now.pop()
+                rises += points > best
+                best = max(best, points)
             if any(n < w for n, w in zip(now, was, strict=True)):
                 lost = True
                 screen = None
@@ -137,8 +151,8 @@ def play(
         with contextlib.suppress(EmulatorError):
             connection.call(lambda a: a.set_input(()))
     if watch is None:
-        return Outcome(steps, lost, 0, screen)
-    return Outcome(steps, lost, watch.take_life_ground(), screen, watch.spot)
+        return Outcome(steps, lost, 0, screen, rises=rises)
+    return Outcome(steps, lost, watch.take_life_ground(), screen, watch.spot, rises)
 
 
 __all__ = ["PAST", "Outcome", "play"]

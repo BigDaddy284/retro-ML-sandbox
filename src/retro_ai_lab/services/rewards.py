@@ -277,6 +277,16 @@ class RewardService:
             return ()
         return tuple(b for b in profile if is_own(b.id))
 
+    def paid_score(self) -> Variable | None:
+        """The value every rise of which pays (T-1089): None while no row does so, or it
+        is switched off or pays nothing. What lessons go by (T-1247)."""
+        profile, knowledge = self._profile, self._discovery.knowledge
+        row = profile.find(SCORE_RISES_ID) if self._enabled and profile is not None else None
+        if row is None or not row.enabled or row.value <= 0 or knowledge is None:
+            return None
+        paid = row.trigger.variable_id
+        return knowledge.get(paid) if paid is not None and paid in knowledge else None
+
     def penalised(self) -> frozenset[str]:
         """The values a person's own rewards penalise most: what a death is to them (T-964).
 

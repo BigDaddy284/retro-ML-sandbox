@@ -7,10 +7,16 @@ the tests can drive, here only so the bench's own sums can be checked.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.core.types import Button, Frame
+from retro_ai_lab.learning.actions import ActionSpace
+from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.training.episode import EpisodeResult
 from retro_ai_lab.training.records import EpisodeRecord, Mode
 from retro_ai_lab.understanding import Encoding, VariableKind
@@ -18,6 +24,7 @@ from tests.real_games import bench
 from tests.real_games.bench import (
     CoreAdapter,
     Noisy,
+    NoisyPupil,
     Played,
     Report,
     Told,
@@ -202,6 +209,51 @@ def test_noisy_is_the_learner_with_a_share_of_random_moves() -> None:
     assert some.known == 7  # everything else is the learner's own
     with pytest.raises(ConfigurationError):
         Noisy(learner, 1.5, 0)  # type: ignore[arg-type]
+
+
+def test_a_noisy_learner_of_lessons_is_a_copy_with_a_share_of_random_choices() -> None:
+    space = ActionSpace.from_buttons([Button(n, n) for n in ("left", "right", "a")])
+    space.rest(["a"])
+    pupil = Pupil(space, inputs=4, seed=1)
+    pupil._trusted = True
+    row = np.ones(4)
+    own = pupil.choose(row)
+    same = NoisyPupil.of(pupil, 0.0, 1)
+    assert [same.choose(row) for _ in range(20)] == [own] * 20
+    assert same.trusted and same.space is space
+    assert same.values(row) == pytest.approx(pupil.values(row), abs=1e-4)
+    assert {NoisyPupil.of(pupil, 1.0, 1).choose(row)} <= set(space.live)
+    always = NoisyPupil.of(pupil, 1.0, 1)
+    assert {always.choose(row) for _ in range(200)} == set(space.live)
+    some = NoisyPupil.of(pupil, 0.05, 2)
+    others = sum(some.choose(row) != own for _ in range(2000))
+    assert 35 <= others <= 110  # one in twenty, less the one in three that is it by chance
+    with pytest.raises(ConfigurationError):
+        NoisyPupil.of(pupil, 1.5, 0)
+
+
+def test_the_ai_is_judged_with_its_lessons_and_random_buttons_without(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[dict[str, Pupil] | None] = []
+
+    class Races(bench.TrainingService):
+        def compete(self, *args: Any, **kw: Any) -> Any:
+            given.append(kw.get("pupils"))
+            results = super().compete(*args, **kw)
+            return {
+                name: tuple(replace(r, steps=50, taught_steps=20 * len(given)) for r in goes)
+                for name, goes in results.items()
+            }
+
+    monkeypatch.setattr(bench, "TrainingService", Races)
+    report = bench.run(StubCore, game="stub", minutes=0.2, seed=1, eval_goes=2, eval_steps=20)
+    assert len(given) == 2
+    assert given[0] is not None and isinstance(given[0]["entrant"], NoisyPupil)
+    assert given[1] is None
+    assert report.by_lessons == (40, 100)
+    assert "the AI chose by its lessons on 40 of 100 steps" in report.text()
+    assert "chose by its lessons" not in Report("stub", 1.0, 4, ai=report.ai).text()
 
 
 def test_the_report_puts_goes_in_thirds_and_says_both_measures() -> None:

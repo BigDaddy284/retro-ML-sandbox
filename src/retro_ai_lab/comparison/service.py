@@ -22,6 +22,7 @@ from retro_ai_lab.rewards.model import RewardProfile
 from retro_ai_lab.services.goals import GoalService
 from retro_ai_lab.services.rewards import RewardService
 from retro_ai_lab.storage.saved_ais import SavedAiStore
+from retro_ai_lab.training.brain import saved_pupil
 from retro_ai_lab.training.records import Status
 from retro_ai_lab.training.service import TrainingService
 
@@ -125,12 +126,20 @@ class SavedAiService:
         challenge = challenge or Challenge()
         if len(names) < 2:
             raise ConfigurationError("Pick at least two saved AIs to race.")
-        entrants = [(name, learner_of(self._load(game_id, name))) for name in names]
+        entrants, pupils = [], {}
+        for name in names:
+            saved = self._load(game_id, name)
+            learner = learner_of(saved)
+            entrants.append((name, learner))
+            pupil = saved_pupil(saved.brain, learner.space)  # what lessons taught it (T-1247)
+            if pupil is not None:
+                pupils[name] = pupil
         results = self._training.compete(
             entrants,
             goes=challenge.goes,
             max_steps=challenge.max_steps,
             frames_per_step=challenge.frames_per_step,
+            pupils=pupils,
         )
         board = Scoreboard(challenge, [Entry(name, results[name]) for name in names])
         self._bus.publish(CompetitionFinished(game_id, board))

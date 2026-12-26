@@ -7,6 +7,7 @@ this one stopped (DESIGN.md Phase 5 "training history").
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,9 +15,28 @@ from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.learning.demonstrations import Demonstrations
 from retro_ai_lab.learning.learner import Learner, learner_from_dict
+from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.training.records import EpisodeRecord
 
 SCHEMA_VERSION = 1
+
+log = logging.getLogger(__name__)
+
+
+def saved_pupil(data: dict[str, Any], space: ActionSpace) -> Pupil | None:
+    """What a saved brain learned from lessons (T-1247), to choose among ``space``. None
+    where there is nothing, or nothing that can be used: the rest of the brain is as
+    good without it."""
+    lessons = data.get("lessons")
+    if lessons is None:
+        return None
+    try:
+        return Pupil.from_dict(lessons, space=space)
+    except ConfigurationError as exc:
+        log.warning(
+            "Couldn't use what the saved AI learned from lessons, so it is left out: %s", exc
+        )
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +52,7 @@ class Brain:
     give_up_after: int | None = None  # steps with nothing changing before a go gives up
     closer: tuple[tuple[str, int], ...] = ()  # sights read in fine steps (T-981)
     until_over: bool = False  # a go lasts until the game is over, not for a set time (T-1044)
+    pupil: Pupil | None = None  # what it learned from lessons (T-1247)
 
     def __post_init__(self) -> None:
         if not self.game_id or not isinstance(self.game_id, str):
@@ -68,6 +89,8 @@ class Brain:
             data["closer"] = [[vid, b] for vid, b in self.closer]
         if self.until_over:
             data["until_over"] = True
+        if self.pupil is not None and self.pupil.lessons:
+            data["lessons"] = self.pupil.to_dict()
         return data
 
     @classmethod
@@ -91,6 +114,7 @@ class Brain:
                 _steps_or_none(data.get("give_up_after")),
                 tuple((str(vid), int(b)) for vid, b in data.get("closer", [])),
                 data.get("until_over", False),
+                saved_pupil(data, agent.space),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad brain data: {exc}") from exc
@@ -100,4 +124,4 @@ def _steps_or_none(value: Any) -> int | None:
     return None if value is None else int(value)
 
 
-__all__ = ["SCHEMA_VERSION", "Brain"]
+__all__ = ["SCHEMA_VERSION", "Brain", "saved_pupil"]

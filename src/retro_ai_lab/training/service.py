@@ -44,6 +44,7 @@ from retro_ai_lab.learning.learner import (
     make_learner,
 )
 from retro_ai_lab.learning.promotion import carries_over, convert, promote
+from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.learning.qlearning import QLearningAgent, Settings
 from retro_ai_lab.learning.replay import Transition
 from retro_ai_lab.learning.skills import SkillsLearner
@@ -99,6 +100,7 @@ from retro_ai_lab.training.moments import Moments
 from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import STALE_AFTER, Route
 from retro_ai_lab.training.shooting import FireAnswers, FiringLines
+from retro_ai_lab.training.taught import Taught
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
 from retro_ai_lab.training.whereabouts import Whereabouts
 from retro_ai_lab.understanding.knowledge import Confidence, Knowledge, Variable, VariableKind
@@ -449,6 +451,8 @@ class TrainingService:
         self._saves = 0
         self._fresh_start = ""
         self._agent: Learner | None = None
+        self._pupil: Pupil | None = None  # of lessons (T-1247)
+        self._lessons_lead = False  # whether its choosing the moves was said
         self._encoder: StateEncoder | None = None
         self._closer_kept: tuple[tuple[str, int], ...] = ()  # a saved brain's (T-981)
         self._harness: ExperimentHarness | None = None
@@ -543,6 +547,11 @@ class TrainingService:
     @property
     def agent(self) -> Learner | None:
         return self._agent
+
+    @property
+    def pupil(self) -> Pupil | None:
+        """The AI's learner of lessons (T-1247)."""
+        return self._pupil
 
     @property
     def space(self) -> ActionSpace | None:
@@ -834,6 +843,7 @@ class TrainingService:
             self._unstick_after if self._unstick_after != self._default_unstick_after else None,
             self._encoder.closer if self._encoder is not None else self._closer_kept,
             until_over=self._until_over,
+            pupil=self._pupil,
         )
 
     def curve(self, window: int = DEFAULT_WINDOW) -> LearningCurve:
@@ -1306,6 +1316,7 @@ class TrainingService:
 
     def _adopt(self, brain: Brain) -> None:
         self._agent = brain.agent
+        self._use_pupil(brain.pupil or Pupil(brain.agent.space, seed=self._seed))
         self._demonstrations = (
             brain.demonstrations
             if brain.demonstrations is not None
@@ -1345,6 +1356,7 @@ class TrainingService:
         if self.brain() is None or self._agent is None or self._game_id is None:
             raise ConfigurationError("There is no brain to forget.")
         self._agent = self._new_agent(self._agent.space)
+        self._use_pupil(Pupil(self._agent.space, seed=self._seed))
         self._route.forget()  # from scratch is from scratch (T-1015)
         self._demonstrations.clear()
         self._history.clear()
@@ -1411,6 +1423,7 @@ class TrainingService:
         goes: int,
         max_steps: int | None = None,
         frames_per_step: int | None = None,
+        pupils: Mapping[str, Pupil] | None = None,
     ) -> dict[str, tuple[EpisodeResult, ...]]:
         """Race ``entrants`` from where the game is now, learning nothing.
 
@@ -1419,7 +1432,9 @@ class TrainingService:
         same goal; the game is put back at the end. Each go looks at the screen
         as the goes of training do, with eyes of its own that know what the
         training's have learned (T-1224): a brain plays by what it sees, and
-        without them it played blind. Nothing here touches the AI being
+        without them it played blind. ``pupils`` holds, by the entrants' names, what
+        they learned from lessons (T-1247): where that is trusted it chooses, as in
+        training. Nothing here touches the AI being
         trained, its brain or its eyes.
         """
         if goes < 1:
@@ -1449,6 +1464,10 @@ class TrainingService:
                 known = {b for move in player.space for b in move.buttons}
                 player.space.tap(self._holding.tapped & known)
                 player.space.rest(self._idle.idle & known)
+                taught = None
+                if pupils is not None and name in pupils and self._rewards is not None:
+                    pupils[name].follow(player.space)
+                    taught = Taught(pupils[name], self._rewards.paid_score, learns=False)
                 outcomes = []
                 for _ in range(goes):
                     if self._goals is not None and self._goals.enabled:
@@ -1463,6 +1482,7 @@ class TrainingService:
                         max_steps=max_steps or self._max_steps,
                         harness=harness,
                         unstick_after=self._unstick_after,
+                        taught=taught,
                     )
                     watch = eyes.twin() if eyes is not None else None
                     runner.set_watch(watch)
@@ -1529,6 +1549,7 @@ class TrainingService:
         self._where = Whereabouts()
         self._before_play = None
         self._agent = self._new_agent(space)
+        self._use_pupil(Pupil(space, seed=self._seed))
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
         self._unstick_after = self._default_unstick_after
@@ -1683,6 +1704,8 @@ class TrainingService:
                 "starts afresh on the new moves.",
                 agent.algorithm,
             )
+        if self._pupil is not None:
+            self._use_pupil(self._pupil.on(space))
         self._runner = None  # a go is built on the moves it began with
 
     def _settle_diagonals(self) -> None:
@@ -1889,6 +1912,7 @@ class TrainingService:
                 # A still screen is asked about before it is woken or the go given
                 # up (T-1164), where the start is (T-1100) and saves can be made.
                 ask_still=self._ask_before_waking and self._can_save,
+                taught=self._taught() if goes_back else None,
             )
             self._runner.set_start_listens(self._start_listens)
         self._busy = True
@@ -1934,6 +1958,38 @@ class TrainingService:
         finally:
             self._busy = False
         return self._runner
+
+    def _use_pupil(self, pupil: Pupil) -> None:
+        self._pupil = pupil
+        self._lessons_lead = pupil.trusted
+
+    def _taught(self) -> Taught | None:
+        """Lessons for the goes (T-1247): where the reward service can say which score
+        pays, with the AI's own learner of them."""
+        if self._rewards is None or self._pupil is None or self._agent is None:
+            return None
+        self._pupil.follow(self._agent.space)
+        return Taught(self._pupil, self._rewards.paid_score, seed=self._seed)
+
+    def _say_lessons(self, result: EpisodeResult) -> None:
+        """After a go: how the learner of lessons does, and once each time it begins or
+        stops choosing the moves (T-1247)."""
+        pupil = self._pupil
+        if pupil is None or not (result.lessons or result.taught_steps):
+            return
+        log.info("Lessons after go %d: %s", self._episodes, pupil.describe())
+        if pupil.trusted and not self._lessons_lead:
+            log.info(
+                "What the AI learned by trying its moves from the same moment has proved "
+                "better than what it would do otherwise, so from the next go on that "
+                "chooses its moves."
+            )
+        elif self._lessons_lead and not pupil.trusted:
+            log.info(
+                "What the AI learned from lessons no longer does better than what it would "
+                "do otherwise, so it chooses as before again, and goes on learning from them."
+            )
+        self._lessons_lead = pupil.trusted
 
     @contextmanager
     def _flat_out(self) -> Iterator[None]:
@@ -2543,7 +2599,7 @@ class TrainingService:
         why = self._runner.last_reset if self._runner is not None else ""
         earners = describe_earned(result.earned, most=None)  # the whole breakdown (T-877)
         log.info(
-            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s%s%s",
+            "Go %d ended by %s after %d steps (%d frames), %+.1f points%s%s%s%s%s%s%s%s%s",
             self._episodes,
             result.ended_by,
             result.steps,
@@ -2556,6 +2612,7 @@ class TrainingService:
             result.describe_ways(),  # and what going back came to (T-1009)
             result.describe_pressing(),  # and how often it pressed on (T-1011)
             result.describe_aim(),  # and how often it aimed at what it could hit (T-1222)
+            result.describe_lessons(),  # and what it had of lessons (T-1246)
             f": {why}" if result.ended_by in ("reset", "game_over") and why else "",
         )
         if self._agent is not None and self._encoder is not None:
@@ -2568,6 +2625,7 @@ class TrainingService:
                 self._agent.stats(),
                 self._encoder.describe(),
             )
+        self._say_lessons(result)
         self._history.append(record)
         if result.own and result.handover:
             log.info("%s", describe_handover(self._history))  # T-1185

@@ -50,6 +50,7 @@ from retro_ai_lab.core.types import Button, Frame, GameInfo, MemoryRegion
 from retro_ai_lab.emulator.base import EmulatorAdapter
 from retro_ai_lab.emulator.registry import AdapterRegistry
 from retro_ai_lab.learning.learner import Learner
+from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.services import (
     ConnectionService,
     DiscoveryService,
@@ -371,6 +372,28 @@ class Noisy:
         return self._learner.greedy(state)
 
 
+class NoisyPupil(Pupil):
+    """A learner of lessons' best move, but a random one now and then: with none, every
+    judged go it leads would be the same one."""
+
+    share = 0.0
+    chance = np.random.default_rng(0)
+
+    @classmethod
+    def of(cls, pupil: Pupil, random_share: float, seed: int) -> NoisyPupil:
+        if not 0.0 <= random_share <= 1.0:
+            raise ConfigurationError("random_share must be from 0 to 1.")
+        made = cls.from_dict(pupil.to_dict(), space=pupil.space)
+        assert isinstance(made, NoisyPupil)
+        made.share, made.chance = random_share, np.random.default_rng(seed)
+        return made
+
+    def choose(self, row: Any) -> int:
+        if self.chance.random() < self.share:
+            return int(self.chance.choice(self.space.live))
+        return super().choose(row)
+
+
 def goes_from(capture: Sequence[tuple[str, Played, Played]], slot: str) -> tuple[Played, ...]:
     """What each go came to, from the loads of the slot the goes start from: a go
     is the play between one such load and the next. Loads of other slots are looks
@@ -388,17 +411,25 @@ def evaluate(
     goes: int,
     steps: int,
     seed: int,
-) -> tuple[Played, ...]:
-    """Goes with no learning, no searching and no rewinds, from where the game is."""
+) -> tuple[tuple[Played, ...], tuple[int, int]]:
+    """Goes with no learning, no searching and no rewinds, from where the game is, and
+    how many of their steps were chosen by what lessons taught, of how many."""
     agent, harness = training.agent, training.harness
     if agent is None or harness is None:
         raise ConfigurationError("There is no brain to evaluate, or no save states.")
-    adapter.capture = []
+    adapter.capture, pupil = [], training.pupil
     try:
-        training.compete(
-            [("entrant", Noisy(agent, random_share, seed))], goes=goes, max_steps=steps
-        )
-        return goes_from(adapter.capture, harness.slot)
+        results = training.compete(
+            [("entrant", Noisy(agent, random_share, seed))],
+            goes=goes,
+            max_steps=steps,
+            # The AI plays with what lessons taught it (T-1247); random buttons do not.
+            pupils=None
+            if random_share == 1 or pupil is None
+            else {"entrant": NoisyPupil.of(pupil, random_share, seed + 1)},
+        )["entrant"]
+        chosen = sum(r.taught_steps for r in results), sum(r.steps for r in results)
+        return goes_from(adapter.capture, harness.slot), chosen
     finally:
         adapter.capture = None
 
@@ -434,6 +465,7 @@ class Report:
     loads: int = 0
     summary: str = ""
     ai: tuple[Played, ...] = ()
+    by_lessons: tuple[int, int] = (0, 0)  # the judged AI's steps they chose, of all
     random: tuple[Played, ...] = ()
     start: str = ""  # where the console was when the app first saw it (T-1098)
     # Of ``goes``, those the AI played on its own: nothing remembered, no going back (T-1181).
@@ -524,6 +556,7 @@ class Report:
                 for own, lined, aimed in self.lined_thirds()
             ],
             "ai": played(self.ai),
+            "by_lessons": list(self.by_lessons),
             "random": played(self.random),
         }
 
@@ -573,6 +606,9 @@ class Report:
                     f"  {name}: {len(played)} goes, {total(played).describe()}; "
                     f"points a go: median {middle}, best {per_go[-1] if per_go else 0}"
                 )
+            if self.by_lessons[0]:
+                chosen, steps = self.by_lessons
+                lines.append(f"  the AI chose by its lessons on {chosen} of {steps} steps")
         if self.summary:
             lines.append(self.summary)
         return "\n".join(lines)
@@ -676,7 +712,7 @@ def run(
             if eval_goes and training.harness is not None:
                 training.harness.restore()  # the spot the goes start from
                 observation.expect_jump()
-                report.ai = evaluate(
+                report.ai, report.by_lessons = evaluate(
                     training,
                     adapter,
                     EVAL_RANDOM,
@@ -684,7 +720,7 @@ def run(
                     steps=eval_steps,
                     seed=seed + 100,
                 )
-                report.random = evaluate(
+                report.random, _ = evaluate(
                     training, adapter, 1.0, goes=eval_goes, steps=eval_steps, seed=seed + 200
                 )
         finally:

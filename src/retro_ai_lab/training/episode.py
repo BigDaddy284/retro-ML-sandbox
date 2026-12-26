@@ -68,11 +68,13 @@ from retro_ai_lab.training.earned import (
 from retro_ai_lab.training.held import Held, Holding, held
 from retro_ai_lab.training.idle import QUIET, Idle, shows
 from retro_ai_lab.training.keep import keep_life
+from retro_ai_lab.training.lessons import lesson
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
 from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
 from retro_ai_lab.training.shooting import FireAnswers, buttons_that_fire, fired
 from retro_ai_lab.training.shots import WAYS
+from retro_ai_lab.training.taught import Taught
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
 from retro_ai_lab.training.ways import carry
@@ -918,6 +920,11 @@ class EpisodeResult:
     # (T-1222): the aimed steps are among them, and their share of these is how
     # often the AI aims at what it could hit.
     lined_steps: int = 0
+    # Lessons had in the go, and its steps chosen by what they taught (T-1246).
+    lessons: int = 0
+    taught_steps: int = 0
+    # ... and those that played the move a lesson had just found best (T-1248).
+    shown_steps: int = 0
 
     @property
     def succeeded(self) -> bool:
@@ -949,6 +956,20 @@ class EpisodeResult:
             f", had an enemy on a firing line on {self.lined_steps} of {self.own_steps} own "
             f"steps (aiming along it on {self.aimed_steps or 'none'})"
         )
+
+    def describe_lessons(self) -> str:
+        """ ", had 84 lessons, played what one showed best on 200 steps, chose by its
+        lessons on 412 steps", each where there were any (T-1246, T-1248)."""
+        said = []
+        if self.lessons:
+            said.append(f"had {self.lessons} lesson{'' if self.lessons == 1 else 's'}")
+        if self.shown_steps:
+            steps = "1 step" if self.shown_steps == 1 else f"{self.shown_steps} steps"
+            said.append(f"played what one showed best on {steps}")
+        if self.taught_steps:
+            steps = "1 step" if self.taught_steps == 1 else f"{self.taught_steps} steps"
+            said.append(f"chose by its lessons on {steps}")
+        return "".join(f", {part}" for part in said)
 
     def describe_remembered(self) -> str:
         """ ", began with the 187 steps it remembered", or "" when it began with none (T-1014)."""
@@ -1022,6 +1043,9 @@ class EpisodeResult:
             "scored": self.scored,
             "scored_after_aimed": self.scored_after_aimed,
             "lined_steps": self.lined_steps,
+            "lessons": self.lessons,
+            "taught_steps": self.taught_steps,
+            "shown_steps": self.shown_steps,
         }
 
     @classmethod
@@ -1052,6 +1076,9 @@ class EpisodeResult:
                 int(data.get("scored", 0)),
                 int(data.get("scored_after_aimed", 0)),
                 int(data.get("lined_steps", 0)),
+                int(data.get("lessons", 0)),
+                int(data.get("taught_steps", 0)),
+                int(data.get("shown_steps", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1108,6 +1135,7 @@ class EpisodeRunner:
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
         ask_still: bool = False,
+        taught: Taught | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -1143,6 +1171,8 @@ class EpisodeRunner:
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(ask_still, bool):
             raise ConfigurationError("ask_still must be true or false.")
+        if taught is not None and not isinstance(taught, Taught):
+            raise ConfigurationError("taught must be a Taught (or None).")
         if not isinstance(look_ahead, bool):
             raise ConfigurationError("look_ahead must be true or false.")
         if route is not None and not isinstance(route, Route):
@@ -1320,6 +1350,9 @@ class EpisodeRunner:
         # have lasted before it is asked about again, how often the game answered
         # that it plays on, and what this go's log has said of it.
         self._ask_still = ask_still
+        self._taught = taught  # what lessons have taught, and when to have one (T-1246)
+        self._taught_steps = 0
+        self._shown_steps = 0
         self._still_began = -1
         # A sign put off is asked about again (T-1175): the step it was first seen put
         # off at, the questions asked since, and the answers against running.
@@ -1792,6 +1825,9 @@ class EpisodeRunner:
         self._where_wait = WHERE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._lined_steps = 0
+        self._taught_steps = self._shown_steps = 0
+        if self._taught is not None:
+            self._taught.begin_go()
         self._aimed_at = None
         self._last_scored = 0
         self._frames = 0
@@ -2197,6 +2233,8 @@ class EpisodeRunner:
             self._press_on()
             if self._forced:
                 action = self._forced.popleft()  # a way worked out for it (T-1004)
+                if self._taught is not None:
+                    self._taught.let_go()
                 if self._way_left:
                     self._way_left -= 1
                     if self._keeping and not self._way_left:
@@ -2209,8 +2247,18 @@ class EpisodeRunner:
                     self._from_memory += 1
                     from_route = True
             else:
-                with app_work.timed("step: choose"):
-                    action = self._agent.choose(state)
+                if not self._have_lesson(state):
+                    return False
+                taught = self._taught.move if self._taught is not None else None
+                if taught is None:
+                    with app_work.timed("step: choose"):
+                        action = self._agent.choose(state)
+                else:
+                    action = taught
+                    if self._taught is not None and self._taught.shown:
+                        self._shown_steps += 1
+                    else:
+                        self._taught_steps += 1
             if action == WAKE:
                 # A wake press the way remembers (T-1123): the buttons that get a
                 # screen going now, as a wake press is, and nobody's lesson.
@@ -3720,6 +3768,45 @@ class EpisodeRunner:
         since = self._moments.since(0) if self._moments is not None else None
         return carry(since[1]) if since is not None and since[1] else None
 
+    def _have_lesson(self, state: State) -> bool:
+        """Before a step the AI chooses for itself (T-1246): where a choice of the
+        learner of lessons is due, the look for it, a lesson first where one is due, and
+        the choice. A lesson plays the present with several moves off the record, and
+        puts the game back. False if the link dropped."""
+        taught, watch = self._taught, self._watch
+        if taught is None or watch is None or not taught.is_due(self._steps):
+            return True
+        if taught.look(self._steps, watch):
+            score = taught.score
+            knowledge = self._encoder.knowledge
+            watched = sorted(self._signals.watched or ())
+            lives = [knowledge.get(i) for i in watched if i in knowledge]
+            if score is not None and lives:
+                space = self._agent.space
+                brain = space.stands_for(self._agent.greedy(state))
+                try:
+                    fast = self._flat_out() if self._flat_out is not None else nullcontext()
+                    with fast, app_work.timed("step: lesson"):
+                        self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                        worth = lesson(
+                            self._connection,
+                            NOW_SLOT,
+                            space,
+                            moves=taught.to_try(brain),
+                            dice=taught.dice,
+                            frames_per_step=self._frames_per_step,
+                            score=score,
+                            lives=lives,
+                        )
+                        self._connection.call(lambda a: a.load_state(NOW_SLOT))
+                except EmulatorError:
+                    self._ended_by = "disconnected"
+                    self._signals.stop()
+                    return False
+                taught.told(worth, brain)
+        taught.choose()
+        return True
+
     def _look_ahead(self) -> bool:
         """Before a step: has a thing of a kind that has cost a life come near that
         the go has not looked ahead for (T-1052)? Then what the AI is about to do is
@@ -4684,6 +4771,8 @@ class EpisodeRunner:
         self._route_left = 0
         self._pressing = False
         self._times_back += 1
+        if self._taught is not None:
+            self._taught.put_back()
         # The things in sight are those of that moment again: none of them has been
         # looked ahead for from here (T-1052).
         self._minded.clear()
@@ -5044,6 +5133,9 @@ class EpisodeRunner:
             assert self._state is not None
             self._flush(self._state, done=False)
         self._agent.end_episode(self._reward)  # exploring follows results (T-932)
+        if self._taught is not None:
+            with app_work.timed("go: learn from lessons"):
+                self._taught.end_go()  # (T-1246)
         self._last_buttons = frozenset()
         if self._route is not None:
             self._rows_gone()
@@ -5177,6 +5269,9 @@ class EpisodeRunner:
             self._scored,
             self._scored_after_aimed,
             self._lined_steps,
+            self._taught.lessons if self._taught is not None else 0,
+            self._taught_steps,
+            self._shown_steps,
         )
         self._state = None
         return result
