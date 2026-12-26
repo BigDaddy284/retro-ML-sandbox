@@ -73,6 +73,7 @@ from retro_ai_lab.training.curve import (
     describe_own,
     describe_survival,
 )
+from retro_ai_lab.training.dead_screens import DeadScreens
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.diagonals import Diagonals
 from retro_ai_lab.training.episode import (
@@ -398,6 +399,7 @@ class TrainingService:
         self._can_save = False  # the console has save states
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._idle = Idle()  # and which buttons do nothing (T-1231)
+        self._dead_screens = DeadScreens()  # what came after its dead screens (T-1238)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
         self._shooting = FireAnswers()  # and about what its buttons fire (T-1213)
         self._before_play: BeforePlay | None = None  # the screens before play (T-1216)
@@ -1519,6 +1521,7 @@ class TrainingService:
         space = narrow.with_diagonals() if knowledge.diagonals else narrow
         self._holding = Holding()  # the game's answers about holding buttons (T-1112)
         self._idle = Idle()  # and which do nothing (T-1231)
+        self._dead_screens = DeadScreens()
         self._diagonals = Diagonals()
         self._shooting = self._saved_fires(knowledge)
         self._before_play = None
@@ -1850,6 +1853,7 @@ class TrainingService:
                 look_ahead=goes_back and self._look_ahead,
                 holding=self._holding if goes_back else None,
                 idle=self._idle if goes_back else None,
+                dead_screens=self._dead_screens,
                 diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
                 shooting=self._shooting if goes_back else None,
                 fell_at_once=self._discovery.fell_at_once,

@@ -50,6 +50,7 @@ from retro_ai_lab.services.rewards import (
 )
 from retro_ai_lab.training.before_play import BeforePlay
 from retro_ai_lab.training.chance import WALK, last_chance
+from retro_ai_lab.training.dead_screens import DeadScreens
 from retro_ai_lab.training.deaths import DeathWatch
 from retro_ai_lab.training.diagonals import Diagonals, crossed
 from retro_ai_lab.training.earned import (
@@ -1093,6 +1094,7 @@ class EpisodeRunner:
         fall_answered: Callable[[str, bool], None] | None = None,
         holding: Holding | None = None,
         idle: Idle | None = None,
+        dead_screens: DeadScreens | None = None,
         diagonals: Diagonals | None = None,
         shooting: FireAnswers | None = None,
         fell_at_once: Callable[[str, int, int], object] | None = None,
@@ -1122,6 +1124,8 @@ class EpisodeRunner:
             raise ConfigurationError("holding must be a Holding (or None).")
         if idle is not None and not isinstance(idle, Idle):
             raise ConfigurationError("idle must be an Idle (or None).")
+        if dead_screens is not None and not isinstance(dead_screens, DeadScreens):
+            raise ConfigurationError("dead_screens must be a DeadScreens (or None).")
         if diagonals is not None and not isinstance(diagonals, Diagonals):
             raise ConfigurationError("diagonals must be a Diagonals (or None).")
         if shooting is not None and not isinstance(shooting, FireAnswers):
@@ -1264,6 +1268,10 @@ class EpisodeRunner:
         self._holding = holding
         # What the game showed of each button, counted (T-1231).
         self._idle = idle
+        # What came after the dead screens of the goes before, counted (T-1238), and
+        # whether this go has met one with nothing played since.
+        self._dead_screens = dead_screens
+        self._dead_met = False
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
         # The game's answers about what its buttons fire, counted (T-1213).
@@ -1760,6 +1768,7 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
+        self._dead_met = False
         self._idle_from = HELD_AT
         if self._idle is not None and self._idle.settled(self._pressed_by_moves()):
             # Only the idle ones are left to look in on: once a go, not always as far in.
@@ -2122,6 +2131,11 @@ class EpisodeRunner:
             if self._said_dead and self._pressed_in_vain() >= DEAD_PRESSES:
                 self._dead_end(names)
                 return False
+            if self._said_dead and self._dead_screens is not None and not self._dead_met:
+                if self._dead_screens.ends_a_go():
+                    self._game_over_screen()
+                    return False
+                self._dead_met = True
             action = None
             self._count_press()
             self._unsticks += 1
@@ -2646,6 +2660,24 @@ class EpisodeRunner:
             f" (the way it began with: {len(self._route.moves)} steps of it instead of {had})"
             if cut and self._route is not None
             else "",
+        )
+        self._ended_by = "stuck"
+        self._signals.stop()
+
+    def _game_over_screen(self) -> None:
+        """The screen is dead, and in the goes before nothing was played after such a
+        one (T-1238): the go ends "stuck" at once, and what is remembered ends as at
+        :meth:`_dead_end`."""
+        lead = self._same_state + LEAD + self._settled_before()
+        if self._route is not None:
+            self._route.dead_end(lead)
+        log.info(
+            "The game has stood dead since step %d: asked, its buttons change nothing. In "
+            "the goes before, nothing the AI could play came after such a screen, so this "
+            "is the game over screen. The go ends here, and what the AI remembers of it "
+            "ends %d steps before the screen went dead.",
+            self._steps - self._same_state,
+            lead - self._same_state,
         )
         self._ended_by = "stuck"
         self._signals.stop()
@@ -4608,6 +4640,10 @@ class EpisodeRunner:
         lost = self._signals.take_setbacks()
         scored = self._signals.take_scores()
         self._last_scored = scored
+        if self._dead_met and (lost or scored):
+            self._dead_met = False  # play went on after the dead screen (T-1238)
+            assert self._dead_screens is not None
+            self._dead_screens.told(over=False)
         if lost:
             self._setbacks += lost
             if self._first_setback_step is None:
@@ -4889,6 +4925,9 @@ class EpisodeRunner:
             raise ConfigurationError("No episode to finish.")
         if self._ended_by is None:
             self._ended_by = ended_by or "stopped"
+        if self._dead_met and self._ended_by == "stuck":
+            assert self._dead_screens is not None
+            self._dead_screens.told(over=True)
         self._signals.stop()
         if self._connection.is_connected:
             try:
