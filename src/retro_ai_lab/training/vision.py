@@ -333,6 +333,11 @@ class ScreenWatch:
         return self._ground.still
 
     @property
+    def quiet_looks(self) -> int:
+        """Looks running in which the camera has not been seen to move (T-1252)."""
+        return self._ground.quiet
+
+    @property
     def follows_camera(self) -> bool:
         """Whether the camera's moves can be measured well enough on this game to
         count new ground by (T-993). Not when, of the last looks in which it moved, a

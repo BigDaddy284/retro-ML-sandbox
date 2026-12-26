@@ -204,6 +204,12 @@ class Ground:
         return self._scrolls
 
     @property
+    def quiet(self) -> int:
+        """Looks running, this go's and the goes' before it, in which the camera has not
+        been seen to move."""
+        return self._quiet
+
+    @property
     def still(self) -> bool:
         """The camera has not been seen to move for ``STILL_LOOKS`` looks running, this
         go's and the goes' before it (T-1058): a game of one screen, or a room that

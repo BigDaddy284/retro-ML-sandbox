@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 from typing import Any
 
@@ -11,9 +12,10 @@ from retro_ai_lab.core import ConfigurationError, EmulatorError
 from retro_ai_lab.emulator.fake.toy_hopper import DYING_FRAMES, LAYOUT
 from retro_ai_lab.training import EpisodeRunner, episode
 from retro_ai_lab.training.before_play import BeforePlay
+from retro_ai_lab.training.dead_screens import DeadScreens
 from retro_ai_lab.training.episode import NOW_SLOT
 from retro_ai_lab.training.vision import ScreenWatch
-from retro_ai_lab.training.way_out import WAIT, Search, WayOut, find_way_out
+from retro_ai_lab.training.way_out import CAMERA_QUIET, WAIT, Search, WayOut, find_way_out
 from retro_ai_lab.understanding.knowledge import Encoding, Variable, VariableKind
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import FRAMES, Lab, steps
@@ -39,7 +41,7 @@ class Looks:
 
 @pytest.fixture(autouse=True)
 def stands_still(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ScreenWatch, "still", property(lambda self: True))
+    monkeypatch.setattr(ScreenWatch, "quiet_looks", property(lambda self: CAMERA_QUIET))
 
 
 def a_go(
@@ -161,7 +163,7 @@ def test_when_there_is_no_search(lab: Lab, monkeypatch: pytest.MonkeyPatch, why:
     looks = Looks(monkeypatch)
     r, _ = a_go(lab, score=None if why == "no score" else SCORE)
     if why == "scrolls":
-        monkeypatch.setattr(ScreenWatch, "still", property(lambda self: False))
+        monkeypatch.setattr(ScreenWatch, "quiet_looks", property(lambda self: CAMERA_QUIET - 1))
     if why == "no lives":
         nothing_read = property(lambda self: frozenset({"nothing the AI reads"}))
         monkeypatch.setattr(episode.EpisodeSignals, "watched", nothing_read)
@@ -194,6 +196,47 @@ def test_a_dead_screen_is_not_searched(
     for _ in range(WAIT + 5):
         setattr(r, sign, True)
         assert r.step()
+    assert looks.asked == []
+
+
+@pytest.mark.parametrize("sign", ["_said_dead", "_dead_met"])
+def test_a_screen_the_ai_walks_about_on_is_dead_no_more(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, sign: str
+) -> None:
+    """T-1252: on Boss's PC the map after the last kill was a dead screen, and the
+    emptied room after it was taken for one to the end of the go."""
+    looks = Looks(monkeypatch)
+    r, _ = a_go(lab, dead_screens=DeadScreens())
+    steps(r, 5)
+    r._meets_dead_screen(**{sign[1:]: True})
+    assert getattr(r, sign)
+    steps(r, WAIT)
+    assert looks.asked == []  # it has stood about
+    lab.agent.walk = lab.move("right")
+    steps(r, 20)
+    assert len(looks.asked) == 1
+
+
+def test_a_box_that_trembles_is_no_walk(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    looks = Looks(monkeypatch)
+    r, _ = a_go(lab)
+    steps(r, 5)
+    r._meets_dead_screen(said_dead=True)
+    boxes = itertools.cycle([(97 + i, 97, 8, 8) for i in range(6)])
+    monkeypatch.setattr(ScreenWatch, "me", property(lambda self: next(boxes)))
+    steps(r, WAIT + 5)
+    assert looks.asked == []
+
+
+def test_walking_before_the_screen_went_dead_does_not_count(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = Looks(monkeypatch)
+    r, _ = a_go(lab, still=False)
+    steps(r, 20)
+    r._meets_dead_screen(said_dead=True)
+    lab.agent.walk = lab.move()
+    steps(r, WAIT + 10)
     assert looks.asked == []
 
 
