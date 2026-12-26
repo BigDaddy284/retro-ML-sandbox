@@ -424,7 +424,7 @@ each thing on the screen is. It chooses the moves only once it has proved, on
 lessons it had not learned from, to do better than what the AI would have done
 otherwise, and only as long as it does. The log says how it is getting on
 ("Lessons after go 12: ..."), and when it begins or stops choosing. To turn
-lessons off, take out the reward "Each time the score goes up".
+lessons off, take out the reward "Your score goes up".
 
 While a go is being played, the panel's status counts it down under the
 go's line: "This go has 23 s left." For a go that lasts until the game is
