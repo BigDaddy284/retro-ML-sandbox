@@ -147,7 +147,8 @@ def test_luck_is_not_trusted() -> None:
     assert trusted <= 1
 
 
-def test_no_better_than_the_brain_is_no_proof() -> None:
+def test_as_good_as_the_brain_is_enough() -> None:
+    """Until T-1255 it was not: the learner had to be better."""
     p = a_pupil()
     dice = Random(4)
     for _ in range(3):
@@ -157,7 +158,7 @@ def test_no_better_than_the_brain_is_no_proof() -> None:
             p.told(view(place), worth, place)  # the brain knows it already
         p.study()
     own, brain = p.proof
-    assert own == brain == pytest.approx(4 / 3) and not p.trusted
+    assert own == brain == pytest.approx(4 / 3) and p.trusted
 
 
 def test_the_brain_s_move_is_judged_by_what_it_came_to() -> None:
@@ -199,6 +200,35 @@ def test_a_small_edge_must_be_sure() -> None:
     ratio = own.mean() / (own.std() / len(own) ** 0.5)
     p.study()
     assert p.trusted == (ratio > 2) and 1.9 < ratio < 2.1
+
+
+def marked(proofs: list[tuple[float, float]]) -> Pupil:
+    """A learner with these marks, its own and the brain's, judged by them."""
+    p = a_pupil()
+    p._proofs.extend(proofs)
+    p.study()
+    return p
+
+
+def test_a_mark_a_little_under_the_brain_s_does_not_stop_it() -> None:
+    """T-1255: +0.05 against +0.06 is chance, and it had the brain alone play a run that
+    came to a fifth of the points."""
+    p = marked([(2.0, 0.0)] * 60 + [(0.0, 2.2)] * 60 + [(0.0, 0.0)] * LEAST)
+    own, brain = p.proof
+    assert 0 < own < brain and p.trusted
+
+
+def test_a_mark_surely_under_the_brain_s_does() -> None:
+    p = marked([(2.0, 0.0)] * 60 + [(0.0, 2.0)] * 100 + [(0.0, 0.0)] * LEAST)
+    own, brain = p.proof
+    assert 0 < own < brain and not p.trusted
+
+
+def test_the_difference_is_told_move_by_move() -> None:
+    """Both marks jump about, but always together: the brain is a little better each time."""
+    p = marked([(4.0, 4.1), (-2.0, -1.9)] * LEAST)
+    own, brain = p.proof
+    assert own > SURE * 3 / (2 * LEAST) ** 0.5 and own < brain and not p.trusted
 
 
 # ---------------------------------------------------------------- lessons refused and kept
