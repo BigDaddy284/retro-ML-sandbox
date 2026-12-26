@@ -43,18 +43,22 @@ def a_go(
 
 
 class Lessons:
-    """Stands in for the lessons: notes what each was given."""
+    """Stands in for the lessons: notes what each was given. The move ``best`` comes to
+    the most; without one they all come to the same."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, real: bool = False) -> None:
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, *, real: bool = False, best: int | None = None
+    ) -> None:
         self.asked: list[dict[str, Any]] = []
         self.real = real
+        self.best = best
         monkeypatch.setattr(episode, "lesson", self)
 
     def __call__(self, connection: Any, slot: str, space: Any, **kw: Any) -> dict[int, float]:
         self.asked.append({"slot": slot, "space": space, **kw})
         if self.real:
-            return lesson(connection, slot, space, **kw)
-        return {m: float(m == 0) for m in kw["moves"]}
+            lesson(connection, slot, space, **kw)
+        return {m: float(m == self.best) for m in kw["moves"]}
 
 
 def test_lessons_are_asked_and_the_go_is_what_it_was(
@@ -68,24 +72,24 @@ def test_lessons_are_asked_and_the_go_is_what_it_was(
     asked = Lessons(monkeypatch, real=True)
     r, taught = a_go(lab)
     steps(r, 33)
-    # Choices at steps 1, 5, ... 29: a lesson at every second.
-    assert len(asked.asked) == taught.lessons == 4
+    # Choices at steps 1, 5, ... 29: lessons that tell nothing at steps 1, 9 and 25.
+    assert len(asked.asked) == taught.lessons == 3
     assert taught.pupil.lessons == 0  # not learned from yet
     result = r.finish()
     assert lab.game.snapshot() == memory and lab.agent.learned == learned
-    assert taught.pupil.lessons == 4
-    assert (result.lessons, result.taught_steps) == (4, 0)
+    assert taught.pupil.lessons == 3
+    assert (result.lessons, result.taught_steps, result.shown_steps) == (3, 0, 0)
     assert (result.steps, result.frames, result.reward) == (was.steps, was.frames, was.reward)
 
 
 def test_what_a_lesson_is_asked_with(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = Lessons(monkeypatch)
+    asked = Lessons(monkeypatch, best=0)
     told: list[tuple[dict[int, float], int]] = []
     r, taught = a_go(lab)
     monkeypatch.setattr(taught, "told", lambda worth, brain: told.append((worth, brain)))
     jump = lab.move("a", "right")
     monkeypatch.setattr(lab.agent, "greedy", lambda state: jump)
-    steps(r, 5)
+    steps(r, 1)
     assert asked.asked == [] and NOW_SLOT not in lab.saved
     assert r.step()
     (got,) = asked.asked
@@ -104,7 +108,7 @@ def test_an_idle_button_s_move_stands_for_the_one_without(
     r, _ = a_go(lab)
     lab.space.rest(["b"])
     monkeypatch.setattr(lab.agent, "greedy", lambda state: lab.move("b", "right"))
-    steps(r, 6)
+    steps(r, 2)
     assert set(asked.asked[0]["moves"]) <= set(lab.space.live)
     assert lab.move("right") in asked.asked[0]["moves"]
 
@@ -124,11 +128,32 @@ def test_a_trusted_learner_s_move_is_played_and_held(
     assert played == [lab.agent.walk] + [still] * 19
     assert lab.agent.asked == before + 1
     result = r.finish()
-    assert (result.taught_steps, result.lessons) == (19, 2)
+    assert (result.taught_steps, result.shown_steps, result.lessons) == (19, 0, 2)
     # Each go counts its own.
     r.begin()
     assert r.step()
     assert r.finish().taught_steps == 0
+
+
+def test_the_best_move_of_a_lesson_is_played_and_held(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jump = lab.move("a")
+    asked = Lessons(monkeypatch, best=jump)
+    r, taught = a_go(lab)
+    # The brain's own move is always among those tried.
+    monkeypatch.setattr(taught, "to_try", lambda brain: (0, brain, jump))
+    played = []
+    for _ in range(12):
+        assert r.step()
+        played.append(r.last_action)
+    assert played == [lab.agent.walk] + [jump] * 11
+    assert len(asked.asked) == 3  # at steps 1, 5 and 9
+    result = r.finish()
+    assert (result.shown_steps, result.taught_steps, result.lessons) == (11, 0, 3)
+    r.begin()
+    assert r.step()
+    assert r.finish().shown_steps == 0
 
 
 def test_a_way_played_ends_what_was_held(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -177,10 +202,10 @@ def test_a_link_that_drops_in_a_lesson_ends_the_go(
 
     monkeypatch.setattr(episode, "lesson", gone)
     r, _ = a_go(lab)
-    steps(r, 5)
+    steps(r, 1)
     assert not r.step()
     result = r.finish()
-    assert result.ended_by == "disconnected" and result.steps == 5
+    assert result.ended_by == "disconnected" and result.steps == 1
 
 
 def test_a_lesson_is_played_at_full_speed(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -220,9 +245,14 @@ def test_the_result_says_so() -> None:
     assert some.describe_lessons() == ", had 1 lesson, chose by its lessons on 1 step"
     more = EpisodeResult(10, 40, 0.0, "stuck", 3, lessons=84, taught_steps=412)
     assert more.describe_lessons() == ", had 84 lessons, chose by its lessons on 412 steps"
-    assert EpisodeResult.from_dict(more.to_dict()) == more
+    shown = EpisodeResult(10, 40, 0.0, "stuck", 3, lessons=84, taught_steps=9, shown_steps=1)
+    assert shown.describe_lessons() == (
+        ", had 84 lessons, played what one showed best on 1 step, chose by its lessons on 9 steps"
+    )
+    for result in (more, shown):
+        assert EpisodeResult.from_dict(result.to_dict()) == result
     old = plain.to_dict()
-    del old["lessons"], old["taught_steps"]
+    del old["lessons"], old["taught_steps"], old["shown_steps"]
     assert EpisodeResult.from_dict(old) == plain
 
 

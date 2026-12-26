@@ -416,11 +416,13 @@ was pay for dying). Health is left as it was, since games fill it up from
 nothing, and so is a value that only ever switches between 0 and 255.
 
 In a game where the score pays for every rise (one played on one screen, or
-one whose buttons fire shots), the AI also has lessons. Every eighth step or
+one whose buttons fire shots), the AI also has lessons. Every fourth step or
 so it stops, plays that same moment with up to nine of its moves, off the
 record, and sees which brought the most points and which cost a life. Then it
-carries on from where it was. What it learns that way goes by exactly where
-each thing on the screen is. It chooses the moves only once it has proved, on
+carries on from where it was, with the best of them. Where the moves all come
+to the same, as on an empty screen, it asks less often. What it learns that
+way goes by exactly where each thing on the screen is. Where no lesson has
+just shown the best move, it chooses only once it has proved, on
 lessons it had not learned from, to do better than what the AI would have done
 otherwise, and only as long as it does. The log says how it is getting on
 ("Lessons after go 12: ..."), and when it begins or stops choosing. To turn

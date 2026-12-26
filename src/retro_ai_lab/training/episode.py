@@ -923,6 +923,8 @@ class EpisodeResult:
     # Lessons had in the go, and its steps chosen by what they taught (T-1246).
     lessons: int = 0
     taught_steps: int = 0
+    # ... and those that played the move a lesson had just found best (T-1248).
+    shown_steps: int = 0
 
     @property
     def succeeded(self) -> bool:
@@ -956,11 +958,14 @@ class EpisodeResult:
         )
 
     def describe_lessons(self) -> str:
-        """ ", had 84 lessons and chose by them on 412 steps", or "" where it had none
-        and chose none so (T-1246)."""
+        """ ", had 84 lessons, played what one showed best on 200 steps, chose by its
+        lessons on 412 steps", each where there were any (T-1246, T-1248)."""
         said = []
         if self.lessons:
             said.append(f"had {self.lessons} lesson{'' if self.lessons == 1 else 's'}")
+        if self.shown_steps:
+            steps = "1 step" if self.shown_steps == 1 else f"{self.shown_steps} steps"
+            said.append(f"played what one showed best on {steps}")
         if self.taught_steps:
             steps = "1 step" if self.taught_steps == 1 else f"{self.taught_steps} steps"
             said.append(f"chose by its lessons on {steps}")
@@ -1040,6 +1045,7 @@ class EpisodeResult:
             "lined_steps": self.lined_steps,
             "lessons": self.lessons,
             "taught_steps": self.taught_steps,
+            "shown_steps": self.shown_steps,
         }
 
     @classmethod
@@ -1072,6 +1078,7 @@ class EpisodeResult:
                 int(data.get("lined_steps", 0)),
                 int(data.get("lessons", 0)),
                 int(data.get("taught_steps", 0)),
+                int(data.get("shown_steps", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad go result: {exc}") from exc
@@ -1345,6 +1352,7 @@ class EpisodeRunner:
         self._ask_still = ask_still
         self._taught = taught  # what lessons have taught, and when to have one (T-1246)
         self._taught_steps = 0
+        self._shown_steps = 0
         self._still_began = -1
         # A sign put off is asked about again (T-1175): the step it was first seen put
         # off at, the questions asked since, and the answers against running.
@@ -1817,7 +1825,7 @@ class EpisodeRunner:
         self._where_wait = WHERE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._lined_steps = 0
-        self._taught_steps = 0
+        self._taught_steps = self._shown_steps = 0
         if self._taught is not None:
             self._taught.begin_go()
         self._aimed_at = None
@@ -2247,7 +2255,10 @@ class EpisodeRunner:
                         action = self._agent.choose(state)
                 else:
                     action = taught
-                    self._taught_steps += 1
+                    if self._taught is not None and self._taught.shown:
+                        self._shown_steps += 1
+                    else:
+                        self._taught_steps += 1
             if action == WAKE:
                 # A wake press the way remembers (T-1123): the buttons that get a
                 # screen going now, as a wake press is, and nobody's lesson.
@@ -5260,6 +5271,7 @@ class EpisodeRunner:
             self._lined_steps,
             self._taught.lessons if self._taught is not None else 0,
             self._taught_steps,
+            self._shown_steps,
         )
         self._state = None
         return result

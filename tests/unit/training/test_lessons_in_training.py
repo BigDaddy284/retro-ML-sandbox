@@ -58,13 +58,14 @@ def a_go(t: TrainingService) -> None:
         assert t.step()
 
 
-def asked(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
-    """Every lesson asked from here on, answered without playing."""
+def asked(monkeypatch: pytest.MonkeyPatch, *, tells: bool = True) -> list[dict[str, object]]:
+    """Every lesson asked from here on, answered without playing: that the first move
+    tried was the best, or with ``tells`` off that they all came to the same."""
     out: list[dict[str, object]] = []
 
     def lesson(connection: object, slot: str, space: ActionSpace, **kw: object) -> dict[int, float]:
         out.append(kw)
-        return {m: float(m == kw["moves"][0]) for m in kw["moves"]}  # type: ignore[index]
+        return {m: float(tells and m == kw["moves"][0]) for m in kw["moves"]}  # type: ignore[index]
 
     monkeypatch.setattr(episode, "lesson", lesson)
     return out
@@ -109,7 +110,7 @@ def test_no_lessons_where_going_back_is_off(lab: Lab, monkeypatch: pytest.Monkey
 def test_a_trusted_learner_plays_and_the_log_says_when_it_begins_and_stops(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    asked(monkeypatch)
+    asked(monkeypatch, tells=False)
     t = lab.training(max_steps=40)
     lab.connect()
     the_score_pays(lab)
@@ -156,7 +157,7 @@ def test_what_lessons_taught_is_saved_and_picked_up(
     # It led before the app was closed: nothing new to say.
     with caplog.at_level(logging.INFO, logger=LOG):
         monkeypatch.setattr(again, "study", lambda: None)
-        asked(monkeypatch)
+        asked(monkeypatch, tells=False)
         the_score_pays(lab)
         walking_right(t, monkeypatch)
         a_go(t)
