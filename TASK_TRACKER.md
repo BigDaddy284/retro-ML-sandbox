@@ -195,6 +195,9 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1251 | Where nothing pays any more on a screen that stands still, a go looks for the way to another screen and takes it. | 8 | Done | – | see PR #452 |
+| T-1250 | A search for the way out of an emptied room: from a save each direction is held, then a second one, until the picture is another one or the score rises. Nothing asks for it yet. | 8 | Done | – | see PR #452 |
+| T-1249 | The learner of lessons studies each lesson less and lets go of what the lessons do not keep asking for, so that it does not learn luck by heart. Better on recorded lessons, worse in play. | 8 | Dropped after measuring | – | – |
 | T-1248 | The AI plays on with the best move a lesson found, and asks for lessons where they tell something. Through the app, 75 lessons in 100 told it nothing. | 8 | Done | – | see its PR |
 | T-1247 | The app's training has lessons: each AI has a learner of them, saved with it, told about in the log, and playing with it in races. Only where the score row pays. | 8 | Done | – | see its PR |
 | T-1246 | A go asks for lessons as it is played, and where the learner of them is trusted it chooses the moves instead of the brain. Only where the caller says that the score pays. Nobody hands it to a go yet. | 8 | Done | – | see its PR |
@@ -3293,6 +3296,45 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1251 – A go takes the way out
+- **Status:** Done
+- **Phase:** 8 (`docs/superpowers/specs/2026-12-26-way-out-design.md`, part 2).
+- **Why:** on Boss's Smash T.V. the AI clears the first room by about step 600 and then walks round it until the go ends 600 steps on. The two goes that left it were the two best of the night.
+- **Objective:** a go leaves an emptied room by itself.
+- **Scope:** `WayOut` in `training/way_out.py`, `training/episode.py`, `training/service.py`, tests, the documents. **Not in it:** races, which have no saves.
+- **Acceptance criteria:**
+  1. A search is due when the score that pays has not risen for 60 of the go's own steps, the screen stands still, no list of moves is being played and there are lives to read; not before, and not without a score that pays.
+  2. A search that leads to no other room doubles the wait, to 480 steps at most, in later goes too. Another room sets it back to 60. Its direction is tried first the next time.
+  3. The game is put back before the way found is played, and the way is played through the ordinary step. A search for nothing leaves the go as it was.
+  4. The log says in plain words what was found and how. A link that drops ends the go as elsewhere.
+  5. Training hands it to its goes where going back is on; a race does not get it.
+  6. `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Test plan:** one test or more for each criterion, a real search in a go of the practice game that finds nothing and changes nothing, deliberate breaks for each. The free console shooter, four seeds, must not get worse than T-1248 (271, 325, 272 and 323 points a go). Boss's PC when he next allows it.
+- **Result:** 51 new tests, no older one changed, 56 deliberate breaks caught. The free console shooter judged alone (180 console minutes, 20 goes, seeds 0 to 3): 261, 262, 281 and 303 points a go against 112, 132, 132 and 143 for random buttons. With T-1248 it was 271, 325, 272 and 323. The mean is 277 against 298, less than what two seeds of one build lie apart, so it can't be told from no change. That game has no rooms: 0 to 6 searches a run, 1.3 to 1.7 seconds each, and none found another room. **Not checked yet:** a room left by it in the real game, which needs Boss's PC.
+
+### T-1250 – A search for the way out
+- **Status:** Done
+- **Phase:** 8 (`docs/superpowers/specs/2026-12-26-way-out-design.md`, part 1).
+- **Objective:** from a save, find moves that lead to another screen, in any game of rooms, naming none.
+- **Scope:** `training/way_out.py` (new), tests, the documents. **Not in it:** when it is asked, and playing what it finds (T-1251).
+- **Acceptance criteria:**
+  1. The share of the picture's 8 by 8 blocks that differ is told, and pictures of another size are wholly different.
+  2. Every direction alone is tried before any two, the one asked for first; a second leg is never straight back.
+  3. A door straight ahead and one that needs a slide along the wall are found, and the moves given lead there when played one a step.
+  4. A life lost, a picture that comes and goes, and a screen known from before play are no way out. A rise of the score ends the search too, and is told apart from another room.
+  5. Where the picture becomes another one with nothing held, there is no search.
+  6. The time it may take is kept to. Without lives, directions or a picture it says no, or refuses plainly.
+- **Test plan:** a made-up console of rooms with doors, walls, a pit and a map; deliberate breaks for each criterion.
+
+### T-1249 – Lessons are not learned by heart
+- **Status:** Dropped after measuring. None of it is in the app.
+- **Phase:** 8 (goal 2 of `docs/superpowers/specs/2026-12-26-lessons-design.md`: learn from lessons what holds at other moments).
+- **Why:** 500 batches after every go teach the luck of a lesson by heart. The recorded lessons of four runs on the free console shooter (549 to 592 each) were learned again and tried on the lessons of the other runs: with 500 batches a go the choices came to +0.16 against the average move, with as many batches as the go had lessons and 0.3% taken off the weights after each, +0.26.
+- **Acceptance criterion it failed:** on that shooter the AI judged alone (180 console minutes, 20 goes, seeds 0 to 3) does at least as well as in T-1248.
+- **Result:** 55, 205, 131 and 219 points a go, against 271, 325, 272 and 323 with T-1248 (random buttons: 112, 128, 150 and 129). In training the lessons proved themselves better than before in all four runs (+0.23, +0.29, +0.17 and +0.15 against +0.20, +0.20, +0.11 and +0.12), and on the lessons its own runs met it still chose better than T-1248's learner (+0.24 against +0.17).
+- **What it teaches:** a better mark on lessons is not better play, so a change to the learner is judged by the bench alone. Why is not known. What was seen is that this learner fires with nearly every move and hardly ever only moves, where T-1248's moves without firing on a fifth or more of the lessons' moments. A lesson looks 24 steps ahead, so it cannot tell what a place is worth later on.
+- **On Smash T.V. (Boss's PC, 26 Dec):** learned from 1,191 lessons with 27 moves, 150 batches gave +0.23, 500 gave +0.16 and 3,000 gave +0.11 on lessons kept back, and always holding the one best move gave +0.28. So many lessons do not yet teach more there than one good habit. Playing alone it made 31,010 points a go (10 goes from the same save), 43,100 per 1,000 steps, where random buttons made 48,100 in training.
 
 ### T-1248 – The best move of a lesson is played
 - **Status:** Done

@@ -428,6 +428,13 @@ otherwise, and only as long as it does. The log says how it is getting on
 ("Lessons after go 12: ..."), and when it begins or stops choosing. To turn
 lessons off, take out the reward "Your score goes up".
 
+In such a game the AI also looks for the way out of a room it has emptied. When
+the score has not gone up for 60 steps on a screen that stands still, it tries
+from that moment, off the record, to walk each way and then each other way from
+there, for 15 seconds at most. If one leads to another screen, or makes the
+score go up, it walks it. The log says so ("holding ... leads to another
+screen"). If none does, it waits twice as long before it looks again.
+
 While a go is being played, the panel's status counts it down under the
 go's line: "This go has 23 s left." For a go that lasts until the game is
 over it is the wait instead, "This go ends if nothing is paid in the next
