@@ -5,6 +5,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Added
+- T-1246: lessons in a go. As the AI plays, it stops at every eighth step or so, plays that moment with several moves off the record, and carries on from where it was. Once what it learned from them has proved better than its own choice, that makes the moves. Only where the score pays for every rise, so a game with ground to get along is played as before. The app's training does not use it yet.
 - T-1245: a learner of its own for lessons. It learns which move came to most from the exact view of the screen, and every new lesson first tests it: its choice against the average move and against what the AI would have done otherwise. Only while it does clearly better can it be trusted to choose. Nothing asks it yet.
 - T-1244: the app can play one lesson: the same saved moment with several of the AI's moves, each held for a third of a second or so and followed by the same moves drawn by chance, to see which came to most points and which cost a life. None of it counts as play. Nothing asks for a lesson yet.
 - T-1243: the app can say exactly where each thing round the player is, how big it is and where it will be in half a second, as numbers an AI can learn from. What the AI is told of the screen today ("something that moves: close, to the left") is too rough to choose a move by. Nothing uses it yet: it is the first part of learning from lessons, where the AI tries several moves from the same moment and learns which was best.

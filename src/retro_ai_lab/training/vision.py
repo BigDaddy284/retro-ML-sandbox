@@ -1037,6 +1037,12 @@ class ScreenWatch:
             out.extend(self._firing(others, hurts | self.costly(), mx, my))
         return tuple(out)
 
+    @property
+    def screen_width(self) -> int | None:
+        """How wide the last screen looked at was (T-1246); None before the first look."""
+        shown = self._shown[0]
+        return None if shown is None else shown.width
+
     def things(self) -> tuple[Thing, ...]:
         """What is in sight at the last look beside the player, for the exact view of it
         (T-1243): each thing's track and box, the player's own shots marked."""
