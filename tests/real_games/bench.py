@@ -61,7 +61,7 @@ from retro_ai_lab.services import (
 from retro_ai_lab.storage import BrainStore, GoalStore, KnowledgeStore, RewardStore, WayStore
 from retro_ai_lab.training import Mode, TrainingService
 from retro_ai_lab.training.episode import KILL_SOON
-from retro_ai_lab.training.service import KEEPS_PER_GO, OWN_EVERY
+from retro_ai_lab.training.service import KEEPS_PER_GO, OWN_EVERY, RACE_SLOT
 from retro_ai_lab.understanding import Encoding, Evidence, VariableKind
 
 PROG = "python -m tests.real_games.bench"
@@ -414,8 +414,8 @@ def evaluate(
 ) -> tuple[tuple[Played, ...], tuple[int, int]]:
     """Goes with no learning, no searching and no rewinds, from where the game is, and
     how many of their steps were chosen by what lessons taught, of how many."""
-    agent, harness = training.agent, training.harness
-    if agent is None or harness is None:
+    agent = training.agent
+    if agent is None or training.harness is None:
         raise ConfigurationError("There is no brain to evaluate, or no save states.")
     adapter.capture, pupil = [], training.pupil
     try:
@@ -429,7 +429,7 @@ def evaluate(
             else {"entrant": NoisyPupil.of(pupil, random_share, seed + 1)},
         )["entrant"]
         chosen = sum(r.taught_steps for r in results), sum(r.steps for r in results)
-        return goes_from(adapter.capture, harness.slot), chosen
+        return goes_from(adapter.capture, RACE_SLOT), chosen  # a race's own (T-1256)
     finally:
         adapter.capture = None
 

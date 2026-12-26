@@ -918,6 +918,7 @@ where the game is, as before.
 What is written down waits for that first Start. Until you press it, closing
 the app or the emulator, a link that drops, changing a setting of the AI,
 loading a saved AI or playing yourself for a while does not lose the way.
+Nor does racing your saved AIs, before that Start or after it.
 Starting the AI from scratch does, as it is meant to.
 
 On BizHawk the save states the app asks for are files in a folder `states`
