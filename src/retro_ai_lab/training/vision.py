@@ -69,6 +69,9 @@ FIRST_LOOK_REACH = 16  # pixels from where the player was found, at a go's first
 PART_REACH = 128  # pixels across within which a thing is in the brain's view (T-978)
 # Sightings in a row a thing must have moved between to be taken as moving (T-1086).
 MOVING_LOOKS = 3
+# A thing narrower or lower than this is not aimed at for moving (T-1242): a spark, a
+# digit's stroke, a drop of blood.
+AIM_LEAST = 6
 NEAR = 48  # pixels across within which a thing is "close" rather than "coming"
 LEVEL = 8  # pixels within which a thing is level with the player, or on top of it
 HIDE_MARGIN = 1  # pixels round the player's own colours left out with it (its outline)
@@ -1036,16 +1039,30 @@ class ScreenWatch:
     def _firing(
         self, others: list[Track], targets: set[str], mx: int, my: int
     ) -> list[tuple[str, int]]:
-        """The two firing seats (T-1197): which firing line the nearest thing of a kind
-        in ``targets`` lies on, 1 to 8 (0 for none), and whether the last shot went
-        along it (2), another way (1), or is not known (0). The targets are the kinds
-        found to hurt and every kind that ever cost a life (T-1210): in a crowded game
-        most touches cost nothing, and hardly any kind is found to hurt."""
+        """The two firing seats (T-1197): which firing line the target lies on, 1 to 8
+        (0 for none), and whether the last shot went along it (2), another way (1), or
+        is not known (0).
+
+        The target is the nearest thing on a line that is moving now, and is no speck
+        (:data:`AIM_LEAST`), whatever its kind (T-1242). Only where there is none is it
+        the nearest of a kind in ``targets``, the kinds found to hurt and every kind
+        that ever cost a life (T-1210): that takes in a gun that stands still, but also
+        a door somebody died in front of."""
+        moving = [t for t in others if min(t.width, t.height) >= AIM_LEAST and _moving(t)]
+        line = self._nearest_line(moving, mx, my)
+        if line is None:
+            line = self._nearest_line([t for t in others if t.kind in targets], mx, my)
+        if line is None:
+            return [("screen:line", 0), ("screen:aim", 0)]
+        aim = self._lines.aim(self._step)
+        return [("screen:line", line + 1), ("screen:aim", 0 if aim is None else 1 + (aim == line))]
+
+    def _nearest_line(self, things: list[Track], mx: int, my: int) -> int | None:
+        """The firing line that the nearest of ``things`` lies on, of those that lie on
+        one, seen from (``mx``, ``my``)."""
         counted = sorted(self._lines.lines)
         best: tuple[int, float, int] | None = None  # how near, how far off the line, which
-        for t in others:
-            if t.kind not in targets:
-                continue
+        for t in things:
             dx, dy = t.centre[0] - mx, t.centre[1] - my
             if abs(dx) > PART_REACH:
                 continue
@@ -1059,11 +1076,7 @@ class ScreenWatch:
                 key = (abs(dx) + abs(dy), off, d)
                 if best is None or key < best:
                     best = key
-        if best is None:
-            return [("screen:line", 0), ("screen:aim", 0)]
-        line = best[2]
-        aim = self._lines.aim(self._step)
-        return [("screen:line", line + 1), ("screen:aim", 0 if aim is None else 1 + (aim == line))]
+        return None if best is None else best[2]
 
     def costly(self) -> frozenset[str]:
         """The kinds a life was ever put down to, however often each was then met

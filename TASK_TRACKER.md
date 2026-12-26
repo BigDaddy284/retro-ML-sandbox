@@ -195,7 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
-| T-1241 | A score that rises after the game over screen counts as play only where the game is being played. On Boss's Smash T.V. (26 Dec) the high score is written there; once the app followed that value too, it took it for play going on and stopped ending goes at that screen after 29 of them. | 8 | Done | – | see PR (T-1241) |
+| T-1242 | What the AI aims at is first of all a thing that keeps moving. On Boss's Smash T.V. (26 Dec) only 54% of its targets were enemies: the kinds a life was ever put down to take in doors, blood and floor. Of the things on a firing line that moved between each of their last three sightings and are no speck, 84% were. | 8 | Done | – | see PR (T-1241, T-1242) |
+| T-1241 | A score that rises after the game over screen counts as play only where the game is being played. On Boss's Smash T.V. (26 Dec) the high score is written there; once the app followed that value too, it took it for play going on and stopped ending goes at that screen after 29 of them. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1240 | The AI finds out during play whether what it goes by is itself, and learns its looks again where it is not. On Boss's Smash T.V. (26 Dec) it learned its colours in the empty first room, mostly a green its enemies have too: its box lay on the player in 1 look of 5, on clumps of enemies otherwise. | 8 | Done | – | see PR (T-1239, T-1240) |
 | T-1239 | The app finds out which fire buttons turn with the pad and which keep the way last fired. On Boss's Smash T.V. (26 Dec) A fires the way the pad points and B the way A last fired, wherever the player walks. The app took both to turn, so the aim it told the AI was wrong for most shots of B. | 8 | Done | – | see PR (T-1239, T-1240) |
 | T-1238 | A go ends at the game over screen, once the game has shown that nothing comes after it. On Boss's Smash T.V. a third of every go was played after the game was over, on the screens that follow, and the AI learned from it. | 8 | Done | see the section | see its PR |
@@ -3286,6 +3287,32 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1242 – What moves is aimed at first
+- **Status:** Done
+- **Phase:** 8 (follows T-1240 and the twelfth check on Boss's PC, 26 Dec; T-1197 and T-1210 are the firing seats and their targets).
+- **Why (measured, 26 Dec):** with its box on the player (T-1240) the AI is told about the nearest thing on a firing line of a kind that a life was ever put down to. On 998 pictures of Smash T.V. in a row that was a soldier (told by colour) in 54% of the looks with a target, and the line it was told had a soldier on it in 62% of the looks where one was on a line; doors, blood and the score's digits were most of the rest. Nine ways to choose were compared on the same pictures:
+
+  | targets | looks with one (of 608) | a soldier | its line has a soldier, of the 555 looks with a soldier on a line |
+  |---|---|---|---|
+  | the kinds that hurt or ever cost a life (now) | 463 | 54% | 48% |
+  | ... of these, those that ever moved | 419 | 69% | 56% |
+  | anything that moved between each of its last three sightings (T-1086) | 528 | 66% | 62% |
+  | ... and is at least 6 by 6 pixels | 500 | 84% | 69% |
+  | the same, and what is taken now only where no such thing is on a line | 550 | 78% | 72% |
+
+- **Objective:** the nearest thing on a line that is moving now and is no speck is the target. Only where there is none is it, as before, the nearest of a kind that hurts or ever cost a life: an enemy that stands still (a gun on a wall) can still be aimed at.
+- **Scope:** `training/vision.py`, tests, the documents. **Not in it:** the parts `screen:mover` and `screen:hurts`, `threats()`, which look ahead for a life; whether a thing is worth points.
+- **Acceptance criteria:**
+  1. A thing that moved between each of its last three sightings and is at least 6 pixels wide and tall is a target whatever its kind, also where no life was ever lost.
+  2. It is taken before a nearer thing of a costly kind that stands still; of two that move, the nearer.
+  3. One that stopped, one seen to move only once and one smaller than 6 pixels either way are not targets for moving; of a kind that hurts or cost a life they are, where nothing on a line moves.
+  4. The player's own shots are never targets, and `PART_REACH` and `LEVEL` hold as before.
+  5. Every existing test passes unchanged, or its change is named here with the reason; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_aims_at_what_moves.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** made-up screens, look by look, for 1 to 4. Deliberate breaks for each.
+
+- **Report (26 Dec):** 14 cases in `test_aims_at_what_moves.py`; no existing test changed. 19 deliberate breaks, all noticed. The whole suite runs in CI. Whether the AI scores more with it is not known: the comparison above is of what it aims at, on recorded pictures. In the same check goes played with random buttons made 48,100 points per 1,000 play steps and the AI, with its box on the player, 29,200 to 41,400, so what it is told is not all that holds it back.
 
 ### T-1241 – Only play counts as play after the game over screen
 - **Status:** Done
