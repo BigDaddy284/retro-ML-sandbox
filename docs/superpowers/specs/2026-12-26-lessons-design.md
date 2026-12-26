@@ -44,8 +44,8 @@ move it was. Either alone has not been shown to be enough.
 2. A small network of its own learns from lessons which move is best, from **the exact
    places** of the things round the player.
 3. Once that network has shown on lessons it had not learned from that its choice is
-   worth more than a move at random and more than any one move, it chooses the moves
-   the ordinary brain would have chosen. If that stops being so, the brain does again.
+   worth more than a move at random and more than the ordinary brain's, it chooses the
+   moves the ordinary brain would have chosen. If that stops being so, the brain does again.
 4. What it learned is saved with the AI and goes on from there.
 
 ## Non-goals
@@ -68,8 +68,11 @@ move it was. Either alone has not been shown to be enough.
   Shown to work above. It costs console time, and it only takes over where it has shown
   itself better, so no other game can be hurt by it.
 - **B. The exact view as more inputs of today's brain, no lessons.** No console time.
-  Changes what every saved brain sees, and learning from single steps is what
-  failed so far (see the plan's note on the comparison that was run).
+  Tried in
+  scratch (26 Dec, three seeds, a move held for 4 steps, only the score and the lives as
+  its pay): 170 to 200 after 10 goes of play, 197 to 360 after 20 to 50, no better with
+  more of it. Better than random buttons, not as good as lessons, and 20 goes are about
+  what Boss's PC plays in an hour and a half. It may help later as a second teacher.
 - **C. Try every move at every step and never learn.** The best scores of all, but the
   game would crawl on a real emulator, and it is not learning to play.
 
@@ -89,8 +92,10 @@ These are Claude's choices under Boss's standing instruction to decide and go on
    in, less `LIFE` for a life lost, where the try ends. Read from the values the AI
    takes for the score and the lives.
 3. **The learner of lessons.** A network (the app's own `Network`) trained on what each
-   move came to against the lesson's mean. Before a lesson is learned from, the
-   network's choice on it is noted: that is its proof.
+   move came to against the lesson's mean. It learns between
+   goes, and each lesson of a go is first a test of what it knew before the go: what its
+   choice came to there against the average move and against the brain's. That is its
+   proof.
 4. **In a go.** Every 4th step of the AI's own it chooses, and holds that. Lessons are
    asked at such steps, within the time limit, in games where the score pays (the row
    "score rises", T-1089 and T-1226).

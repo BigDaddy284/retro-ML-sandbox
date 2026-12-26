@@ -195,6 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1245 | The learner of lessons: a small network that learns from the exact view which move came to most, and that is judged on each lesson before it learns from it. It is trusted only once its choices there are worth more than a move at random and more than the brain's. Nothing asks it yet. | 8 | Done | – | see its PR |
+| T-1244 | One lesson, asked off the record: from a saved moment each of some moves is held for 8 steps and followed by the same 16 moves drawn by chance, and what each came to (rises of the score, less a life lost) is told. Nothing asks for one yet. | 8 | Done | – | see its PR |
 | T-1243 | The exact view: where each thing round the player is, how big it is and where it will be in a moment, as numbers a network can learn from. What the brain is told today is too rough to choose a move by: on moments from goes it had not seen a network picked no better from it than one move made always (26 Dec, free console shooter); from this view it picked nearly twice as well. | 8 | Done | – | see its PR |
 | T-1242 | What the AI aims at is first of all a thing that keeps moving. On Boss's Smash T.V. (26 Dec) only 54% of its targets were enemies: the kinds a life was ever put down to take in doors, blood and floor. Of the things on a firing line that moved between each of their last three sightings and are no speck, 84% were. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1241 | A score that rises after the game over screen counts as play only where the game is being played. On Boss's Smash T.V. (26 Dec) the high score is written there; once the app followed that value too, it took it for play going on and stopped ending goes at that screen after 29 of them. | 8 | Done | – | see PR (T-1241, T-1242) |
@@ -3288,6 +3290,38 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1245 – The learner of lessons, and its proof
+- **Status:** Done
+- **Phase:** 8 (third part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 3, 4 and 6; and goal 3: it may only lead where it has shown that it does better, so that no game is hurt by it.
+- **Objective:** a learner that is told lessons (an exact view and what each move tried came to), learns between goes, chooses a move for a view, says whether its choices can be trusted, and can be saved.
+- **Scope:** `learning/pupil.py` (new), tests, the documents. **Not in it:** asking it in a go, and where it is saved (T-1246).
+- **Acceptance criteria:**
+  1. It learns which move is best from the view, also from lessons that tried only some of the moves. It chooses among the moves that differ.
+  2. Lessons of a go are judged by what it knew before that go, since moments of one go are alike. What is judged: what its choice among the moves tried came to, against the average of the moves tried; and the same for the move the AI's brain would have made, which every lesson tries.
+  3. It is trusted from `LEAST` judged lessons on, while over the last `JUDGED` its choices came to clearly more than the average (`SURE` standard errors) and to more than the brain's. Where nothing can be told from the view, or the brain does as well, it is not.
+  4. It keeps the last `KEPT` lessons. Saved and loaded it chooses the same, is as trusted, and still has its lessons. Bad data is refused. With more moves (diagonals found) it learns afresh from the lessons it has.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/learning/test_pupil.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** made-up lessons whose best move is known from the view (1 to 3), from nothing (3), or known to the brain too (3). Deliberate breaks for each.
+- **Result:** at first it was judged against the one move that did best before; on 2,000 lessons recorded from the free shooter that said little (its choices +0.16 to +0.35, the one move +0.09 to +0.32, the trust coming and going) and is not the question. It is whether it does better than the brain would, so every lesson now tries the brain's move too. 36 new test cases; no existing test changed. 31 deliberate breaks: two went unnoticed at first and got a test each.
+
+### T-1244 – A lesson: every move from the same moment
+- **Status:** Done
+- **Phase:** 8 (second part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 1, 2, 5 and 6: a move held for 8 steps and judged over 16 more tells which move is best at a moment; a move of one step does not.
+- **Objective:** a function that plays one lesson from a save and says what each move tried came to, and one that draws which moves are tried.
+- **Scope:** `training/lessons.py` (new), `training/trial.py` (a try can count the score's rises), tests, the documents. **Not in it:** a network, or asking for lessons in a go (T-1245, T-1246).
+- **Acceptance criteria:**
+  1. A try told which value is the score counts the steps in which it rose past the best of the try. One that flickers between two numbers rises once. Without a score nothing about a try changes.
+  2. A lesson plays each move held for `HOLD` steps, then the same `AFTER` moves for all of them, each from the same save, off the record. A button the game wants tapped is tapped.
+  3. A move is worth its rises, less `LIFE` where a life went, which ends its try.
+  4. Where the AI has more than `MOVES_A_LESSON` moves that differ, so many are drawn by chance, each once; otherwise all are tried. Moves with an idle button are never tried.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_lessons.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the practice platform game's coins for 1; the plays a lesson asks for, and what it makes of their outcomes, for 2 to 4; one lesson on the practice game from end to end. Deliberate breaks for each.
+- **Result:** as planned. 19 new test cases; no existing test changed. 24 deliberate breaks: two went unnoticed at first; one showed a check that did nothing (removed), the other got a test of its own.
 
 ### T-1243 – The exact view of what is round the player
 - **Status:** Done
