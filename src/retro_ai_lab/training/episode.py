@@ -76,6 +76,7 @@ from retro_ai_lab.training.shots import WAYS
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
 from retro_ai_lab.training.ways import carry
+from retro_ai_lab.training.whereabouts import Whereabouts, opposites, whereabouts
 from retro_ai_lab.understanding.events import EventKind
 from retro_ai_lab.understanding.knowledge import Knowledge, Variable, VariableKind, why_ahead
 
@@ -210,6 +211,11 @@ LATE = 4
 # Own steps after a step aimed along a line with an enemy on it, within which a score
 # rise is counted as following it (T-1199): a shot crosses the screen in about that.
 KILL_SOON = 12
+# Steps from one asking where the player is to the next (T-1240): until enough moments told,
+# after that, and at most after some that told nothing.
+WHERE_EVERY = 60
+WHERE_LATER = 600
+WHERE_WAIT_MOST = 960
 
 
 @dataclass(frozen=True, slots=True)
@@ -1097,6 +1103,7 @@ class EpisodeRunner:
         dead_screens: DeadScreens | None = None,
         diagonals: Diagonals | None = None,
         shooting: FireAnswers | None = None,
+        where: Whereabouts | None = None,
         fell_at_once: Callable[[str, int, int], object] | None = None,
         control_worth_asking: Callable[[str], bool] | None = None,
         control_answered: Callable[[str, bool, int | None], object] | None = None,
@@ -1130,6 +1137,8 @@ class EpisodeRunner:
             raise ConfigurationError("diagonals must be a Diagonals (or None).")
         if shooting is not None and not isinstance(shooting, FireAnswers):
             raise ConfigurationError("shooting must be a FireAnswers (or None).")
+        if where is not None and not isinstance(where, Whereabouts):
+            raise ConfigurationError("where must be a Whereabouts (or None).")
         if not isinstance(last_chance, bool):
             raise ConfigurationError("last_chance must be true or false.")
         if not isinstance(ask_still, bool):
@@ -1274,6 +1283,8 @@ class EpisodeRunner:
         self._dead_met = False
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
+        # The pictures the game showed the player itself in (T-1240).
+        self._where = where
         # The game's answers about what its buttons fire, counted (T-1213).
         self._shooting = shooting
         # Searches in a row that found nothing, across goes; at give_up_after the
@@ -1390,6 +1401,8 @@ class EpisodeRunner:
         self._fire_from = HELD_AT  # and about what its buttons fire (T-1213)
         self._idle_from: int | None = HELD_AT  # and which do nothing; None: not again (T-1231)
         self._fire_wait = FIRE_EVERY  # steps from one such asking to the next (T-1220)
+        self._where_from = HELD_AT  # and about where the player is (T-1240)
+        self._where_wait = WHERE_EVERY
         self._way_left = 0  # moves of a way a search found that are still to play (T-1018)
         self._remembered = 0  # steps of it this go began with
         self._paid: dict[str, float] = {}
@@ -1774,6 +1787,8 @@ class EpisodeRunner:
             # Only the idle ones are left to look in on: once a go, not always as far in.
             self._idle_from = HELD_AT << (self._idle.askings % IDLE_STEPS)
         self._fire_wait = FIRE_EVERY
+        self._where_from = HELD_AT
+        self._where_wait = WHERE_EVERY
         self._own_played = self._aimed_steps = self._scored = self._scored_after_aimed = 0
         self._lined_steps = 0
         self._aimed_at = None
@@ -2159,6 +2174,8 @@ class EpisodeRunner:
             if self._steps >= self._diagonals_from and not self._ask_diagonals():
                 return False
             if self._steps >= self._fire_from and not self._ask_fire():
+                return False
+            if self._steps >= self._where_from and not self._ask_where():
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
@@ -3163,7 +3180,7 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
-        before = told.lines
+        before, kept = told.lines, told.keeps
         told.told(way, said)
         # Where the game fires and no shot showed, the player has no room for one here,
         # or something is in its way: the next asking waits twice as long (T-1220).
@@ -3185,6 +3202,55 @@ class EpisodeRunner:
         )
         for direction in sorted(told.lines - before):
             log.info("The AI can fire %s: the game showed it twice.", WAYS[direction])
+        for button in sorted(told.keeps - kept):
+            log.info(
+                "In this game %s keeps firing the way %s last fired, whatever is held: "
+                "the AI's aim goes by that.",
+                button,
+                " or ".join(sorted(told.buttons - told.keeps)),
+            )
+        return True
+
+    def _ask_where(self) -> bool:
+        """Ask the game where the player is (T-1240). False if the link dropped.
+
+        From ``HELD_AT`` steps in, while the go is watched and the moves hold two
+        opposite ways: a pair of them, each in turn, from where the game is
+        (:func:`whereabouts`), off the record; the game is put back and the pictures
+        kept. The next asking is ``WHERE_EVERY`` steps on until enough moments told, and
+        ``WHERE_LATER`` after that; after one that told nothing it waits twice as long
+        as it did, up to ``WHERE_WAIT_MOST``. What the pictures say of the colours the AI
+        goes by is settled at the go's end.
+        """
+        told = self._where
+        if told is None or self._watch is None or not opposites(self._agent.space):
+            return True
+        pair = told.next_pair(self._agent.space)
+        assert pair is not None
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                answer = whereabouts(self._connection, NOW_SLOT, pair)
+                if answer is None:
+                    raise EmulatorError("The link dropped while asking where the player is.")
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        told.told(answer)
+        if answer:
+            self._where_wait = WHERE_LATER if told.enough else WHERE_EVERY
+            (_, (x, y, w, h)), (_, (x2, y2, w2, h2)) = answer
+            here = (
+                f"at ({x + w // 2}, {y + h // 2}) and ({x2 + w2 // 2}, {y2 + h2 // 2}), "
+                f"{w} by {h} pixels"
+            )
+        else:
+            self._where_wait = min(2 * self._where_wait, WHERE_WAIT_MOST)
+            here = "it could not be told here"
+        self._where_from = self._steps + self._where_wait
+        log.info("The AI asked the game where it is, with %s held and with %s: %s.", *pair, here)
         return True
 
     def _ask_control(self, fell: tuple[str, ...]) -> bool:

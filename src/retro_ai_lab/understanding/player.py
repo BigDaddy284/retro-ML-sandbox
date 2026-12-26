@@ -85,6 +85,9 @@ class PlayerFinding:
     # Nothing else moved with its buttons: a cursor moves alone, where a held button that
     # moves the player often moves the world too (a road, a level going by) (T-1143).
     alone: bool = field(default=False, compare=False)
+    # Its colours were learned during play, from pictures the game showed it itself in, and
+    # are found on it there (T-1240): surer than those of a new look at the start.
+    checked: bool = False
 
     def describe(self) -> str:
         names = ", ".join(sorted(self.buttons))
@@ -94,7 +97,7 @@ class PlayerFinding:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "kind": self.kind,
             "start": list(self.start),
             "buttons": sorted(self.buttons),
@@ -102,6 +105,9 @@ class PlayerFinding:
             "confidence": self.confidence.name,
             "colours": self.colours.to_dict() if self.colours is not None else None,
         }
+        if self.checked:
+            out["checked"] = True
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> PlayerFinding:
@@ -124,7 +130,10 @@ class PlayerFinding:
         if saved is not None and not isinstance(saved, Mapping):
             raise ConfigurationError("A saved player's colours must be a mapping or null.")
         colours = ColourSignature.from_dict(saved) if saved is not None else None
-        return cls(kind, (x, y), frozenset(buttons), tried, confidence, colours)
+        checked = data.get("checked", False)
+        if not isinstance(checked, bool):
+            raise ConfigurationError("A saved player's checked must be true or false.")
+        return cls(kind, (x, y), frozenset(buttons), tried, confidence, colours, checked=checked)
 
 
 @dataclass(frozen=True, slots=True)

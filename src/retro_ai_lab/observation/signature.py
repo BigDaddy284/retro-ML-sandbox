@@ -101,6 +101,9 @@ class ColourSignature:
     width: int
     height: int
     channels: int = 3
+    # How the whole thing lies round them (T-1240): its box's left and top from the middle
+    # of the box round its colours, its width and height. None: only the colours are known.
+    body: Box | None = None
 
     def __post_init__(self) -> None:
         if not self.colours:
@@ -120,6 +123,13 @@ class ColourSignature:
             raise ConfigurationError("A signature's size must be 1 or more each way.")
         if self.channels not in (1, 3, 4):
             raise ConfigurationError("A signature's channels must be 1, 3 or 4.")
+        if self.body is not None and not (
+            isinstance(self.body, tuple)
+            and len(self.body) == 4
+            and all(_whole(v) for v in self.body)
+            and min(self.body[2:]) >= 1
+        ):
+            raise ConfigurationError("A signature's body is a place and a size of 1 or more.")
 
     @property
     def pixels(self) -> int:
@@ -134,12 +144,17 @@ class ColourSignature:
 
     @classmethod
     def learn(
-        cls, samples: Iterable[Sample], *, max_size: int = DEFAULT_MAX_SIZE
+        cls,
+        samples: Iterable[Sample],
+        *,
+        max_size: int = DEFAULT_MAX_SIZE,
+        mostly: float = MOSTLY,
     ) -> ColourSignature | None:
         """The signature of the thing seen, at least in part, in each sample's box.
 
         None when the thing has no colour of its own (everything it is drawn in
-        is scenery, or mostly elsewhere on the screen).
+        is scenery, or mostly elsewhere on the screen). ``mostly`` is the share of a
+        colour's pixels that must be the thing's own for the colour to be kept.
         """
         if not _whole(max_size) or max_size < 1:
             raise ConfigurationError("max_size must be at least 1.")
@@ -183,7 +198,7 @@ class ColourSignature:
             for value in candidates:
                 own[value] += int(np.count_nonzero(crop == value))
                 everywhere[value] += int(np.count_nonzero(packed == value))
-        keep = sorted(v for v in candidates if own[v] > 0 and own[v] >= MOSTLY * everywhere[v])
+        keep = sorted(v for v in candidates if own[v] > 0 and own[v] >= mostly * everywhere[v])
         if not keep:
             return None
         widths: list[int] = []
@@ -213,7 +228,9 @@ class ColourSignature:
     def find(
         self, frame: Frame, *, near: tuple[int, int] | None = None, reach: int = REACH
     ) -> Box | None:
-        """Where the thing is on ``frame``: the box round its own colours, or None.
+        """Where the thing is on ``frame``: the box round its own colours, or, where it is
+        known how the whole thing lies round them, that of the whole (what of it is on the
+        screen); None where it is not seen.
 
         ``near`` is where its centre was last seen; the fullest place within
         ``reach`` of it wins when the thing can be seen there, so of two things
@@ -260,28 +277,35 @@ class ColourSignature:
         x, y = spot
         gx, gy = max(0, x - w // 2), max(0, y - h // 2)
         ys, xs = np.nonzero(mask[gy : y + h + h // 2, gx : x + w + w // 2])
-        return (
-            gx + int(np.min(xs)),
-            gy + int(np.min(ys)),
-            int(np.max(xs) - np.min(xs)) + 1,
-            int(np.max(ys) - np.min(ys)) + 1,
-        )
+        x, y = gx + int(np.min(xs)), gy + int(np.min(ys))
+        w, h = int(np.max(xs) - np.min(xs)) + 1, int(np.max(ys) - np.min(ys)) + 1
+        if self.body is None:
+            return (x, y, w, h)
+        left, top = x + w // 2 + self.body[0], y + h // 2 + self.body[1]
+        x0, y0 = min(max(0, left), cols - 1), min(max(0, top), rows - 1)
+        x1, y1 = min(cols, left + self.body[2]), min(rows, top + self.body[3])
+        return (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
 
     # -------------------------------------------------------------- saving
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "colours": [[v, n] for v, n in self.colours],
             "width": self.width,
             "height": self.height,
             "channels": self.channels,
         }
+        if self.body is not None:
+            out["body"] = list(self.body)
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ColourSignature:
         try:
             colours = tuple((v, n) for v, n in data["colours"])
-            return cls(colours, data["width"], data["height"], data["channels"])
+            body = data.get("body")
+            body = None if body is None else tuple(body)
+            return cls(colours, data["width"], data["height"], data["channels"], body)
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad saved colours: {exc}") from exc
 
