@@ -195,7 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
-| T-1252 | The way out is looked for in a room that comes back after a map: a screen found dead is dead no more once the AI walks about on it, and the camera need be quiet for 8 seconds, not 20. | 8 | In progress | – | see its PR |
+| T-1252 | The way out is looked for in a room that comes back after a map: a screen found dead is dead no more once the AI walks about on it, and the camera need be quiet for 8 seconds, not 20. | 8 | Done | – | see its PR |
 | T-1251 | Where nothing pays any more on a screen that stands still, a go looks for the way to another screen and takes it. | 8 | Done | – | see PR #452 |
 | T-1250 | A search for the way out of an emptied room: from a save each direction is held, then a second one, until the picture is another one or the score rises. Nothing asks for it yet. | 8 | Done | – | see PR #452 |
 | T-1249 | The learner of lessons studies each lesson less and lets go of what the lessons do not keep asking for, so that it does not learn luck by heart. Better on recorded lessons, worse in play. | 8 | Dropped after measuring | – | – |
@@ -3299,7 +3299,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
 
 ### T-1252 – The room is back after the map
-- **Status:** In progress
+- **Status:** Done
 - **Phase:** 8 (`docs/superpowers/specs/2026-12-26-way-out-design.md`).
 - **Why:** on Boss's PC (26 Dec, T-1251's code) the AI emptied the first room of Smash T.V. in its second go and stood in it for 600 steps without one search. The score that pays was there and the search due from the 60th step. Two things held it back: `_said_dead` was true at every look, most likely from the map after the last kill, on which no button does anything (seen: that it was true; not seen: when it was set), and it is only taken back when the next standstill is asked about, which never came as the AI walked about. And the camera counted as moving until step 400 to 500 of them.
 - **Objective:** the search comes soon after the room is back.
@@ -3310,6 +3310,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   3. On Boss's PC the AI leaves the emptied room by itself.
   4. `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
 - **Test plan:** the two marks of a dead screen, each with the AI standing, trembling and walking; deliberate breaks for each; the PC run for 3.
+- **Result:** 8 new tests, 8 deliberate breaks caught. On Boss's PC (26 Dec, this code from T-1251's data after three goes) the first go emptied the room at 63,050 points; the search found "right for 80 steps and then up for 20" on its 22nd try in 4.9 seconds, the way was played, and the player went through the EXIT door. It scored on in the second room, to 95,070 at the last look. Two searches came in a fight; the game moved by itself, so both ended before any try.
 
 ### T-1251 – A go takes the way out
 - **Status:** Done
