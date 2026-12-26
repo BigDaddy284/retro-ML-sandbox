@@ -70,7 +70,8 @@ and nothing can be told by it: there is no search.
    for every rise (`RewardService.paid_score`) has not risen for 60 of the go's own steps, on
    a screen that has stood still for a good while (`ScreenWatch.still`), while no list of
    moves is being played. After a search that led to no other room the wait doubles, up to
-   480 steps, for the goes after it too; a room found sets it back to 60. So a game without
+   480 steps, for the goes after it too; a room found sets it back to 60, and one that
+   tried nothing, as the game was moving by itself, leaves it (T-1253). So a game without
    rooms is searched a few times and then nearly never. The moves found are played through
    the ordinary step, as a way past is, and the log says so in plain words.
 

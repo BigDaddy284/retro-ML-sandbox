@@ -393,13 +393,24 @@ def test_after_a_search_for_nothing_the_wait_doubles_for_later_goes_too() -> Non
     assert waits == [60, 120, 240, 480, 480]
     way.begin_go()
     assert not way.is_due(479) and way.is_due(480)
-    # Something that paid is not another room, and nor is a screen that moves by itself.
+    # Something that paid is not another room.
     way.told(Search(moves=(1,), pays=True), 480)
-    way.told(Search(restless=True), 480)
     assert way.wait == 480 and way.first is None
     way.told(Search(moves=(3, 3, 2), room=True), 500)
     assert way.wait == 60 and way.first == 3
     assert not way.is_due(559) and way.is_due(560)
+
+
+def test_a_search_that_tried_nothing_leaves_the_wait_as_it_was() -> None:
+    """T-1253: in a fight, or after a game over, the game moves by itself: that says
+    nothing of a way out, and on Boss's PC it kept the AI in an empty room for 480 steps."""
+    way = WayOut(lambda: SCORE)
+    way.begin_go()
+    way.told(Search(restless=True), 60)
+    assert way.wait == 60 and not way.is_due(119) and way.is_due(120)
+    way.told(Search(tries=56), 120)
+    way.told(Search(restless=True), 240)
+    assert way.wait == 120
 
 
 def test_a_new_go_begins_with_its_own_score() -> None:
