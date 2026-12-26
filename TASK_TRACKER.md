@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1254 | A dead screen is known by its picture, so a map between two rooms no longer hides the game over screen. | 8 | Done | – | see its PR |
 | T-1253 | A search for the way out that tried nothing leaves the wait for the next one as it was. | 8 | Done | – | see its PR |
 | T-1252 | The way out is looked for in a room that comes back after a map: a screen found dead is dead no more once the AI walks about on it, and the camera need be quiet for 8 seconds, not 20. | 8 | Done | – | see its PR |
 | T-1251 | Where nothing pays any more on a screen that stands still, a go looks for the way to another screen and takes it. | 8 | Done | – | see PR #452 |
@@ -3298,6 +3299,25 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1254 – Dead screens told apart by their pictures
+- **Status:** Done
+- **Phase:** 8 (follows T-1238, T-1241 and T-1252).
+- **Why (measured on Boss's PC, 26 Dec, T-1252's code):** every go of Smash T.V. went on for about 600 steps after the game was over, of 2,600 to 3,400: a fifth. T-1238 ends a go at its first dead screen once three goes running had nothing played after theirs. Now that the AI gets out of the first room, the first dead screen of a go is the map between two rooms, and play goes on after it, so the count was set back in every go. The other way round is worse: had three goes ended in the first room, the first map ever met would have been taken for the end. And the last screen after the game over is a menu whose buttons work, so the go is given up there for nothing gained, which T-1238 did not count at all.
+- **Objective:** each dead screen of a game is counted by itself, known by its picture; a go given up past one is counted too, once the game was asked and is not being played there.
+- **Scope:** `training/dead_screens.py`, `training/episode.py`, tests, the documents.
+- **Acceptance criteria:**
+  1. Two pictures are one screen where at most 0.1 of their 8x8 blocks differ. On Boss's PC the game over screen differed from itself by 0.003 to 0.010 from go to go, high score written or not, and from the map by 0.84 to 0.89.
+  2. After three goes running that ended past a screen with nothing played after it, a go ends at that screen, whatever other dead screens came before it in the go.
+  3. A dead screen never met before ends no go.
+  4. A score in play or a life lost sets back every dead screen met since play last went on, and no other.
+  5. A go given up for nothing gained past a dead screen asks the game whether it is played there (T-1170's question): no counts as the end, yes as play, and where the go's start is not known it tells nothing.
+  6. The one go in eight that looks again goes past every screen to the end. 16 screens are kept a game.
+  7. Existing tests pass, or their change is named here with the reason.
+- **Test plan:** the count alone with made pictures (1 to 4, 6); goes on the practice game given up on its dead screen, in play and with the start not known (5); a go with two dead screens (2). Deliberate breaks for each.
+- **Report:** 17 new cases in `test_dead_screens.py`. Two existing ones have lines added, none taken away: `test_a_screen_that_listens_ends_no_go` gives the go the picture that is sure to be the end, or it would have proved nothing any more, and `test_a_go_cut_short_counts_neither_way` also checks that the next go has met no screen. 19 deliberate breaks, all noticed (three only after tests were added).
+- **The free console shooter** (180 console minutes, 20 goes judged alone, seeds 0 to 3): 248, 293, 51 and 374 points a go, against 277, 293, 270 and 374 for T-1253. The app finds no wake button in that game, so nothing of this task ran there. Seeds 1 and 3 came out the same to the point; seeds 0 and 2 parted at a search that ended by its time limit (57 tries in 15 seconds instead of 52). In the run that made 51 the lessons' mark was +0.05 against the brain's +0.06, so the brain played alone; with T-1253 it was +0.10 against +0.09 and the lessons played. That rule is looked at next.
+- **Not in it:** a game over screen drawn over the room it happened in, which looks another every time. A go plays on past it as before.
 
 ### T-1253 – A search that tried nothing says nothing
 - **Status:** Done

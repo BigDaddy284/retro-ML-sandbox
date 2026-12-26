@@ -1264,6 +1264,7 @@ class EpisodeRunner:
         self._watch = watch  # looks at the screen every few steps (T-976)
         self._look_every = look_every
         self._seen: Frame | None = None  # the screenshot of the step being settled
+        self._last_seen: Frame | None = None  # the last one of this go
         # A learner that watches the screen is handed every state with its sight
         # (T-1055): the screen is asked for with every step, whatever the watch does.
         self._wants_pictures = bool(getattr(agent, "wants_picture", False))
@@ -1319,6 +1320,7 @@ class EpisodeRunner:
         # whether this go has met one with nothing played since.
         self._dead_screens = dead_screens
         self._dead_met = False
+        self._no_play_since = False  # given up past a dead screen, on what is no play
         self._rose_after_dead = False  # a score rose since: in play? Asked next (T-1241)
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
@@ -1826,7 +1828,10 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
-        self._dead_met = self._rose_after_dead = False
+        self._dead_met = self._rose_after_dead = self._no_play_since = False
+        self._last_seen = None
+        if self._dead_screens is not None:
+            self._dead_screens.begin_go()
         self._idle_from = HELD_AT
         if self._idle is not None and self._idle.settled(self._pressed_by_moves()):
             # Only the idle ones are left to look in on: once a go, not always as far in.
@@ -2196,11 +2201,15 @@ class EpisodeRunner:
             if self._said_dead and self._pressed_in_vain() >= DEAD_PRESSES:
                 self._dead_end(names)
                 return False
-            if self._said_dead and self._dead_screens is not None and not self._dead_met:
-                if self._dead_screens.ends_a_go():
-                    self._game_over_screen()
-                    return False
-                self._meets_dead_screen(dead_met=True)
+            screens = self._dead_screens
+            if self._said_dead and screens is not None:
+                shown = self._shown()
+                if not (self._dead_met and screens.has_met(shown)):
+                    if screens.ends_a_go(shown):
+                        self._game_over_screen()
+                        return False
+                    screens.meets(shown)
+                    self._meets_dead_screen(dead_met=True)
             action = None
             self._count_press()
             self._unsticks += 1
@@ -2710,6 +2719,39 @@ class EpisodeRunner:
         self._dead_met = self._rose_after_dead = False
         assert self._dead_screens is not None
         self._dead_screens.told(over=False)
+
+    def _shown(self) -> Frame | None:
+        """The picture a dead screen is known by (T-1254): the last one looked at in
+        play, since what the emulator shows now may be left from the question asked of
+        the game. Asked for where the go takes no looks; None where there is no screen."""
+        if self._last_seen is None:
+            try:
+                return self._connection.call(lambda a: a.capture_frame())
+            except EmulatorError:
+                return None  # a link that is gone is found out by the next step
+        return self._last_seen
+
+    def _ask_given_up(self) -> None:
+        """The go is given up for nothing gained, and it has met a dead screen since it
+        was last played: is the game being played here (T-1254)? On Boss's PC a menu
+        whose buttons work came after the game over screen, so the go never stood stuck
+        there and the app was never told that it was the end. Told by what the buttons
+        move, as at the go's start (:func:`as_at_start`); where that is not known the
+        go tells nothing."""
+        start = self._start_noted_late()
+        if not start or self._ended_by == "disconnected":
+            return
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                here = moves_here(self._connection, control_buttons(self._agent.space))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            return
+        if as_at_start(start, here):
+            self._play_went_on()
+        else:
+            self._no_play_since = True
 
     def _ask_played_on(self) -> bool:
         """A score rose after the dead screen this go met: is the game being played
@@ -4953,6 +4995,7 @@ class EpisodeRunner:
             self._unseen_lost += lost
             self._unseen_scored += scored
             if self._seen is not None:
+                self._last_seen = self._seen
                 self._look_for_a_menu(self._seen)
                 # The memory read with this screen goes with it (T-1020): the watch
                 # finds in it the game's own count of where its camera is.
@@ -5082,6 +5125,8 @@ class EpisodeRunner:
             # ever counted as standing still. A way a search has just found is played
             # to its end first, as for the timer.
             self._ended_by = "no_gain"
+            if self._dead_met:
+                self._ask_given_up()
         if self._ended_by is not None:
             self._signals.stop()
             return False
@@ -5222,7 +5267,7 @@ class EpisodeRunner:
             raise ConfigurationError("No episode to finish.")
         if self._ended_by is None:
             self._ended_by = ended_by or "stopped"
-        if self._dead_met and self._ended_by == "stuck":
+        if self._dead_met and (self._ended_by == "stuck" or self._no_play_since):
             assert self._dead_screens is not None
             self._dead_screens.told(over=True)
         self._signals.stop()
