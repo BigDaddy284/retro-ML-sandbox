@@ -77,6 +77,7 @@ from retro_ai_lab.training.shots import WAYS
 from retro_ai_lab.training.taught import Taught
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
+from retro_ai_lab.training.way_out import WayOut, find_way_out
 from retro_ai_lab.training.ways import carry
 from retro_ai_lab.training.whereabouts import Whereabouts, opposites, whereabouts
 from retro_ai_lab.understanding.events import EventKind
@@ -1136,6 +1137,7 @@ class EpisodeRunner:
         control_answered: Callable[[str, bool, int | None], object] | None = None,
         ask_still: bool = False,
         taught: Taught | None = None,
+        way_out: WayOut | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -1173,6 +1175,8 @@ class EpisodeRunner:
             raise ConfigurationError("ask_still must be true or false.")
         if taught is not None and not isinstance(taught, Taught):
             raise ConfigurationError("taught must be a Taught (or None).")
+        if way_out is not None and not isinstance(way_out, WayOut):
+            raise ConfigurationError("way_out must be a WayOut (or None).")
         if not isinstance(look_ahead, bool):
             raise ConfigurationError("look_ahead must be true or false.")
         if route is not None and not isinstance(route, Route):
@@ -1350,6 +1354,7 @@ class EpisodeRunner:
         # have lasted before it is asked about again, how often the game answered
         # that it plays on, and what this go's log has said of it.
         self._ask_still = ask_still
+        self._way_out = way_out  # when to look for the way out of a room (T-1251)
         self._taught = taught  # what lessons have taught, and when to have one (T-1246)
         self._taught_steps = 0
         self._shown_steps = 0
@@ -1828,6 +1833,8 @@ class EpisodeRunner:
         self._taught_steps = self._shown_steps = 0
         if self._taught is not None:
             self._taught.begin_go()
+        if self._way_out is not None:
+            self._way_out.begin_go()
         self._aimed_at = None
         self._last_scored = 0
         self._frames = 0
@@ -2229,6 +2236,8 @@ class EpisodeRunner:
             # Not while a life seen going is waited for: the game's pause over it is
             # no standstill (T-1066).
             if self._stands_still() and not self._awaited and not self._seek(stood=True):
+                return False
+            if not self._look_for_way_out():
                 return False
             self._press_on()
             if self._forced:
@@ -3807,6 +3816,81 @@ class EpisodeRunner:
         taught.choose()
         return True
 
+    def _look_for_way_out(self) -> bool:
+        """Before a step: where the score that pays has not risen for a while on a
+        screen that stands still, look for the way to another one off the record, and
+        play it from here (T-1251). False if the link dropped.
+
+        Not while a list of moves is being played, nor on a screen the game has said is
+        dead. Another room is something gained: a go given up for nothing gained counts
+        from there."""
+        way, watch = self._way_out, self._watch
+        if way is None or watch is None or self._forced or not watch.still:
+            return True
+        if self._said_dead or self._dead_met or not way.is_due(self.own_steps):
+            return True
+        knowledge = self._encoder.knowledge
+        watched = sorted(self._signals.watched or ())
+        lives = [knowledge.get(i) for i in watched if i in knowledge]
+        if not lives:
+            return True
+        space, before, waited = self._agent.space, self._before_play, way.wait
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: way out"):
+                self._connection.call(lambda a: a.save_state(NOW_SLOT))
+                found = find_way_out(
+                    self._connection,
+                    NOW_SLOT,
+                    space,
+                    first=way.first,
+                    frames_per_step=self._frames_per_step,
+                    lives=lives,
+                    score=way.score,
+                    known=before.shows if before is not None else None,
+                    seconds=self._way_seconds,
+                    **self._clocked,
+                )
+                self._connection.call(lambda a: a.load_state(NOW_SLOT))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        way.told(found, self.own_steps)
+        lead = (
+            f"The score has not risen for {_steps(waited)} or more, so the AI looked for a way out"
+        )
+        if found.restless:
+            log.info("%s. The game goes on by itself just now, so nothing was tried.", lead)
+        elif not found.moves:
+            log.info(
+                "%s and found none in %d tries, %.1f s%s. It looks again after %s without a rise.",
+                lead,
+                found.tries,
+                found.seconds,
+                ", all the time a search may take" if found.out_of_time else "",
+                _steps(way.wait),
+            )
+        else:
+            held = " and then ".join(
+                f"{space[move].label} for {_steps(len(list(run)))}"
+                for move, run in itertools.groupby(found.moves)
+            )
+            log.info(
+                "%s: holding %s %s (try %d, %.1f s). It plays that now.",
+                lead,
+                held,
+                "leads to another screen" if found.room else "makes the score rise",
+                found.tries,
+                found.seconds,
+            )
+            self._last_buttons = frozenset()  # as the try began (T-1110)
+            self._forced.extend(found.moves)
+            self._way_left = len(found.moves)
+            if found.room:
+                self._paid_at = self.own_steps
+        return True
+
     def _look_ahead(self) -> bool:
         """Before a step: has a thing of a kind that has cost a life come near that
         the go has not looked ahead for (T-1052)? Then what the AI is about to do is
@@ -4920,6 +5004,10 @@ class EpisodeRunner:
         self._played_frames += self._frames_per_step
         if reward > 0:
             self._paid_at = self.own_steps
+        if self._way_out is not None and snapshot is not None:
+            score = self._way_out.score
+            if score is not None:
+                self._way_out.saw(self.own_steps, score.decode(snapshot))
         if self._route is not None:
             # What the story has been paid so far (T-1015): the person's rewards, so
             # the way remembered is the best go by what they pay for.

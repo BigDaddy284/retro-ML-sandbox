@@ -102,6 +102,7 @@ from retro_ai_lab.training.route import STALE_AFTER, Route
 from retro_ai_lab.training.shooting import FireAnswers, FiringLines
 from retro_ai_lab.training.taught import Taught
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
+from retro_ai_lab.training.way_out import WayOut
 from retro_ai_lab.training.whereabouts import Whereabouts
 from retro_ai_lab.understanding.knowledge import Confidence, Knowledge, Variable, VariableKind
 from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
@@ -434,6 +435,7 @@ class TrainingService:
         self._demonstrations = Demonstrations(seed=seed)
         self._goals = goals
         self._rewards = rewards  # whose own rewards say what a death is (T-964)
+        self._way_out = self._new_way_out()  # when to look for a room's way out (T-1251)
         self._store = store
         # Where the remembered way is written down beside the brain (T-1064), and the
         # spot kept for it: the start a way from it has (the checkpoint's slot and the
@@ -1548,6 +1550,7 @@ class TrainingService:
         self._shooting = self._saved_fires(knowledge)
         self._where = Whereabouts()
         self._before_play = None
+        self._way_out = self._new_way_out()
         self._agent = self._new_agent(space)
         self._use_pupil(Pupil(space, seed=self._seed))
         self._demonstrations = Demonstrations(seed=self._seed)
@@ -1913,6 +1916,7 @@ class TrainingService:
                 # up (T-1164), where the start is (T-1100) and saves can be made.
                 ask_still=self._ask_before_waking and self._can_save,
                 taught=self._taught() if goes_back else None,
+                way_out=self._way_out if goes_back else None,
             )
             self._runner.set_start_listens(self._start_listens)
         self._busy = True
@@ -1962,6 +1966,10 @@ class TrainingService:
     def _use_pupil(self, pupil: Pupil) -> None:
         self._pupil = pupil
         self._lessons_lead = pupil.trusted
+
+    def _new_way_out(self) -> WayOut | None:
+        """Where the reward service can say which score pays, None without one."""
+        return WayOut(self._rewards.paid_score) if self._rewards is not None else None
 
     def _taught(self) -> Taught | None:
         """Lessons for the goes (T-1247): where the reward service can say which score
