@@ -3307,7 +3307,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
 - **Expected changes:** the files above, `tests/unit/training/test_lessons_in_training.py`, `tests/unit/services/test_the_score_that_pays.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
 - **Test plan:** the reward service's answer for 1; the training service on the practice game for 1 to 4; a race of two saved AIs for 3. Deliberate breaks for each.
-- **Result:** as planned. 14 new test cases; no existing test changed. 20 deliberate breaks: one went unnoticed at first and got its test. What it does for play is measured in T-1248.
+- **Result:** as planned. 13 new test cases; no existing test changed. 20 deliberate breaks: one went unnoticed at first and got its test. What it does for play is measured in T-1248.
 
 ### T-1246 – Lessons in a go
 - **Status:** Done

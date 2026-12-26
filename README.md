@@ -415,6 +415,17 @@ down" penalty are paid for it, and "Gaining Lives" is not (it used to be, which
 was pay for dying). Health is left as it was, since games fill it up from
 nothing, and so is a value that only ever switches between 0 and 255.
 
+In a game where the score pays for every rise (one played on one screen, or
+one whose buttons fire shots), the AI also has lessons. Every eighth step or
+so it stops, plays that same moment with up to nine of its moves, off the
+record, and sees which brought the most points and which cost a life. Then it
+carries on from where it was. What it learns that way goes by exactly where
+each thing on the screen is. It chooses the moves only once it has proved, on
+lessons it had not learned from, to do better than what the AI would have done
+otherwise, and only as long as it does. The log says how it is getting on
+("Lessons after go 12: ..."), and when it begins or stops choosing. To turn
+lessons off, take out the reward "Each time the score goes up".
+
 While a go is being played, the panel's status counts it down under the
 go's line: "This go has 23 s left." For a go that lasts until the game is
 over it is the wait instead, "This go ends if nothing is paid in the next
