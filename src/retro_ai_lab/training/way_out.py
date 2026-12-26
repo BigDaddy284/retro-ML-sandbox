@@ -20,7 +20,8 @@ does it, or pays, or loses a life, nothing can be told by a try and there is non
 A search holds a real emulator up for some seconds, so :class:`WayOut` makes it rare
 (T-1251): it is due when the score that pays has not risen for ``WAIT`` steps, and after
 one that led to no other room only after twice as long, for the goes that follow too. A
-game without rooms is searched a few times and then nearly never.
+game without rooms is searched a few times and then nearly never. A search that tried
+nothing leaves the wait as it is: it came at a bad moment, and cost one leg (T-1253).
 """
 
 from __future__ import annotations
@@ -114,7 +115,7 @@ class WayOut:
         self._since = step
         if found.room:
             self._wait, self._first = WAIT, found.moves[0]
-        else:
+        elif not found.restless:
             self._wait = min(2 * self._wait, MOST_WAIT)
 
 
