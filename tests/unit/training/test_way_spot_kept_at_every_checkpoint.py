@@ -1,10 +1,10 @@
 """T-1064: wherever the training service saves the checkpoint, the spot is kept.
 
 A Start is not the only thing that saves the spot the goes start from: a game
-that had to be woken, a wait for a game that does not listen, a start that
-loses a life by itself and is moved on, and a race all save it. After each the
+that had to be woken, a wait for a game that does not listen and a start that
+loses a life by itself and is moved on all save it. After each the
 game's own slot holds that state, so a way written down never names a slot that
-holds another.
+holds another. A race is run from a slot of its own (T-1256).
 """
 
 from __future__ import annotations
@@ -110,17 +110,17 @@ def test_waiting_for_a_game_that_does_not_listen_keeps_each_spot(
     assert t._kept is not None and t._kept[0] == (SLOT, module.DEAF_TRIES)
 
 
-def test_a_race_keeps_the_spot_it_was_run_from(lab: Lab, tmp_path: Path) -> None:
+def test_a_race_saves_neither_the_checkpoint_nor_the_games_own_slot(
+    lab: Lab, tmp_path: Path
+) -> None:
+    # T-1256: until then it saved both, and a way that started from them was lost.
     t, ways, saved = kept(lab, tmp_path)
     game = lab.adapter().game
     lab.play(["up"], 3)
     frame = game.state.frame
     space = ActionSpace.from_buttons(lab.adapter().buttons())
     t.compete([("A", QLearningAgent(space, Settings(), seed=1))], goes=1, max_steps=5)
-    slot = slot_of(t)
-    assert pairs(saved, slot) == 1 and t._kept is not None and t._kept[0] == (SLOT, 1)
-    lab.play(["up"], 3)
-    lab.adapter().load_state(slot)
+    assert saved == [module.RACE_SLOT] and t._kept is None
     assert game.state.frame == frame
     assert ways.games() == ()
 

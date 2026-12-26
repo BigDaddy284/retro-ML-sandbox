@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1256 | A race leaves the way the AI remembers alone: it is run from a save state of its own. | 8 | Done | – | see its PR |
 | T-1255 | The learner of lessons leads unless it is surely worse than the brain, not only while its mark is the higher. | 8 | Done | – | see its PR |
 | T-1254 | A dead screen is known by its picture, so a map between two rooms no longer hides the game over screen. | 8 | Done | – | see its PR |
 | T-1253 | A search for the way out that tried nothing leaves the wait for the next one as it was. | 8 | Done | – | see its PR |
@@ -3300,6 +3301,21 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1256 – A race forgets no way
+- **Status:** Done
+- **Phase:** 8 (follows T-1064 to T-1067).
+- **Why (measured on Boss's PC, 26 Dec):** a session of Smash T.V. had a way of its own written down at 15:05:31. A race was started, and at 15:05:32 the file was gone. `compete()` saves the goes' checkpoint where the game is, which moves the start from under the way (`_keep_start()` removes the file and saves over the game's own slot). The next session began with no way. In a game that plays the same every time, such as a platform game, the way is most of what the AI has to show for hours of play. `compete()` says that nothing in it touches the AI being trained.
+- **Objective:** a race leaves the way, the spot it starts from and the goes' checkpoint as they were.
+- **Scope:** `compete()` in `training/service.py`, tests, the documents. **Not in it:** playing the remembered way in a race (it stays the brain alone); what a Start does to a way from another spot.
+- **Acceptance criteria:**
+  1. A race after a session leaves the file, the save state of the game's own and the way in memory as they were, and the brain written after it does not remove the file.
+  2. A race before the first Start leaves a way from before to be taken up by that Start.
+  3. With a pinned spot, the goes after a race start with the way as they did before it.
+  4. A race still starts every go from where the game was, and puts it back there at the end (at the pinned spot, where there is one).
+- **Test plan:** the jumping practice game with a way across its first gap, one test for each criterion, and the app opened again after a race. Deliberate breaks for each.
+- **A test is changed:** `test_a_race_keeps_the_spot_it_was_run_from` asked for just what is at fault: that a race saves the goes' checkpoint and the game's own slot. It is `test_a_race_saves_neither_the_checkpoint_nor_the_games_own_slot` now.
+- **Result:** 4 new tests and the changed one; 7 deliberate breaks noticed, one of them (the observation not told of a race's jumps back) only after a line was added to the fourth test. The practice bench (`tests/real_games/bench.py`) told a race's goes apart by the loads of the goes' own slot, and reads the race's slot now; its tests are as they were.
 
 ### T-1255 – A hundredth under the brain's mark is chance
 - **Status:** Done

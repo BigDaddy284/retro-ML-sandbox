@@ -148,6 +148,7 @@ NOT_LISTENING = (
 FAST_SPEED = 64.0  # EmuHawk's client.speedmode tops out at 6400% (T-836)
 PRACTISE_SLOT = "practise"  # the save-state slot of the spot the child pinned (T-508)
 ASKED_SLOT = "asked"  # where the game was when it was asked whether its start listens (T-1100)
+RACE_SLOT = "race"  # where the game was when a race was started (T-1256)
 PLAY_SLOT = "play"  # where a go found the AI on the screen, to start the goes from (T-1124)
 # Where nothing on the screen moves with the AI's buttons at the start (a title), it
 # presses each button once and lets the game run on, looking for itself after these
@@ -1436,8 +1437,9 @@ class TrainingService:
         training's have learned (T-1224): a brain plays by what it sees, and
         without them it played blind. ``pupils`` holds, by the entrants' names, what
         they learned from lessons (T-1247): where that is trusted it chooses, as in
-        training. Nothing here touches the AI being
-        trained, its brain or its eyes.
+        training. Nothing here touches the AI being trained, its brain, its eyes or
+        the spot its goes start from, which the way it remembers starts from too: the
+        race is run from a save state of its own (T-1256).
         """
         if goes < 1:
             raise ConfigurationError("goes must be at least 1.")
@@ -1445,15 +1447,17 @@ class TrainingService:
             raise ConfigurationError("Stop training before a race.")
         if not self._enabled or self._encoder is None:
             raise ConfigurationError("Connect a game the AI can learn before a race.")
-        harness = self._harness
-        if harness is None or not harness.available():
+        if self._harness is None or not self._harness.available():
             raise UnsupportedCapabilityError(
                 "save_states", "This console can't race: it has no save states."
             )
+        harness = ExperimentHarness(
+            self._connection, slot=RACE_SLOT, on_restore=self._observation.expect_jump
+        )
         names = [name for name, _ in entrants]
         if len(set(names)) != len(names):
             raise ConfigurationError("Each entrant needs its own name.")
-        self._checkpoint(harness)
+        harness.checkpoint()
         results: dict[str, tuple[EpisodeResult, ...]] = {}
         encoder, eyes = self._encoder, self._eyes()
         read = encoder.screen
