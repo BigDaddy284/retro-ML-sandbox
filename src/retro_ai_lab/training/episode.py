@@ -1281,6 +1281,7 @@ class EpisodeRunner:
         # whether this go has met one with nothing played since.
         self._dead_screens = dead_screens
         self._dead_met = False
+        self._rose_after_dead = False  # a score rose since: in play? Asked next (T-1241)
         # The game's answers about two directions held together, counted (T-1193).
         self._diagonals = diagonals
         # The pictures the game showed the player itself in (T-1240).
@@ -1781,7 +1782,7 @@ class EpisodeRunner:
         self._handover = 0
         self._steps = 0
         self._diagonals_from = self._fire_from = HELD_AT
-        self._dead_met = False
+        self._dead_met = self._rose_after_dead = False
         self._idle_from = HELD_AT
         if self._idle is not None and self._idle.settled(self._pressed_by_moves()):
             # Only the idle ones are left to look in on: once a go, not always as far in.
@@ -2160,6 +2161,8 @@ class EpisodeRunner:
             self._route_left = 0
             self._pressing = False
         else:
+            if self._rose_after_dead and not self._ask_played_on():
+                return False
             if not self._keep_moment():
                 return False
             if (
@@ -2636,6 +2639,38 @@ class EpisodeRunner:
         self._start_moves = moves
         self._start_noted = (spot, moves)
         return moves
+
+    def _play_went_on(self) -> None:
+        """After the dead screen this go met, play went on (T-1238)."""
+        self._dead_met = self._rose_after_dead = False
+        assert self._dead_screens is not None
+        self._dead_screens.told(over=False)
+
+    def _ask_played_on(self) -> bool:
+        """A score rose after the dead screen this go met: is the game being played
+        (T-1241)? False if the link dropped.
+
+        A game may write a score there that is no play: on Boss's PC the high score, over
+        the game over screen itself. Play went on where the buttons move what they move
+        where the go began (:func:`same_answer`), and where that is not known.
+        """
+        self._rose_after_dead = False
+        start = self._start_noted_late()
+        if self._ended_by is not None:
+            return False
+        if start:
+            try:
+                fast = self._flat_out() if self._flat_out is not None else nullcontext()
+                with fast, app_work.timed("step: search"):
+                    here = moves_here(self._connection, control_buttons(self._agent.space))
+            except EmulatorError:
+                self._ended_by = "disconnected"
+                self._signals.stop()
+                return False
+            if not same_answer(here, start):
+                return True
+        self._play_went_on()
+        return True
 
     def _pressed_in_vain(self) -> int:
         """How many wake presses have been made one after another with nothing the AI
@@ -4706,10 +4741,10 @@ class EpisodeRunner:
         lost = self._signals.take_setbacks()
         scored = self._signals.take_scores()
         self._last_scored = scored
-        if self._dead_met and (lost or scored):
-            self._dead_met = False  # play went on after the dead screen (T-1238)
-            assert self._dead_screens is not None
-            self._dead_screens.told(over=False)
+        if self._dead_met and lost:
+            self._play_went_on()
+        elif self._dead_met and scored:
+            self._rose_after_dead = True
         if lost:
             self._setbacks += lost
             if self._first_setback_step is None:

@@ -6,7 +6,8 @@ import logging
 
 import pytest
 
-from retro_ai_lab.core import ConfigurationError
+from retro_ai_lab.core import ConfigurationError, EmulatorError
+from retro_ai_lab.training import episode
 from retro_ai_lab.training import service as module
 from retro_ai_lab.training.dead_screens import LOOK_AGAIN, SURE, DeadScreens
 from retro_ai_lab.training.episode import DEAD_PRESSES, EpisodeRunner
@@ -162,6 +163,13 @@ def test_play_after_the_screen_counts_against_it(
     assert r.finish().ended_by == "stuck" and told == [False, True]
 
 
+def woken(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start is the game's own again, and gets it going: it is played on."""
+    monkeypatch.setattr(lab.adapter, "_game", lab.adapter._game._game)
+    lab.game.step({"start"})
+    lab.game.step()
+
+
 @pytest.mark.parametrize("what", ["take_scores", "take_setbacks"])
 def test_a_score_and_a_life_are_both_play(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked, what: str
@@ -175,10 +183,114 @@ def test_a_score_and_a_life_are_both_play(
     while r.unsticks < 1:
         assert r.step()
     assert told == []
+    woken(lab, monkeypatch)
     monkeypatch.setattr(r._signals, what, lambda: 1)
     steps(r, 3)
     # Said once, and no longer a go that stands at the end of the game.
     assert r.finish(ended_by="stuck").ended_by == "stuck" and told == [False]
+
+
+def rising(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, *, started: frozenset[tuple[str, int]]
+) -> tuple[EpisodeRunner, list[bool], list[int]]:
+    """A go past its first wake press on a dead screen, a score rising at every step from
+    here on; what it tells the count, and the steps the game is asked about play at."""
+    told: list[bool] = []
+    asked_at: list[int] = []
+    screens = DeadScreens()
+    monkeypatch.setattr(screens, "told", lambda *, over: told.append(over))
+    r = go(lab, monkeypatch, screens)
+    monkeypatch.setattr(r._signals, "take_scores", lambda: 0)
+    monkeypatch.setattr(r._signals, "take_setbacks", lambda: 0)
+    while r.unsticks < 1:
+        assert r.step()
+    r._start_moves = started
+    real = episode.moves_here
+
+    def moves_here(connection: object, buttons: object) -> frozenset[tuple[str, int]]:
+        asked_at.append(r.steps)
+        return real(connection, buttons)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(episode, "moves_here", moves_here)
+    monkeypatch.setattr(r._signals, "take_scores", lambda: 1)
+    return r, told, asked_at
+
+
+def in_play(lab: Lab) -> frozenset[tuple[str, int]]:
+    """What the pad moves in the practice game."""
+    moves = episode.moves_here(lab.connection, episode.control_buttons(lab.space))
+    assert moves
+    return moves
+
+
+def test_a_score_on_a_screen_that_is_not_play_is_no_play(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    """T-1241: the high score written over the game over screen."""
+    r, told, asked_at = rising(lab, monkeypatch, started=in_play(lab))
+    before = lab.game.snapshot()
+    assert r._ask_played_on() and lab.game.snapshot() == before and told == []
+    asked_at.clear()
+    steps(r, 3)
+    assert told == [] and len(asked_at) == 2  # at each step after one that rose
+    monkeypatch.setattr(r._signals, "take_scores", lambda: 0)
+    steps(r, 3)
+    assert len(asked_at) == 3  # and not again until the next
+    assert r.finish(ended_by="stuck").ended_by == "stuck" and told == [True]
+
+
+def test_a_score_in_play_is_play(lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked) -> None:
+    started = in_play(lab)
+    r, told, asked_at = rising(lab, monkeypatch, started=started)
+    woken(lab, monkeypatch)
+    steps(r, 4)
+    assert told == [False] and len(asked_at) == 1  # said once, and asked no more
+    assert r.finish(ended_by="stuck").ended_by == "stuck" and told == [False]
+
+
+def test_a_life_lost_is_play_unasked(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, told, asked_at = rising(lab, monkeypatch, started=in_play(lab))
+    monkeypatch.setattr(r._signals, "take_setbacks", lambda: 1)
+    steps(r, 1)
+    assert told == [False] and asked_at == []
+    steps(r, 2)
+    assert told == [False] and asked_at == []
+
+
+def test_where_the_start_is_not_known_a_score_is_play(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, told, asked_at = rising(lab, monkeypatch, started=frozenset())
+    monkeypatch.setattr(r, "_start_noted_late", lambda: frozenset())
+    steps(r, 3)
+    assert told == [False] and asked_at == []
+
+
+def test_a_link_that_drops_while_asking_ends_the_go(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, told, _ = rising(lab, monkeypatch, started=in_play(lab))
+    steps(r, 1)
+
+    def gone(*a: object) -> frozenset[tuple[str, int]]:
+        raise EmulatorError("gone")
+
+    monkeypatch.setattr(episode, "moves_here", gone)
+    assert not r.step()
+    assert r.finish().ended_by == "disconnected" and told == []
+
+
+def test_a_rise_at_a_goes_end_is_not_carried_into_the_next(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    r, _, _ = rising(lab, monkeypatch, started=in_play(lab))
+    steps(r, 1)
+    assert r._rose_after_dead
+    r.finish()
+    r.begin()
+    assert not r._rose_after_dead
 
 
 def test_a_go_cut_short_counts_neither_way(
