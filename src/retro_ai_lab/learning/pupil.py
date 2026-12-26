@@ -11,7 +11,10 @@ It has to prove itself. Moments of one go are alike, so it learns only between g
 before: which of the moves tried would it have chosen, and what did that one come to
 against the average of those tried? Beside it goes the move the AI's brain would have
 made at that moment, which every lesson tries. Only while its choices came to clearly
-more than the average, and to more than the brain's, is it :attr:`Pupil.trusted`.
+more than the average, and not to clearly less than the brain's, is it
+:attr:`Pupil.trusted`. Until T-1255 they had to come to more than the brain's: a hundredth
+under it, which is chance, had the brain play a run of the free console shooter alone that
+came to 51 points a go, where the runs the learner played came to 250 to 370.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ STUDY = 500  # batches learned from after each go with lessons
 KEPT = 6000  # lessons kept, the newest
 JUDGED = 600  # tests it is judged on, the newest
 LEAST = 150  # ... and how many of them it takes before it can be trusted
-SURE = 2.0  # standard errors its choices must lie above the average
+SURE = 2.0  # standard errors its choices must lie above the average, or below the brain's
 
 Row = NDArray[np.float16]
 Worth = NDArray[np.float32]  # one for each move, NaN where it was not tried
@@ -177,8 +180,12 @@ class Pupil:
             self._trusted = False
             return
         own, brain = np.array(self._proofs).T
-        sure = SURE * float(own.std()) / math.sqrt(len(own))
-        self._trusted = bool(own.mean() > sure and own.mean() > brain.mean())
+        behind = brain - own  # lesson by lesson: the same moment and the same dice
+        few = SURE / math.sqrt(len(own))
+        self._trusted = bool(
+            own.mean() > few * own.std()
+            and not (behind.mean() > 0 and behind.mean() >= few * behind.std())
+        )
 
     def _keep(self) -> None:
         for row, worth, _ in self._new:
