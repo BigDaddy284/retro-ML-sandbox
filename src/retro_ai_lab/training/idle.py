@@ -148,6 +148,11 @@ class Idle:
         """The buttons that do nothing, as far as was seen."""
         return frozenset(b for b in self._quiet if self.is_idle(b))
 
+    @property
+    def quiet(self) -> frozenset[str]:
+        """The buttons asked about of which nothing has ever shown, idle yet or not."""
+        return frozenset(self._quiet) - self._showed
+
     def worth_asking(self, buttons: Iterable[str]) -> tuple[str, ...]:
         """Those of which nothing has shown yet, the idle ones too. Those asked about at
         the fewest moments come first, so that a question out of time starves none."""
