@@ -20,7 +20,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
@@ -100,6 +100,7 @@ from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import STALE_AFTER, Route
 from retro_ai_lab.training.shooting import FireAnswers, FiringLines
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, ScreenWatch
+from retro_ai_lab.training.whereabouts import Whereabouts
 from retro_ai_lab.understanding.knowledge import Confidence, Knowledge, Variable, VariableKind
 from retro_ai_lab.understanding.player import PlayerFinding, find_player_in_game
 from retro_ai_lab.understanding.wakeup import find_wake_button, inputs_matter, probe_inputs
@@ -402,6 +403,7 @@ class TrainingService:
         self._dead_screens = DeadScreens()  # what came after its dead screens (T-1238)
         self._diagonals = Diagonals()  # its answers about two directions together (T-1194)
         self._shooting = FireAnswers()  # and about what its buttons fire (T-1213)
+        self._where = Whereabouts()  # and where on the screen the player is (T-1240)
         self._before_play: BeforePlay | None = None  # the screens before play (T-1216)
         # Where the way, played as it is, ends the game: its moves then, and the step
         # (T-1201). Handovers are drawn before it while the way is the same.
@@ -1524,6 +1526,7 @@ class TrainingService:
         self._dead_screens = DeadScreens()
         self._diagonals = Diagonals()
         self._shooting = self._saved_fires(knowledge)
+        self._where = Whereabouts()
         self._before_play = None
         self._agent = self._new_agent(space)
         self._demonstrations = Demonstrations(seed=self._seed)
@@ -1720,6 +1723,29 @@ class TrainingService:
             len(wide) - len(before),
         )
 
+    def _check_looks(self) -> None:
+        """At a go's end: where the pictures the game showed the player in say that the
+        AI goes by something else's looks, it goes by the player's from the next go on
+        (T-1240). The new watch that brings learns afresh what hurts: what the old one
+        learned was about the other thing's touches."""
+        knowledge = self._discovery.knowledge
+        known = knowledge.player if knowledge is not None else None
+        if knowledge is None or known is None or known.colours is None:
+            return
+        new = self._where.better(known.colours)
+        if new is None:
+            return
+        log.info(
+            "What the AI went by was not itself: it lay on the player on %d of %d pictures. "
+            "From those it knows itself by %s, found on it on %d.",
+            self._where.right(known.colours),
+            self._where.pictures,
+            new.describe(),
+            self._where.right(new),
+        )
+        knowledge.player = replace(known, colours=new, checked=True)
+        self._discovery.save()
+
     def _saved_fires(self, knowledge: Knowledge) -> FireAnswers:
         """What the game answered about its buttons' shots, as saved with it (T-1213);
         a record that cannot be read is set aside."""
@@ -1856,6 +1882,7 @@ class TrainingService:
                 dead_screens=self._dead_screens,
                 diagonals=self._diagonals if goes_back and self._diagonals_open() else None,
                 shooting=self._shooting if goes_back else None,
+                where=self._where if goes_back else None,
                 fell_at_once=self._discovery.fell_at_once,
                 control_worth_asking=self._discovery.control_worth_asking if goes_back else None,
                 control_answered=self._discovery.control_answered if goes_back else None,
@@ -2142,6 +2169,9 @@ class TrainingService:
         known = knowledge.player
         if known is not None and _sure_of_its_looks(known) and not _sure_of_its_looks(finding):
             return
+        if known is not None and known.checked:
+            # Its looks were learned in play, among what may wear others (T-1240).
+            finding = replace(finding, colours=known.colours, checked=True)
         knowledge.player = finding
         self._discovery.save()
 
@@ -2581,6 +2611,7 @@ class TrainingService:
         self._bus.publish(EpisodeFinished(record))
         self._settle_diagonals()
         self._keep_fires()
+        self._check_looks()
         self._maybe_promote()
         if self._connection.is_connected:
             self.save()
