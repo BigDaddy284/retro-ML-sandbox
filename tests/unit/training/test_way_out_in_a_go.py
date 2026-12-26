@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import logging
 from typing import Any
 
@@ -222,8 +221,8 @@ def test_a_box_that_trembles_is_no_walk(lab: Lab, monkeypatch: pytest.MonkeyPatc
     r, _ = a_go(lab)
     steps(r, 5)
     r._meets_dead_screen(said_dead=True)
-    boxes = itertools.cycle([(97 + i, 97, 8, 8) for i in range(6)])
-    monkeypatch.setattr(ScreenWatch, "me", property(lambda self: next(boxes)))
+    trembling = property(lambda self: (97 + r.steps % 6, 97, 8, 8))
+    monkeypatch.setattr(ScreenWatch, "me", trembling)
     steps(r, WAIT + 5)
     assert looks.asked == []
 

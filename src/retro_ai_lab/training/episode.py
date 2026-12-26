@@ -3842,8 +3842,8 @@ class EpisodeRunner:
         way, watch = self._way_out, self._watch
         if way is None or watch is None:
             return True
-        if watch.me is not None:
-            self._walked.add((watch.me[0] // APART, watch.me[1] // APART))
+        if (me := watch.me) is not None:
+            self._walked.add((me[0] // APART, me[1] // APART))
         if self._forced or watch.quiet_looks < CAMERA_QUIET or not way.is_due(self.own_steps):
             return True
         if (self._said_dead or self._dead_met) and len(self._walked) < WALKS:
