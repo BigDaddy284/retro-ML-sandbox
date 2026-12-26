@@ -17,6 +17,11 @@ absent from the state being encoded, the one unseen longest; the slot's
 old meaning is forgotten and the network relearns it, which beats never
 seeing the newcomer. Only when every slot's holder is present in the state
 is the newcomer dropped (counted in :attr:`dropped`).
+
+A number is read as an amount, more or less of one thing. Which firing line an
+enemy is on (``screen:line``, 1 to 8) is none: the lines go round the player, and
+told as an amount a network learned to shoot along them no better than luck. A
+map made with ``lines`` has an input for each at the end of its vector (T-1235).
 """
 
 from __future__ import annotations
@@ -33,17 +38,22 @@ from retro_ai_lab.learning.state import DEFAULT_BINS, State
 SCHEMA_VERSION = 1
 DEFAULT_WIDTH = 32  # believed variables the vector has room for
 SLOTS_PER_VARIABLE = 3
+LINE_SEAT = "screen:line"  # the part that says which firing line an enemy is on (T-1197)
+LINES = 8  # the lines there are, all round the player
 # Finished rows kept by situation (T-959): a training step encodes 65 situations from
 # the replay memory, nearly all seen before; past this many the cache starts over.
 ROW_CACHE_MOST = 20_000
 
 
 class FeatureMap:
-    def __init__(self, width: int = DEFAULT_WIDTH, bins: int = DEFAULT_BINS) -> None:
+    def __init__(
+        self, width: int = DEFAULT_WIDTH, bins: int = DEFAULT_BINS, lines: int = 0
+    ) -> None:
         if not isinstance(width, int) or width < 1:
             raise ConfigurationError("width must be at least 1.")
         if not isinstance(bins, int) or not 2 <= bins <= 64:
             raise ConfigurationError("bins must be between 2 and 64.")
+        self._lines = _line_count(lines)
         self._width = width
         self._bins = bins
         self._span = float(bins + 16)  # the largest bucket a 16-bit value can reach
@@ -69,7 +79,17 @@ class FeatureMap:
     @property
     def size(self) -> int:
         """Length of every vector, fixed from the start."""
-        return SLOTS_PER_VARIABLE * self._width
+        return SLOTS_PER_VARIABLE * self._width + self._lines
+
+    @property
+    def lines(self) -> int:
+        """Inputs at the end of the vector, one for each firing line (T-1235)."""
+        return self._lines
+
+    def add_lines(self, lines: int) -> None:
+        """Give a map from before T-1235 its inputs for the firing lines."""
+        self._lines = _line_count(lines)
+        self._rows.clear()  # every row kept is of the old length
 
     @property
     def ids(self) -> tuple[str, ...]:
@@ -127,6 +147,8 @@ class FeatureMap:
         present = {vid for vid, _ in parts}
         for vid, b in parts:
             self._seen[vid] = fills
+            if vid == LINE_SEAT and 1 <= b <= self._lines:
+                row[SLOTS_PER_VARIABLE * self._width + b - 1] = 1.0
             slot = self._slots.get(vid)
             if slot is None:
                 slot = self._place(vid, present)
@@ -163,13 +185,14 @@ class FeatureMap:
     # ------------------------------------------------------------ persistence
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "schema": SCHEMA_VERSION,
             "width": self._width,
             "bins": self._bins,
             "ids": list(self.ids),
             "dropped": sorted(self._dropped),
         }
+        return {**data, "lines": self._lines} if self._lines else data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FeatureMap:
@@ -181,7 +204,11 @@ class FeatureMap:
                 raise ConfigurationError(
                     f"This feature map is from a newer version (schema {schema})."
                 )
-            fm = cls(int(data.get("width", DEFAULT_WIDTH)), int(data.get("bins", DEFAULT_BINS)))
+            fm = cls(
+                int(data.get("width", DEFAULT_WIDTH)),
+                int(data.get("bins", DEFAULT_BINS)),
+                int(data.get("lines", 0)),
+            )
             ids = [str(i) for i in data.get("ids", [])]
             if len(set(ids)) != len(ids) or len(ids) > fm.width:
                 raise ConfigurationError("Bad feature map data: slots are not unique or too many.")
@@ -192,4 +219,17 @@ class FeatureMap:
             raise ConfigurationError(f"Bad feature map data: {exc}") from exc
 
 
-__all__ = ["DEFAULT_WIDTH", "SCHEMA_VERSION", "SLOTS_PER_VARIABLE", "FeatureMap"]
+def _line_count(lines: object) -> int:
+    if isinstance(lines, bool) or not isinstance(lines, int) or lines < 0:
+        raise ConfigurationError("lines must be a whole number, 0 or more.")
+    return lines
+
+
+__all__ = [
+    "DEFAULT_WIDTH",
+    "LINES",
+    "LINE_SEAT",
+    "SCHEMA_VERSION",
+    "SLOTS_PER_VARIABLE",
+    "FeatureMap",
+]
