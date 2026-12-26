@@ -2133,13 +2133,14 @@ class EpisodeRunner:
         else:
             if not self._keep_moment():
                 return False
-            if self._steps == HELD_AT and not self._ask_held():
-                return False
             if (
                 self._idle_from is not None
                 and self._steps >= self._idle_from
                 and not self._ask_idle()
             ):
+                return False
+            # After that one, which says of which buttons this is worth asking (T-1236).
+            if self._steps == HELD_AT and not self._ask_held():
                 return False
             if self._steps >= self._diagonals_from and not self._ask_diagonals():
                 return False
@@ -2910,10 +2911,11 @@ class EpisodeRunner:
         """Ask the game which buttons want pressing again and again (T-1112). False if
         the link dropped.
 
-        Each of the controls' buttons (not the directions) still worth asking about
-        is asked about from where the game is (:func:`held`, T-1111), off the record,
-        and the game put back; the answers are counted, and the buttons the count
-        says are pressed again and again from now on (T-1110).
+        Each of the controls' buttons (not the directions) still worth asking about,
+        those of which nothing has ever shown aside (T-1236), is asked about from where
+        the game is (:func:`held`, T-1111), off the record, and the game put back; the
+        answers are counted, and the buttons the count says are pressed again and again
+        from now on (T-1110).
         """
         holding = self._holding
         if holding is None:
@@ -2921,7 +2923,10 @@ class EpisodeRunner:
         space = self._agent.space
         held_by_moves = {n for action in space for n in action.buttons}
         directions = [d for d in DIRECTIONS if d in held_by_moves]
-        asked = [b for b in sorted(held_by_moves - set(DIRECTIONS)) if holding.worth_asking(b)]
+        # One that shows nothing when pressed has nothing to do more of (T-1236).
+        quiet = self._idle.quiet if self._idle is not None else frozenset()
+        buttons = sorted(held_by_moves - set(DIRECTIONS) - quiet)
+        asked = [b for b in buttons if holding.worth_asking(b)]
         if not asked:
             return True
         said: dict[str, Held] = {}
