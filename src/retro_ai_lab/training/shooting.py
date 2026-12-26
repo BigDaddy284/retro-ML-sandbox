@@ -31,6 +31,11 @@ opened a menu) or the player is lost from sight, nothing can be read off it.
 :class:`FireAnswers` counts a game's answers (T-1213): a way a shot flew in ``TOLD``
 askings, each from a moment of its own, is a way the player can fire. :class:`FiringLines`
 is what the watch reads: those ways, and which one the player last fired (T-1214).
+
+In some games one button fires the way held and another goes on firing the way the first
+last did, so that the player can walk one way and shoot another (T-1239). Its answers
+show it: its shots go elsewhere than held where the other's go along
+(:attr:`FireAnswers.keeps`).
 """
 
 from __future__ import annotations
@@ -342,6 +347,32 @@ class FireAnswers:
         lines = self.lines
         return frozenset(button for button, _, d in self._shots if d in lines)
 
+    @property
+    def keeps(self) -> frozenset[str]:
+        """The buttons that fire the way another last did, whatever is held (T-1239):
+        their shots went elsewhere than held more often than along it, in ``TOLD``
+        askings or more, with ways held that another button was seen to follow. Not one
+        that always fires one way, nor any where no button is left that turns."""
+        buttons = self.buttons
+        # How much more often each one's shots went elsewhere than along each way held.
+        stray: dict[tuple[str, Way], int] = {}
+        for button in buttons:
+            for way in WAYS_HELD:
+                went = {d: self._shots[button, way, d] for d in range(8)}
+                along = went.pop(POINTS[way])
+                if along or any(went.values()):
+                    stray[button, way] = max(went.values()) - along
+        out: set[str] = set()
+        for button in buttons:
+            off = sum(
+                max(0, times)
+                for (b, way), times in stray.items()
+                if b == button and any(stray.get((o, way), 0) < 0 for o in buttons)
+            )
+            if off >= TOLD and len({d for b, _, d in self._shots if b == button}) > 1:
+                out.add(button)
+        return frozenset(out) if buttons - out else frozenset()
+
     def looks(self, button: str, direction: int) -> tuple[tuple[int, int], float] | None:
         """The biggest that ``button``'s shot that way was seen, and how many pixels a
         frame it flew; None where none was seen."""
@@ -489,11 +520,13 @@ class FiringLines:
         """Another look, at the go's ``step``: ``pressed`` is every button held since
         the last one, ``held`` those of the last step alone. It points the way the
         stick does where the game's answers bear that out, and otherwise the way it
-        did; it fired that way if a button that fires was pressed."""
+        did; it fired that way if a button that fires was pressed. A button that keeps
+        its way (T-1239) fires where the last shot went, also with another held."""
         points = self._points([d for d in DIRECTIONS if d in held])
         if points is not None:
             self._faces = points
-        if self._faces is not None and self._answers.buttons & set(pressed):
+        fire = self._answers.buttons & set(pressed)
+        if self._faces is not None and fire and not fire & self._answers.keeps:
             self._last = (self._faces, step)
 
     def _points(self, held: Sequence[str]) -> int | None:
@@ -507,27 +540,33 @@ class FiringLines:
             angle = math.radians(45 * way)
             return round(x * math.cos(angle) + y * math.sin(angle), 6)
 
-        ways = {d for button in self._answers.buttons for d in self._answers.sends(button, held)}
+        turning = self._answers.buttons - self._answers.keeps
+        ways = {d for button in turning for d in self._answers.sends(button, held)}
         best = max(map(along, ways), default=0.0)
         nearest = [way for way in ways if along(way) == best]
         return nearest[0] if best > 0 and len(nearest) == 1 else None
 
     def aim(self, step: int) -> int | None:
         """The way it last fired, while within ``AIM_FOR`` steps of that press; None
-        before any this go, after that, or where the way was not known."""
+        before any this go, after that, or where the way was not known. Where a button
+        keeps that way (T-1239) it does not run out: the next shot may still go there."""
         if self._last is None:
             return None
         way, fired_at = self._last
-        return way if 0 <= step - fired_at <= AIM_FOR else None
+        if step < fired_at or (step - fired_at > AIM_FOR and not self._answers.keeps):
+            return None
+        return way
 
     def own(self, buttons: Collection[str], direction: int, size: tuple[int, int]) -> bool:
         """Whether a thing of this size that flew this way after a press of ``buttons``
         may be the player's shot (T-1215): one of them fires that way, and its shot was
-        seen as big, give or take ``SPARE`` pixels. Before the game has shown any line
-        anything may be."""
+        seen as big, give or take ``SPARE`` pixels. One that keeps its way (T-1239) fires
+        every way the others do. Before the game has shown any line anything may be."""
         lines = self.lines
         if not lines:
             return True
+        if self._answers.keeps & set(buttons):
+            buttons = self._answers.buttons | set(buttons)
         seen = [self._answers.looks(b, direction) for b in buttons if direction in lines]
         return any(
             look is not None and all(a <= b + SPARE for a, b in zip(size, look[0], strict=True))

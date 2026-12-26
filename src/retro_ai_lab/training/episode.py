@@ -3163,7 +3163,7 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
-        before = told.lines
+        before, kept = told.lines, told.keeps
         told.told(way, said)
         # Where the game fires and no shot showed, the player has no room for one here,
         # or something is in its way: the next asking waits twice as long (T-1220).
@@ -3185,6 +3185,13 @@ class EpisodeRunner:
         )
         for direction in sorted(told.lines - before):
             log.info("The AI can fire %s: the game showed it twice.", WAYS[direction])
+        for button in sorted(told.keeps - kept):
+            log.info(
+                "In this game %s keeps firing the way %s last fired, whatever is held: "
+                "the AI's aim goes by that.",
+                button,
+                " or ".join(sorted(told.buttons - told.keeps)),
+            )
         return True
 
     def _ask_control(self, fell: tuple[str, ...]) -> bool:
