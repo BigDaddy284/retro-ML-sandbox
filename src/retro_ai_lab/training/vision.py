@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from retro_ai_lab.core import ConfigurationError, Frame
+from retro_ai_lab.learning.places import Thing
 from retro_ai_lab.observation.camera_memory import CameraMemory
 from retro_ai_lab.observation.ground import Ground, Kept
 from retro_ai_lab.observation.objects import ObjectCatalogue
@@ -1035,6 +1036,19 @@ class ScreenWatch:
         if self._lines.shooting:
             out.extend(self._firing(others, hurts | self.costly(), mx, my))
         return tuple(out)
+
+    def things(self) -> tuple[Thing, ...]:
+        """What is in sight at the last look beside the player, for the exact view of it
+        (T-1243): each thing's track and box, the player's own shots marked."""
+        tracks = self._tracker.tracks()
+        mine = {self._me}
+        if self._sign is not None and self._box is not None:
+            mine = {t.id for t in tracks if within(t, self._box)}
+        return tuple(
+            Thing(t.id, t.x, t.y, t.width, t.height, bool(self._shots.shots(t.id)))
+            for t in tracks
+            if t.missing == 0 and t.id not in mine
+        )
 
     def _firing(
         self, others: list[Track], targets: set[str], mx: int, my: int

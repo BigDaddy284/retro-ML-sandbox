@@ -4,6 +4,9 @@ All notable changes are recorded here, one entry per completed task. Format loos
 
 ## [Unreleased]
 
+### Added
+- T-1243: the app can say exactly where each thing round the player is, how big it is and where it will be in half a second, as numbers an AI can learn from. What the AI is told of the screen today ("something that moves: close, to the left") is too rough to choose a move by. Nothing uses it yet: it is the first part of learning from lessons, where the AI tries several moves from the same moment and learns which was best.
+
 ### Fixed
 - T-1242: what the AI aims at is first of all something that keeps moving. It was the nearest thing of a kind that ever cost it a life, and in Boss's Smash T.V. that took in doors and blood: 54% of its targets were enemies. On the same pictures it is 78% now. An enemy that stands still is still aimed at where nothing that moves is in line.
 - T-1241: goes no longer stop ending at the game over screen after a while. On Boss's Smash T.V. that worked for 29 goes. Then the app had taken the high score, which the game writes on that very screen, for one more score, and a score that rises after the screen meant that play had gone on. The app now asks the game first whether it is really being played there.

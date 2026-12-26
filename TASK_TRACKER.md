@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1243 | The exact view: where each thing round the player is, how big it is and where it will be in a moment, as numbers a network can learn from. What the brain is told today is too rough to choose a move by: on moments from goes it had not seen a network picked no better from it than one move made always (26 Dec, free console shooter); from this view it picked nearly twice as well. | 8 | Done | – | see its PR |
 | T-1242 | What the AI aims at is first of all a thing that keeps moving. On Boss's Smash T.V. (26 Dec) only 54% of its targets were enemies: the kinds a life was ever put down to take in doors, blood and floor. Of the things on a firing line that moved between each of their last three sightings and are no speck, 84% were. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1241 | A score that rises after the game over screen counts as play only where the game is being played. On Boss's Smash T.V. (26 Dec) the high score is written there; once the app followed that value too, it took it for play going on and stopped ending goes at that screen after 29 of them. | 8 | Done | – | see PR (T-1241, T-1242) |
 | T-1240 | The AI finds out during play whether what it goes by is itself, and learns its looks again where it is not. On Boss's Smash T.V. (26 Dec) it learned its colours in the empty first room, mostly a green its enemies have too: its box lay on the player in 1 look of 5, on clumps of enemies otherwise. | 8 | Done | – | see PR (T-1239, T-1240) |
@@ -3287,6 +3288,23 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1243 – The exact view of what is round the player
+- **Status:** Done
+- **Phase:** 8 (first part of `docs/superpowers/specs/2026-12-26-lessons-design.md`).
+- **Why (measured, 26 Dec):** see the design, "What was measured", 3, 6 and 7.
+- **Objective:** from the player's box and the things the screen watch follows, a row of numbers of a fixed length: a grid of 11 by 11 points round the player for each of four sizes of thing and for its own shots, the same grid for where each will be 8 steps on, and where the player is across the screen.
+- **Scope:** `learning/places.py` (new), `ScreenWatch.things()` in `training/vision.py`, tests, the documents. **Not in it:** anything that reads the row; lessons (T-1244 on).
+- **Acceptance criteria:**
+  1. A thing on a point of the grid counts whole there, one between points is shared by how near it is to each, one past the grid's edge or bigger than 30 pixels does not count. Up to 6, 9, 15 and 30 pixels are four sizes; the player's own shots are a fifth kind whatever their size.
+  2. Where a thing will be is by its own speed on the screen since the row before in the same go. Without one (its first row, a go's first row, a row more than 12 steps on, or the game put back) it stands where it is.
+  3. Where the player was not seen, its last place in the go is taken; before it was ever seen there is no row.
+  4. The row's length is always the same and says nothing of names or numbers that differ from run to run.
+  5. `ScreenWatch.things()` gives what is in sight, the player itself left out and its shots marked.
+  6. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/learning/test_places.py` and `tests/unit/training/test_things_in_sight.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `TASK_TRACKER.md`.
+- **Test plan:** the row, number by number, for 1 to 4; made-up screens for 5. Deliberate breaks for each.
+- **Result:** as planned. 35 new test cases; no existing test changed. 26 deliberate breaks: 25 noticed, and the last (forgetting where things were at a reset) changes nothing that can be seen, since no speed is told across a reset anyway.
 
 ### T-1242 – What moves is aimed at first
 - **Status:** Done
