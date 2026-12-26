@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1252 | The way out is looked for in a room that comes back after a map: a screen found dead is dead no more once the AI walks about on it, and the camera need be quiet for 8 seconds, not 20. | 8 | Done | – | see its PR |
 | T-1251 | Where nothing pays any more on a screen that stands still, a go looks for the way to another screen and takes it. | 8 | Done | – | see PR #452 |
 | T-1250 | A search for the way out of an emptied room: from a save each direction is held, then a second one, until the picture is another one or the score rises. Nothing asks for it yet. | 8 | Done | – | see PR #452 |
 | T-1249 | The learner of lessons studies each lesson less and lets go of what the lessons do not keep asking for, so that it does not learn luck by heart. Better on recorded lessons, worse in play. | 8 | Dropped after measuring | – | – |
@@ -3297,6 +3298,20 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
 
+### T-1252 – The room is back after the map
+- **Status:** Done
+- **Phase:** 8 (`docs/superpowers/specs/2026-12-26-way-out-design.md`).
+- **Why:** on Boss's PC (26 Dec, T-1251's code) the AI emptied the first room of Smash T.V. in its second go and stood in it for 600 steps without one search. The score that pays was there and the search due from the 60th step. Two things held it back: `_said_dead` was true at every look, most likely from the map after the last kill, on which no button does anything (seen: that it was true; not seen: when it was set), and it is only taken back when the next standstill is asked about, which never came as the AI walked about. And the camera counted as moving until step 400 to 500 of them.
+- **Objective:** the search comes soon after the room is back.
+- **Scope:** `training/episode.py`, `training/way_out.py`, `quiet` in `observation/ground.py` and `training/vision.py`, tests, the documents.
+- **Acceptance criteria:**
+  1. After a screen found dead there is no search until the AI has been seen in 4 places 8 pixels apart since; then there is. Trembling on the spot and walking before it do not count.
+  2. The camera has to have been quiet for 60 looks (8 seconds). `still` stays as it is for everything else.
+  3. On Boss's PC the AI leaves the emptied room by itself.
+  4. `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass.
+- **Test plan:** the two marks of a dead screen, each with the AI standing, trembling and walking; deliberate breaks for each; the PC run for 3.
+- **Result:** 8 new tests, 8 deliberate breaks caught. On Boss's PC (26 Dec, this code from T-1251's data after three goes) the first go emptied the room at 63,050 points; the search found "right for 80 steps and then up for 20" on its 22nd try in 4.9 seconds, the way was played, and the player went through the EXIT door. It scored on in the second room, to 95,070 at the last look. Two searches came in a fight; the game moved by itself, so both ended before any try.
+
 ### T-1251 – A go takes the way out
 - **Status:** Done
 - **Phase:** 8 (`docs/superpowers/specs/2026-12-26-way-out-design.md`, part 2).
@@ -3335,6 +3350,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Result:** 55, 205, 131 and 219 points a go, against 271, 325, 272 and 323 with T-1248 (random buttons: 112, 128, 150 and 129). In training the lessons proved themselves better than before in all four runs (+0.23, +0.29, +0.17 and +0.15 against +0.20, +0.20, +0.11 and +0.12), and on the lessons its own runs met it still chose better than T-1248's learner (+0.24 against +0.17).
 - **What it teaches:** a better mark on lessons is not better play, so a change to the learner is judged by the bench alone. Why is not known. What was seen is that this learner fires with nearly every move and hardly ever only moves, where T-1248's moves without firing on a fifth or more of the lessons' moments. A lesson looks 24 steps ahead, so it cannot tell what a place is worth later on.
 - **On Smash T.V. (Boss's PC, 26 Dec):** learned from 1,191 lessons with 27 moves, 150 batches gave +0.23, 500 gave +0.16 and 3,000 gave +0.11 on lessons kept back, and always holding the one best move gave +0.28. So many lessons do not yet teach more there than one good habit. Playing alone it made 31,010 points a go (10 goes from the same save), 43,100 per 1,000 steps, where random buttons made 48,100 in training.
+- **Two more ideas, tried in scratch and dropped (26 Dec, same bench):** the same learner choosing by chance among moves that look about as good: 167, 180, 175 and 225 points a go. The learner of T-1245 with its own play, not random moves, after the move a lesson tries: 185, 309, 244 and 116. T-1245's learner as it is, on the code of T-1251: 261, 262, 281 and 303.
 
 ### T-1248 – The best move of a lesson is played
 - **Status:** Done

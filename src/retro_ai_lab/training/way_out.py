@@ -48,6 +48,10 @@ SECOND = 60  # ... of a second one
 STAYS = 2  # pictures more that must be another one too
 WAIT = 60  # of the go's own steps without a rise of the score before a search
 MOST_WAIT = 480  # ... after searches that led to no other room
+# Looks in a row with the camera not seen to move: 8 seconds of play. A map or a scroll
+# between two rooms moves it, and the 20 seconds a screen takes to count as still
+# (``STILL_LOOKS``) leave a go little time to get out (T-1252).
+CAMERA_QUIET = 60
 LEG_SLOT = "way_out_{}"  # where each first leg ended
 OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
 
@@ -284,6 +288,7 @@ def find_way_out(
 __all__ = [
     "ANOTHER",
     "BLOCK",
+    "CAMERA_QUIET",
     "CHUNK",
     "FIRST",
     "MOST_WAIT",

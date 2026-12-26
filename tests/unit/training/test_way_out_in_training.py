@@ -7,7 +7,7 @@ import pytest
 from retro_ai_lab.learning import QLearningAgent, Settings
 from retro_ai_lab.training import TrainingService, episode
 from retro_ai_lab.training.vision import ScreenWatch
-from retro_ai_lab.training.way_out import WAIT, Search
+from retro_ai_lab.training.way_out import CAMERA_QUIET, WAIT, Search
 from tests.unit.training import test_lessons_in_training as in_training
 from tests.unit.training.test_lessons_in_training import Lab, a_go, standing, the_score_pays
 
@@ -24,7 +24,7 @@ def searches(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
         return Search(tries=56)
 
     monkeypatch.setattr(episode, "find_way_out", find)
-    monkeypatch.setattr(ScreenWatch, "still", property(lambda self: True))
+    monkeypatch.setattr(ScreenWatch, "quiet_looks", property(lambda self: CAMERA_QUIET))
     return out
 
 

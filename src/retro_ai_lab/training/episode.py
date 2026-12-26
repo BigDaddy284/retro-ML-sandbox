@@ -77,7 +77,7 @@ from retro_ai_lab.training.shots import WAYS
 from retro_ai_lab.training.taught import Taught
 from retro_ai_lab.training.trial import Outcome, play
 from retro_ai_lab.training.vision import DEFAULT_LOOK_EVERY, Mark, ScreenWatch
-from retro_ai_lab.training.way_out import WayOut, find_way_out
+from retro_ai_lab.training.way_out import CAMERA_QUIET, WayOut, find_way_out
 from retro_ai_lab.training.ways import carry
 from retro_ai_lab.training.whereabouts import Whereabouts, opposites, whereabouts
 from retro_ai_lab.understanding.events import EventKind
@@ -202,6 +202,10 @@ OVER_ASKS_MOST = 8
 # has gone.
 BACK_FOR = 60
 MOST_SOUGHT = 32  # places remembered where a search after a life lost found nothing (T-1042)
+# The AI walks about where it has been seen in so many places, so many pixels apart, since
+# the screen was found dead (T-1252): the screen is dead no more.
+WALKS = 4
+APART = 8
 PRESS_FOR = 16  # steps a go that was paid nothing holds its best-paid button for (T-1011)
 # When a thing of a kind that has cost a life comes near, what the AI is about to do is
 # played off the record this many steps ahead, and the dying pause it remembers on top
@@ -1354,6 +1358,8 @@ class EpisodeRunner:
         # have lasted before it is asked about again, how often the game answered
         # that it plays on, and what this go's log has said of it.
         self._ask_still = ask_still
+        # Where the AI has been seen since a screen was found dead (T-1252).
+        self._walked: set[tuple[int, int]] = set()
         self._way_out = way_out  # when to look for the way out of a room (T-1251)
         self._taught = taught  # what lessons have taught, and when to have one (T-1246)
         self._taught_steps = 0
@@ -2194,7 +2200,7 @@ class EpisodeRunner:
                 if self._dead_screens.ends_a_go():
                     self._game_over_screen()
                     return False
-                self._dead_met = True
+                self._meets_dead_screen(dead_met=True)
             action = None
             self._count_press()
             self._unsticks += 1
@@ -2469,7 +2475,9 @@ class EpisodeRunner:
             and not still.pauses
             and same_answer(still.moves, self._start_moves)
         )
-        self._said_dead = still.dead
+        self._said_dead = False
+        if still.dead:
+            self._meets_dead_screen(said_dead=True)
         if still.dead or (still.listens and tried and not still.pauses and not in_play):
             self._signals.over_after_all(
                 "does not listen to its buttons"
@@ -3816,18 +3824,29 @@ class EpisodeRunner:
         taught.choose()
         return True
 
+    def _meets_dead_screen(self, *, said_dead: bool = False, dead_met: bool = False) -> None:
+        """The screen is dead: where the AI is seen from here on counts anew (T-1252)."""
+        self._said_dead = self._said_dead or said_dead
+        self._dead_met = self._dead_met or dead_met
+        self._walked.clear()
+
     def _look_for_way_out(self) -> bool:
         """Before a step: where the score that pays has not risen for a while on a
         screen that stands still, look for the way to another one off the record, and
         play it from here (T-1251). False if the link dropped.
 
         Not while a list of moves is being played, nor on a screen the game has said is
-        dead. Another room is something gained: a go given up for nothing gained counts
-        from there."""
+        dead, until the AI has been seen to walk about since: a map between two rooms
+        listens to no button either, and the room is back after it (T-1252). Another
+        room is something gained: a go given up for nothing gained counts from there."""
         way, watch = self._way_out, self._watch
-        if way is None or watch is None or self._forced or not watch.still:
+        if way is None or watch is None:
             return True
-        if self._said_dead or self._dead_met or not way.is_due(self.own_steps):
+        if (me := watch.me) is not None:
+            self._walked.add((me[0] // APART, me[1] // APART))
+        if self._forced or watch.quiet_looks < CAMERA_QUIET or not way.is_due(self.own_steps):
+            return True
+        if (self._said_dead or self._dead_met) and len(self._walked) < WALKS:
             return True
         knowledge = self._encoder.knowledge
         watched = sorted(self._signals.watched or ())

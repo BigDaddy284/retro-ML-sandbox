@@ -230,3 +230,13 @@ def test_a_copy_is_its_own() -> None:
     kept = ground.keep()
     other.put_back(kept)
     assert other.place == (64, 0) and other.reach == (80, 0, 0, 0)
+
+
+def test_it_says_how_long_the_camera_has_been_quiet() -> None:
+    ground = started()
+    was = ground.quiet
+    for _ in range(3):
+        ground.look(STILL, (80, 200), 16)
+    assert ground.quiet == was + 3
+    ground.look((4, 0), (80, 200), 16)
+    assert ground.quiet == 0
