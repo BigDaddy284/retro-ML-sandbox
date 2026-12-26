@@ -105,6 +105,13 @@ class Pupil:
         """Whether its choices have shown themselves worth following, as of the last go."""
         return self._trusted
 
+    def follow(self, space: ActionSpace) -> None:
+        """Choose among the moves as ``space`` knows them from now on: the same moves,
+        in the object that is told which of them do nothing in the game (T-1231)."""
+        if space != self._space:
+            raise ConfigurationError("The learner's moves are not these.")
+        self._space = space
+
     def values(self, row: Any) -> tuple[float, ...]:
         """How much more than the others it takes each move to come to."""
         return tuple(float(v) for v in self._net.forward(np.asarray(row)[None])[0])
@@ -229,6 +236,8 @@ class Pupil:
     def from_dict(cls, data: dict[str, Any], *, space: ActionSpace) -> Pupil:
         """One saved before, on ``space``, the moves it was saved with."""
         try:
+            if not isinstance(data, dict):
+                raise TypeError("not a mapping")
             if int(data["schema"]) > SCHEMA_VERSION:
                 raise ConfigurationError("These lessons are from a newer version.")
             if int(data["moves"]) != len(space):

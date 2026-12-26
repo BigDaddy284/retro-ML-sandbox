@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1247 | The app's training has lessons: each AI has a learner of them, saved with it, told about in the log, and playing with it in races. Only where the score row pays. | 8 | Done | – | see its PR |
 | T-1246 | A go asks for lessons as it is played, and where the learner of them is trusted it chooses the moves instead of the brain. Only where the caller says that the score pays. Nobody hands it to a go yet. | 8 | Done | – | see its PR |
 | T-1245 | The learner of lessons: a small network that learns from the exact view which move came to most, and that is judged on each lesson before it learns from it. It is trusted only once its choices there are worth more than a move at random and more than the brain's. Nothing asks it yet. | 8 | Done | – | see its PR |
 | T-1244 | One lesson, asked off the record: from a saved moment each of some moves is held for 8 steps and followed by the same 16 moves drawn by chance, and what each came to (rises of the score, less a life lost) is told. Nothing asks for one yet. | 8 | Done | – | see its PR |
@@ -3291,6 +3292,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1247 – Lessons in the app's training
+- **Status:** Done
+- **Phase:** 8 (last part of `docs/superpowers/specs/2026-12-26-lessons-design.md`; measured in T-1248).
+- **Why:** goals 1, 3 and 4 of the design.
+- **Objective:** the training service gives its goes the AI's learner of lessons, keeps it with the AI, and lets a saved AI use its own in a race.
+- **Scope:** `training/service.py`, `training/brain.py`, `services/rewards.py` (which value the score row pays for), `comparison/` (a saved AI's learner in a race), `tests/real_games/bench.py` (the AI is judged with it), tests, the documents.
+- **Acceptance criteria:**
+  1. Goes have lessons where the game can be saved and going back is on, and only while the score row (T-1089, T-1226) is there and pays: the value it pays for is the lessons' score. A person who takes the row away or switches it off ends them.
+  2. What was learned from lessons is saved with the AI once there is any, and picked up again. A record that can't be used is left out with a line in the log and costs nothing else of the AI. "Start from scratch" forgets it; new moves (diagonals) keep its lessons.
+  3. In a race a saved AI plays with its own learner of lessons where that is trusted, and nothing is learned.
+  4. After each go with lessons the log says in plain words how many it had, how the learner did in its tests, and once each time it begins or stops choosing the moves.
+  5. Every existing test passes unchanged; `ruff format`, `ruff check`, `mypy` (Python 3.11's NumPy too) and the whole suite pass. Nothing about any game is named in the code.
+- **Expected changes:** the files above, `tests/unit/training/test_lessons_in_training.py`, `tests/unit/services/test_the_score_that_pays.py` (new), `CHANGELOG.md`, `ARCHITECTURE.md`, `README.md`, `TASK_TRACKER.md`.
+- **Test plan:** the reward service's answer for 1; the training service on the practice game for 1 to 4; a race of two saved AIs for 3. Deliberate breaks for each.
+- **Result:** as planned. 14 new test cases; no existing test changed. 20 deliberate breaks: one went unnoticed at first and got its test. What it does for play is measured in T-1248.
 
 ### T-1246 – Lessons in a go
 - **Status:** Done

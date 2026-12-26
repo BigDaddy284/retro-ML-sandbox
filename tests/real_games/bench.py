@@ -396,7 +396,11 @@ def evaluate(
     adapter.capture = []
     try:
         training.compete(
-            [("entrant", Noisy(agent, random_share, seed))], goes=goes, max_steps=steps
+            [("entrant", Noisy(agent, random_share, seed))],
+            goes=goes,
+            max_steps=steps,
+            # The AI plays with what lessons taught it (T-1247); random buttons do not.
+            pupils={"entrant": training.pupil} if random_share == 0 and training.pupil else None,
         )
         return goes_from(adapter.capture, harness.slot)
     finally:

@@ -336,3 +336,11 @@ def test_it_says_how_far_it_is() -> None:
         f"chose came to {own:+.2f} against the average move, and the brain's to "
         f"{brain:+.2f}, so it leads."
     )
+
+
+def test_it_follows_the_same_moves_in_another_object() -> None:
+    p, other = a_pupil(), space()
+    p.follow(other)
+    assert p.space is other
+    with pytest.raises(ConfigurationError, match="not these"):
+        p.follow(space("up", "left", "right"))
