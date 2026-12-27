@@ -195,6 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1266 | A go of practice ends when the game is over. | 9 | Done | – | – |
+| T-1265 | Light steps: a step of practice does only what practice needs. | 9 | Done | – | – |
 | T-1264 | What practice learned is saved with the AI and plays alone in a race. | 9 | Done | – | – |
 | T-1263 | Training practises: where the score pays for every rise, goes are practice for the network. | 9 | Done | – | – |
 | T-1262 | Practice in a go: the network chooses the moves of a go, and is told what the score and the lives did. | 9 | Done | – | – |
@@ -3309,6 +3311,39 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1266 – A go of practice ends when the game is over
+- **Status:** Done
+- **Phase:** 9 (step 3, "a game over from the app's own signs"; follows T-1265).
+- **Why:** on the free-game bench a go of practice was played on for up to 600 steps after the last life, on screens that teach nothing, or into a new game whose points paid nothing until they passed the last one's best.
+- **Objective:** a go of practice is over soon after the game is.
+- **Scope:** `EpisodeRunner` in goes of practice. Tests, documents.
+- **Acceptance criteria:**
+  1. After a life lost the game is asked, `OVER_ASK_EVERY` (40) steps later, whether its buttons do what they do where the go began (T-1170's question). Yes ends the asking until the next life lost; `OVER_NOES` (3) times no, 40 steps apart, ends the go: "game_over".
+  2. A score that falls back to what it was when the go began, or lower, after it had risen, is a new game: the go ends "game_over" on that step.
+  3. Where the go's start tells nothing (no save, no buttons that move anything) nothing is asked twice and the go goes on as before.
+  4. Goes that are not practice are as before.
+- **Test plan:** `tests/unit/training/test_practice_ends_with_the_game.py`; the bench before and after.
+- **Results:** 11 tests. 15 deliberate breaks, all caught (two more showed code that did nothing, now gone). On the free-game bench goes of practice end after about 365 to 485 steps, where they ran for up to 1,070; the light ones take 2 to 4 seconds each.
+- **Commit:** see its PR.
+
+### T-1265 – Light steps
+- **Status:** Done
+- **Phase:** 9 (step 6, "a cheaper step", of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1264).
+- **Why:** practice needs hundreds of thousands of steps. On the free-game bench a step of it takes about 25 ms beside 1 ms of the emulator: following every thing on the screen (20 ms a look), asking the game off the record, and counting how each of 65,000 bytes changes (9 ms). In today's comparison a step took 5 ms, emulator and all.
+- **Objective:** most goes of practice are light: between two whole steps the app plays seven that read only the score and the lives.
+- **Scope:** `EpisodeRunner.set_practice(practice, light=)`, `ObservationService.skip`, `Practice.quiet`, the service's choice of light goes. Tests, documents.
+- **Acceptance criteria:**
+  1. In a light go every `WHOLE_EVERY`th step (8) is whole: memory observed, rewards, restarts, dead screens and the way out as ever, but no look at the things on the screen and no question to the game about its buttons. The others press the network's move, take the picture, and read the score and the lives counts alone.
+  2. A light step after which a lives count has changed, or the score has fallen, is made whole at once: the life is counted on the step it went.
+  3. The go's steps, frames, length, and the frames the observation counts are as if every step were whole. Practice is told the same rises and losses.
+  4. The first `WHOLE_GOES` (5) goes of practice in a session and every 20th after are whole ones, so the app goes on learning about the game's buttons and values.
+  5. The way out is looked for in a go of practice when the score is due and the picture is quiet: over the last 60 steps it was never another picture, and changed at all in half of them or more (a map or a dead screen does not).
+  6. A go without practice, and a whole go of practice, are as before.
+  7. On the free-game bench a light step takes less than a third of the time of a whole one.
+- **Test plan:** `tests/unit/training/test_light_steps.py`; `test_observer.py` for `skip`; the bench before and after.
+- **Results:** 19 tests, and one of the observation service. 26 deliberate breaks, all caught, six only after tests were added; one more showed a line that did nothing, now gone. On the free-game bench a whole go of practice made about 28 steps a second and a light one about 130, both with other work on the machine. Two tests of T-1262 (this branch's own) now say the picture is quiet by what practice sees.
+- **Commit:** see its PR.
 
 ### T-1264 – The network is saved, picked up and raced
 - **Status:** Done

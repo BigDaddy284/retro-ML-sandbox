@@ -13,7 +13,7 @@ from retro_ai_lab.emulator.fake.toy_hopper import DYING_FRAMES, LAYOUT
 from retro_ai_lab.learning.policy import Pick
 from retro_ai_lab.training import EpisodeRunner, episode
 from retro_ai_lab.training.practice import Practice, grey
-from retro_ai_lab.training.way_out import CAMERA_QUIET, WAIT, Search, WayOut
+from retro_ai_lab.training.way_out import WAIT, Search, WayOut
 from retro_ai_lab.understanding.knowledge import Encoding, Variable, VariableKind
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import Lab, steps
@@ -175,7 +175,7 @@ def test_every_go_begins_anew(lab: Lab) -> None:
 def test_a_way_found_is_shown_and_not_counted_as_its_own(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(episode.ScreenWatch, "quiet_looks", property(lambda self: CAMERA_QUIET))
+    monkeypatch.setattr(Practice, "quiet", property(lambda self: True))
     right = lab.move("right")
     monkeypatch.setattr(
         episode, "find_way_out", lambda *a, **kw: Search((right,) * 3, room=True, tries=1)
@@ -189,12 +189,12 @@ def test_a_way_found_is_shown_and_not_counted_as_its_own(
 def test_a_look_off_the_record_leaves_the_picture_as_it_was(
     lab: Lab, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(episode.ScreenWatch, "quiet_looks", property(lambda self: CAMERA_QUIET))
+    monkeypatch.setattr(Practice, "quiet", property(lambda self: True))
     right = lab.move("right")
-    real = episode.find_way_out
+    real, looked = episode.find_way_out, []
 
     def looks(*a: Any, **kw: Any) -> Search:
-        real(*a, **kw)
+        looked.append(real(*a, **kw))
         return Search(tries=5)
 
     monkeypatch.setattr(episode, "find_way_out", looks)
@@ -203,6 +203,7 @@ def test_a_look_off_the_record_leaves_the_picture_as_it_was(
     practice.hand.move = right
     now = screen_now(lab)
     assert r.step()
+    assert len(looked) == 1
     assert np.array_equal(practice.hand.seen[-1], now)
 
 

@@ -13,6 +13,7 @@ enough. How far the score rose is left out, or a rare prize would drown everythi
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -21,11 +22,13 @@ from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
 from retro_ai_lab.learning.policy import SEEN, Pick, Played
-from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.understanding.knowledge import Variable
 
 ROUND = 1024  # steps played between two rounds of study
 CELLS = 7000  # of the picture it sees, at most: finer costs time and tells little more
+QUIET_OVER = 60  # steps the picture is judged quiet over: 4 seconds of play
+FAINT = 8  # shades of 256 a cell may change by and be the same: rounding, a flicker
+CUT = 0.25  # of the cells changed in one step: another picture, or a camera that moved
 RED, GREEN, BLUE = 77, 150, 29  # what each adds to brightness, of 256
 
 Picture = NDArray[np.uint8]
@@ -83,11 +86,13 @@ class Practice:
         self._policy = policy
         self._score = score
         self._best: int | None = None  # the most points of the go
+        self._began, self._new_game = 0, False  # the score as the go began; it fell back to it
         self._dice = np.random.default_rng(seed)
         self._learns = learns
         self._stack: Picture | None = None  # the last pictures, the latest last
         self._pick: Pick | None = None  # the choice that hasn't been told what came of it
         self._open = False  # a step has been shown and not told yet
+        self._changes: deque[float] = deque(maxlen=QUIET_OVER)  # of the picture, a step
         self._seen: list[Picture] = []
         self._picks: list[Pick] = []
         self._pay: list[float] = []
@@ -105,6 +110,7 @@ class Practice:
     def begin_go(self) -> None:
         """A go begins: nothing on the screen follows from what was there before."""
         self._stack, self._pick, self._open, self._best = None, None, False, None
+        self._changes.clear()
         self._end()
 
     def shown(self, frame: Frame) -> Picture:
@@ -119,6 +125,8 @@ class Practice:
         if self._stack is None:
             self._stack = np.stack([picture] * SEEN)
         else:
+            before = self._stack[-1].astype(np.int16)
+            self._changes.append(float((np.abs(picture - before) > FAINT).mean()))
             self._stack = np.concatenate([self._stack[1:], picture[None]])
         self._pick, self._open = None, True
         return self._stack
@@ -147,15 +155,39 @@ class Practice:
         if lost:
             self._end()
 
-    def settled(self, memory: MemorySnapshot, *, lost: bool, settling: bool = False) -> None:
-        """What came of the step just shown, from the game's memory after it. A rise is
+    @property
+    def score(self) -> Variable | None:
+        """The value every rise of which pays, None while there is none."""
+        return self._score()
+
+    @property
+    def quiet(self) -> bool:
+        """Whether the picture stands still, but not dead still (T-1265): in the last
+        ``QUIET_OVER`` steps it was never another picture, and something moved on it in
+        half of them or more. A map between two rooms, or a dead screen, stands dead
+        still."""
+        moved = sum(share > 0 for share in self._changes)
+        return (
+            len(self._changes) == QUIET_OVER
+            and max(self._changes) < CUT
+            and moved >= QUIET_OVER // 2
+        )
+
+    @property
+    def new_game(self) -> bool:
+        """Whether the score, having risen in this go, fell back on the last step to what
+        it was when the go began, or lower (T-1266): another game has begun."""
+        return self._new_game
+
+    def settled(self, points: int | None, *, lost: bool, settling: bool = False) -> None:
+        """What came of the step just shown: ``points`` is the score after it. A rise is
         one past the best of the go: a score that is counted up and down pays once. While
         the game is ``settling`` after a restore the memory may still be the old one's."""
-        score, rose = self._score(), False
-        if score is not None:
-            points = score.decode(memory)
+        rose = self._new_game = False
+        if points is not None:
             if self._best is None or settling:
-                self._best = points
+                self._best = self._began = points
+            self._new_game = points <= self._began < self._best
             rose = points > self._best
             self._best = max(points, self._best)
         self.told(rose=rose, lost=lost)

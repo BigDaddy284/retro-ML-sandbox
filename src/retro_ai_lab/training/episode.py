@@ -82,7 +82,13 @@ from retro_ai_lab.training.way_out import CAMERA_QUIET, WayOut, find_way_out
 from retro_ai_lab.training.ways import carry
 from retro_ai_lab.training.whereabouts import Whereabouts, opposites, whereabouts
 from retro_ai_lab.understanding.events import EventKind
-from retro_ai_lab.understanding.knowledge import Knowledge, Variable, VariableKind, why_ahead
+from retro_ai_lab.understanding.knowledge import (
+    Knowledge,
+    Variable,
+    VariableKind,
+    decode,
+    why_ahead,
+)
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +149,7 @@ FALL_ON = 45
 # The step of a go on which it asks the game which buttons want pressing again and
 # again (T-1112): far enough in for the game to be in play, early in every go.
 HELD_AT = 60
+WHOLE_EVERY = 8  # in a light go of practice one step in so many is a whole one (T-1265)
 # Once each button is settled, a go looks in on the idle ones once, at one of so many steps
 # in turn, each twice as far in as the one before (T-1231): 60, 120, 240, 480.
 IDLE_STEPS = 4
@@ -1368,7 +1375,14 @@ class EpisodeRunner:
         if practice is not None and not isinstance(practice, Practice):
             raise ConfigurationError("practice must be a Practice.")
         self._practice = practice  # chooses the moves of the go, and learns (T-1262)
+        # The step of the last life lost in a go of practice, while the game has not said
+        # since that it is still played, and how often it said it is not (T-1266).
+        self._life_at: int | None = None
+        self._life_noes = 0
         self._practises = False  # this go: it does until a screen can't be shown to it
+        self._light_goes = False  # its goes are light ones (T-1265)
+        self._light = False  # and this one is
+        self._values: dict[str, int] | None = None  # what the last light step read
         self._screen: Frame | None = None  # the screen now, where practice needs it
         self._taught = taught  # what lessons have taught, and when to have one (T-1246)
         self._taught_steps = 0
@@ -1630,11 +1644,14 @@ class EpisodeRunner:
         """Whether this go is practice (T-1262), as long as it can be seen."""
         return self._practises
 
-    def set_practice(self, practice: Practice | None) -> None:
-        """Who chooses the moves of the goes begun from now on (T-1263); None: the agent."""
+    def set_practice(self, practice: Practice | None, *, light: bool = False) -> None:
+        """Who chooses the moves of the goes begun from now on (T-1263); None: the agent.
+        ``light`` goes do on most steps only what practice needs (T-1265)."""
         if self.running:
             raise ConfigurationError("A go is running: practice is set between goes.")
-        self._practice = practice
+        if not isinstance(light, bool):
+            raise ConfigurationError("light must be True or False.")
+        self._practice, self._light_goes = practice, light and practice is not None
 
     def set_watch(self, watch: ScreenWatch | None) -> None:
         """Look at the screen while playing (T-976); None stops looking."""
@@ -1865,6 +1882,8 @@ class EpisodeRunner:
         if self._way_out is not None:
             self._way_out.begin_go()
         self._practises, self._screen = self._practice is not None, None
+        self._life_at, self._life_noes = None, 0
+        self._light = self._light_goes  # (its first step is whole, whatever was read before)
         if self._practice is not None:
             self._practice.begin_go()
         self._aimed_at = None
@@ -2177,6 +2196,10 @@ class EpisodeRunner:
             raise ConfigurationError("Call begin() before step().")
         if self._ended_by is not None:
             return False
+        if not self._played_on_after_life():
+            return False
+        if self._light and self._may_be_light():
+            return self._light_step()
         self._follow_deaths()
         state = self._state
         from_route = False  # this step's move is one of the way it remembers
@@ -2245,20 +2268,7 @@ class EpisodeRunner:
                 return False
             if not self._keep_moment():
                 return False
-            if (
-                self._idle_from is not None
-                and self._steps >= self._idle_from
-                and not self._ask_idle()
-            ):
-                return False
-            # After that one, which says of which buttons this is worth asking (T-1236).
-            if self._steps == HELD_AT and not self._ask_held():
-                return False
-            if self._steps >= self._diagonals_from and not self._ask_diagonals():
-                return False
-            if self._steps >= self._fire_from and not self._ask_fire():
-                return False
-            if self._steps >= self._where_from and not self._ask_where():
+            if not self._light and not self._ask_buttons():
                 return False
             if looks_for_play_at(self._steps) and not self._look_for_play():
                 return False
@@ -2333,7 +2343,9 @@ class EpisodeRunner:
             frames = self._frames_per_step
             reads = self._observation.snapshot_reads()
             pressed = frozenset(held)
-            look = self._watch is not None and self._steps % self._look_every == 0
+            look = (
+                self._watch is not None and self._steps % self._look_every == 0 and not self._light
+            )
             self._unseen_pressed |= self._last_buttons
             shot = look or self._pictures or self._practises
             with app_work.timed("step: emulator"):
@@ -2350,6 +2362,92 @@ class EpisodeRunner:
             self._ended_by = "disconnected"
             self._signals.stop()
             return False
+        return self._after_step(state, action, from_route)
+
+    def _ask_buttons(self) -> bool:
+        """What is still to be asked of the game about its buttons, when it is due. Not in
+        a light go of practice (T-1265). False if the go is over."""
+        if self._idle_from is not None and self._steps >= self._idle_from and not self._ask_idle():
+            return False
+        # After that one, which says of which buttons this is worth asking (T-1236).
+        if self._steps == HELD_AT and not self._ask_held():
+            return False
+        if self._steps >= self._diagonals_from and not self._ask_diagonals():
+            return False
+        if self._steps >= self._fire_from and not self._ask_fire():
+            return False
+        return self._steps < self._where_from or self._ask_where()
+
+    def _may_be_light(self) -> bool:
+        """Whether the next step can be a light one (T-1265): the network's own, with a
+        score to pay it, and none that anything else waits for."""
+        return (
+            self._practises
+            and self._practice is not None
+            and self._practice.score is not None
+            and self._steps % WHOLE_EVERY != 0
+            and self.own_steps + 1 < self._max_steps
+            and not self._forced
+            and not self._settling
+        )
+
+    def _light_step(self) -> bool:
+        """A step of practice that reads the score and the lives alone (T-1265). Where a
+        count of lives has changed, or the score has gone back, everything is looked at
+        after all, so what happened is known on the step it happened."""
+        action = self._practise(chooses=True)
+        practice, state = self._practice, self._state
+        score = practice.score if practice is not None else None
+        if action is None or practice is None or score is None or state is None:
+            return self.step()  # it can't see any more: the go is played on without it
+        self._woke = False
+        knowledge, frames = self._encoder.knowledge, self._frames_per_step
+        lives = [knowledge.get(i) for i in sorted(self._signals.watched or ()) if i in knowledge]
+        read = (score, *lives)
+        names = self._agent.space.pressed(action, self._last_buttons)
+        pressed = frozenset(self._buttons[n] for n in names)
+        reads = tuple((v.region, v.offset, v.width) for v in read)
+        self._last_buttons, self._last_action = frozenset(names), action
+        self._unseen_pressed |= self._last_buttons
+        before = self._observation.latest if self._values is None else None
+        try:
+            self._observation.record_input(names, "ai")
+            self._bus.publish(ButtonsHeld(self._observation.frame, frozenset(names), "ai"))
+            with app_work.timed("step: emulator"):
+                result = self._connection.call(
+                    lambda a: a.step(frames, pressed=pressed, reads=reads, screenshot=True)
+                )
+            self._screen = result.frame
+            now = {v.id: decode(raw, v.encoding) for v, raw in zip(read, result.reads, strict=True)}
+            was = self._values
+            if was is None:
+                was = {v.id: v.decode(before) for v in read} if before is not None else {}
+            self._values = now
+            happened = now.keys() != was.keys() or now[score.id] < was[score.id]
+            if happened or any(now[v.id] != was[v.id] for v in lives):
+                self._observation.advance(frames)
+                return self._after_step(state, action, False)
+            self._observation.skip(frames)
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        if self._moments is not None:
+            self._moments.did(None)  # nothing goes back over a light step
+        self._frames += frames
+        self._played_frames += frames
+        self._steps += 1
+        self._same_state += 1  # until a whole step says otherwise
+        self._unpaid += 1
+        self._stood_for += 1
+        self._actions_seen.add(action)
+        practice.settled(now[score.id], lost=False)
+        if self._way_out is not None:
+            self._way_out.saw(self.own_steps, now[score.id])
+        return True
+
+    def _after_step(self, state: State, action: int | None, from_route: bool) -> bool:
+        """What came of a step whose memory has just been looked at: the rest of it."""
         if self._signals.waiting and not self._ask_over():
             return False
         if self._moments is not None:
@@ -2357,11 +2455,21 @@ class EpisodeRunner:
         lost_before = self._setbacks
         settled = self._settle(state, action, self._frames_per_step, "ai")
         if self._practises and self._practice is not None:
-            memory = self._observation.latest
-            if memory is not None:
-                self._practice.settled(
-                    memory, lost=self._setbacks > lost_before, settling=self._settling
+            memory, score = self._observation.latest, self._practice.score
+            self._practice.settled(
+                score.decode(memory) if score is not None and memory is not None else None,
+                lost=self._setbacks > lost_before,
+                settling=self._settling,
+            )
+            self._values = None  # what a light step after this one compares with
+            if self._setbacks > lost_before:
+                self._life_at, self._life_noes = self._steps, 0
+            if settled and self._practice.new_game:
+                log.info(
+                    "The score fell back to what it was when the go began: another game has "
+                    "begun, so the go of practice ends here."
                 )
+                settled = self._game_is_over()
         if not from_route:
             self._count_aim(state)
         if self._setbacks > lost_before and not settled:
@@ -2717,6 +2825,48 @@ class EpisodeRunner:
                 else "does not listen to its buttons"
             )
         return True
+
+    def _played_on_after_life(self) -> bool:
+        """In a go of practice, ask some time after a life was lost whether the game is
+        still played (T-1266): the question of :meth:`_over_asked_again`, asked whatever
+        the life count says. An answer as at the go's start ends the asking until the
+        next life lost; ``OVER_NOES`` that are not end the go. False if it has ended."""
+        if self._life_at is None:
+            return True
+        if self._steps - self._life_at < OVER_ASK_EVERY * (self._life_noes + 1):
+            return True
+        start = self._start_noted_late()
+        if self._ended_by is not None:
+            return False
+        if not start:
+            self._life_at = None  # nothing to hold the answer against
+            return True
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                moves = moves_here(self._connection, control_buttons(self._agent.space))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return False
+        if as_at_start(start, moves):
+            self._life_at = None
+            return True
+        self._life_noes += 1
+        if self._life_noes < OVER_NOES:
+            return True
+        log.info(
+            "Since the life lost %d steps ago the buttons no longer do what they do where "
+            "the go began: the game is over, so the go of practice ends here.",
+            self._steps - self._life_at,
+        )
+        return self._game_is_over()
+
+    def _game_is_over(self) -> bool:
+        """End the go with the game. Always False: there is no more of it."""
+        self._ended_by = "game_over"
+        self._signals.stop()
+        return False
 
     def _start_noted_late(self) -> frozenset[tuple[str, int]]:
         """What the buttons change where the go began, noted now if it was not at the
@@ -3874,7 +4024,7 @@ class EpisodeRunner:
                     return self._practice.choose(frame)
                 self._practice.shown(frame)
         except (EmulatorError, ConfigurationError) as exc:
-            self._practises = False
+            self._practises = self._light = False
             log.warning("The AI can't practise in this go, so it plays as before: %s", exc)
         return None
 
@@ -3933,14 +4083,24 @@ class EpisodeRunner:
         listens to no button either, and the room is back after it (T-1252). Another
         room is something gained: a go given up for nothing gained counts from there."""
         way, watch = self._way_out, self._watch
-        if way is None or watch is None:
+        practice = self._practice if self._practises else None
+        if way is None or (watch is None and practice is None):
             return True
+        if practice is not None:
+            # What it sees says as much, and needs nothing followed on it (T-1265).
+            if self._forced or not way.is_due(self.own_steps) or not practice.quiet:
+                return True
+            return self._seek_way_out(way)
+        assert watch is not None
         if (me := watch.me) is not None:
             self._walked.add((me[0] // APART, me[1] // APART))
         if self._forced or watch.quiet_looks < CAMERA_QUIET or not way.is_due(self.own_steps):
             return True
         if (self._said_dead or self._dead_met) and len(self._walked) < WALKS:
             return True
+        return self._seek_way_out(way)
+
+    def _seek_way_out(self, way: WayOut) -> bool:
         knowledge = self._encoder.knowledge
         watched = sorted(self._signals.watched or ())
         lives = [knowledge.get(i) for i in watched if i in knowledge]

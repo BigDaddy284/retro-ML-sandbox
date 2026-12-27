@@ -247,6 +247,8 @@ KEEPS_PER_GO = 30
 # One go in so many is the AI's own in the app: nothing remembered, no going back
 # (T-1180), so how well it plays by itself is seen apart from the way it remembers.
 OWN_EVERY = 5
+WHOLE_GOES = 5  # goes of practice at the start of a session that are whole (T-1265)
+WHOLE_GO_EVERY = 20  # and one in so many after them
 GIVE_UP_AFTER = 8  # searches in a row for nothing before it stops going back in a game
 # Steps a go may be paid nothing before it presses on with its best-paid button, where
 # it goes back (T-1011): one short of the unchanged steps that end a go as stuck.
@@ -463,6 +465,7 @@ class TrainingService:
         self._practise = practise  # goes are practice where a score pays (T-1263)
         self._practice: Practice | None = None  # the network's, for the game it is on
         self._practice_said = False
+        self._practised = 0  # goes of practice begun since the game was connected
         self._lessons_lead = False  # whether its choosing the moves was said
         self._encoder: StateEncoder | None = None
         self._closer_kept: tuple[tuple[str, int], ...] = ()  # a saved brain's (T-981)
@@ -1594,7 +1597,7 @@ class TrainingService:
         self._way_out = self._new_way_out()
         self._agent = self._new_agent(space)
         self._use_pupil(Pupil(space, seed=self._seed))
-        self._practice, self._practice_said = None, False
+        self._practice, self._practice_said, self._practised = None, False, 0
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
         self._unstick_after = self._default_unstick_after
@@ -1991,7 +1994,10 @@ class TrainingService:
             seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
             self._runner.set_play_seeker(self._look_for_play if seeking else None)
             self._runner.set_before_play(self._before_play)
-            self._runner.set_practice(self._practice_now())
+            practice = self._practice_now()
+            if practice is not None:
+                self._practised += 1
+            self._runner.set_practice(practice, light=self._practised_go_is_light())
             self._say_balance()
             kind = self.next_go_kind
             self._runner.begin(
@@ -2042,6 +2048,11 @@ class TrainingService:
                 "remembered and goes back for nothing while it does."
             )
         return self._practice
+
+    def _practised_go_is_light(self) -> bool:
+        """Most goes of practice are light (T-1265). The first of a session and one now
+        and then are whole: the app goes on finding out about buttons and values."""
+        return self._practised > WHOLE_GOES and self._practised % WHOLE_GO_EVERY != 0
 
     def _practice_of(self, network: Policy, *, learns: bool = True) -> Practice:
         paid = self._rewards.paid_score if self._rewards is not None else lambda: None
