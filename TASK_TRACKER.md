@@ -3328,6 +3328,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   5. One saved before learns afresh from its lessons when it is loaded, and keeps its tests and its trust. One saved now is the same when loaded.
   6. The free console shooter through the app, 180 console minutes, 8 seeds: no worse than before on average.
 - **Test plan:** made views and mirrored screens (1); lessons of one side only (2); made games with left and right alike, not alike, and that change (3); the same lessons in one go and in ten (4); a saved one of the old kind (5); the bench (6). Deliberate breaks for each.
+- **Trained from scratch through the app** (criterion 6; 180 console minutes, then 10 goes alone of 3,000 steps at most), points a go, seeds 0 to 7. As it was (cb0930e): 252, 288, 300, 398, 296, 314, 334, 320: mean 313, 105 points a life. With this task: 270, 294, 422, 170, 392, 418, 398, 386: mean 344, 124 points a life. Better on seven seeds of eight; the mean difference, +31, is less than its standard error of 39, so a small gain at best. Random buttons made 106 to 144.
 
 ### T-1256 – A race forgets no way
 - **Status:** Done
