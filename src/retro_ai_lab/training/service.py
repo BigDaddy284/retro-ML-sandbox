@@ -43,6 +43,7 @@ from retro_ai_lab.learning.learner import (
     describe_algorithm,
     make_learner,
 )
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.learning.promotion import carries_over, convert, promote
 from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.learning.qlearning import QLearningAgent, Settings
@@ -97,6 +98,7 @@ from retro_ai_lab.training.insights import (
     suggest_experiments,
 )
 from retro_ai_lab.training.moments import Moments
+from retro_ai_lab.training.practice import Practice, grey
 from retro_ai_lab.training.records import EpisodeRecord, Mode, Speed, Status
 from retro_ai_lab.training.route import STALE_AFTER, Route
 from retro_ai_lab.training.shooting import FireAnswers, FiringLines
@@ -333,12 +335,15 @@ class TrainingService:
         keeps_per_go: int = 0,
         own_every: int = 0,
         ask_before_waking: bool = False,
+        practise: bool = False,
     ) -> None:
         _check_algorithm(algorithm)
         if not isinstance(remember, bool):
             raise ConfigurationError("remember must be True or False.")
         if not isinstance(look_ahead, bool):
             raise ConfigurationError("look_ahead must be True or False.")
+        if not isinstance(practise, bool):
+            raise ConfigurationError("practise must be True or False.")
         if not isinstance(ask_before_waking, bool):
             raise ConfigurationError("ask_before_waking must be True or False.")
         if isinstance(ways_per_go, bool) or not isinstance(ways_per_go, int) or ways_per_go < 0:
@@ -455,6 +460,9 @@ class TrainingService:
         self._fresh_start = ""
         self._agent: Learner | None = None
         self._pupil: Pupil | None = None  # of lessons (T-1247)
+        self._practise = practise  # goes are practice where a score pays (T-1263)
+        self._practice: Practice | None = None  # the network's, for the game it is on
+        self._practice_said = False
         self._lessons_lead = False  # whether its choosing the moves was said
         self._encoder: StateEncoder | None = None
         self._closer_kept: tuple[tuple[str, int], ...] = ()  # a saved brain's (T-981)
@@ -555,6 +563,16 @@ class TrainingService:
     def pupil(self) -> Pupil | None:
         """The AI's learner of lessons (T-1247)."""
         return self._pupil
+
+    @property
+    def practises(self) -> bool:
+        """Whether goes are practice for the network where a score pays for every rise."""
+        return self._practise
+
+    @property
+    def practice(self) -> Practice | None:
+        """The practice of this game (T-1263), None before its first go of it."""
+        return self._practice
 
     @property
     def space(self) -> ActionSpace | None:
@@ -724,7 +742,10 @@ class TrainingService:
         Only where ``own_every`` is set and the go can go back. Of every ``own_every``
         goes the last is the AI's own; where the way is stale (T-1184) and has two
         steps or more, the first stays route-led, so that the way can still get
-        better, and the others are handed over."""
+        better, and the others are handed over. A go of practice (T-1263) is the AI's
+        own from the start."""
+        if self._can_practise():
+            return "own"
         if not (
             self._own_every > 0 and self._mode.ai_plays and self._can_save and self._ways_per_go > 0
         ):
@@ -847,6 +868,7 @@ class TrainingService:
             self._encoder.closer if self._encoder is not None else self._closer_kept,
             until_over=self._until_over,
             pupil=self._pupil,
+            network=self._network(),
         )
 
     def curve(self, window: int = DEFAULT_WINDOW) -> LearningCurve:
@@ -1320,6 +1342,7 @@ class TrainingService:
     def _adopt(self, brain: Brain) -> None:
         self._agent = brain.agent
         self._use_pupil(brain.pupil or Pupil(brain.agent.space, seed=self._seed))
+        self._practice = self._practice_of(brain.network) if brain.network is not None else None
         self._demonstrations = (
             brain.demonstrations
             if brain.demonstrations is not None
@@ -1360,6 +1383,7 @@ class TrainingService:
             raise ConfigurationError("There is no brain to forget.")
         self._agent = self._new_agent(self._agent.space)
         self._use_pupil(Pupil(self._agent.space, seed=self._seed))
+        self._practice = None
         self._route.forget()  # from scratch is from scratch (T-1015)
         self._demonstrations.clear()
         self._history.clear()
@@ -1427,6 +1451,7 @@ class TrainingService:
         max_steps: int | None = None,
         frames_per_step: int | None = None,
         pupils: Mapping[str, Pupil] | None = None,
+        networks: Mapping[str, Policy] | None = None,
     ) -> dict[str, tuple[EpisodeResult, ...]]:
         """Race ``entrants`` from where the game is now, learning nothing.
 
@@ -1437,9 +1462,10 @@ class TrainingService:
         training's have learned (T-1224): a brain plays by what it sees, and
         without them it played blind. ``pupils`` holds, by the entrants' names, what
         they learned from lessons (T-1247): where that is trusted it chooses, as in
-        training. Nothing here touches the AI being trained, its brain, its eyes or
-        the spot its goes start from, which the way it remembers starts from too: the
-        race is run from a save state of its own (T-1256).
+        training. ``networks`` holds, by name too, what they learned from practice
+        (T-1264): it chooses every move of theirs. Nothing here touches the AI being
+        trained, its brain, its eyes or the spot its goes start from, which the way it
+        remembers starts from too: the race is run from a save state of its own (T-1256).
         """
         if goes < 1:
             raise ConfigurationError("goes must be at least 1.")
@@ -1457,6 +1483,13 @@ class TrainingService:
         names = [name for name, _ in entrants]
         if len(set(names)) != len(names):
             raise ConfigurationError("Each entrant needs its own name.")
+        for name, learner in entrants:
+            network = networks.get(name) if networks is not None else None
+            if network is not None and network.moves != len(learner.space):
+                raise ConfigurationError(
+                    f"{name}'s practice was on {network.moves} moves and it has "
+                    f"{len(learner.space)}."
+                )
         harness.checkpoint()
         results: dict[str, tuple[EpisodeResult, ...]] = {}
         encoder, eyes = self._encoder, self._eyes()
@@ -1474,6 +1507,9 @@ class TrainingService:
                 if pupils is not None and name in pupils and self._rewards is not None:
                     pupils[name].follow(player.space)
                     taught = Taught(pupils[name], self._rewards.paid_score, learns=False)
+                practice = None
+                if networks is not None and name in networks:
+                    practice = self._practice_of(networks[name], learns=False)
                 outcomes = []
                 for _ in range(goes):
                     if self._goals is not None and self._goals.enabled:
@@ -1489,6 +1525,7 @@ class TrainingService:
                         harness=harness,
                         unstick_after=self._unstick_after,
                         taught=taught,
+                        practice=practice,
                     )
                     watch = eyes.twin() if eyes is not None else None
                     runner.set_watch(watch)
@@ -1557,6 +1594,7 @@ class TrainingService:
         self._way_out = self._new_way_out()
         self._agent = self._new_agent(space)
         self._use_pupil(Pupil(space, seed=self._seed))
+        self._practice, self._practice_said = None, False
         self._demonstrations = Demonstrations(seed=self._seed)
         self._max_steps = self._default_max_steps  # a saved brain may bring its own (T-873)
         self._unstick_after = self._default_unstick_after
@@ -1953,6 +1991,7 @@ class TrainingService:
             seeking = self._seek_play and self._mode.ai_plays and not self._spot_pinned
             self._runner.set_play_seeker(self._look_for_play if seeking else None)
             self._runner.set_before_play(self._before_play)
+            self._runner.set_practice(self._practice_now())
             self._say_balance()
             kind = self.next_go_kind
             self._runner.begin(
@@ -1970,6 +2009,58 @@ class TrainingService:
     def _use_pupil(self, pupil: Pupil) -> None:
         self._pupil = pupil
         self._lessons_lead = pupil.trusted
+
+    def _can_practise(self) -> bool:
+        """Whether the AI's next go is practice (T-1263): asked for, on a console that
+        shows its screen, in a game where a score pays for every rise. The rewards give
+        that row only where lessons made sense too, not where ground is what pays."""
+        return (
+            self._practise
+            and self._mode.ai_plays
+            and self._can_see
+            and self._rewards is not None
+            and self._rewards.paid_score() is not None
+        )
+
+    def _practice_now(self) -> Practice | None:
+        """The practice the next go is for, made where there is none for these moves."""
+        if not self._can_practise() or self._agent is None or self._rewards is None:
+            return None
+        moves = len(self._agent.space)
+        if self._practice is not None and self._practice.policy.moves != moves:
+            log.info("The AI has other moves now, so its practice begins afresh on them.")
+            self._practice = None
+        if self._practice is None:
+            screen = grey(self._connection.call(lambda a: a.capture_frame()))
+            rows, columns = screen.shape
+            self._practice = self._practice_of(Policy((rows, columns), moves, seed=self._seed))
+        if not self._practice_said:
+            self._practice_said = True
+            log.info(
+                "A score pays in this game, so the AI practises: it plays every go by "
+                "itself from what it sees, and learns from every step. It plays nothing "
+                "remembered and goes back for nothing while it does."
+            )
+        return self._practice
+
+    def _practice_of(self, network: Policy, *, learns: bool = True) -> Practice:
+        paid = self._rewards.paid_score if self._rewards is not None else lambda: None
+        return Practice(network, score=paid, seed=self._seed, learns=learns)
+
+    def _network(self) -> Policy | None:
+        """What practice has learned, to be saved with the AI (T-1264)."""
+        network = self._practice.policy if self._practice is not None else None
+        return network if isinstance(network, Policy) and network.steps else None
+
+    def _say_practice(self) -> None:
+        practice = self._practice
+        if practice is not None:
+            log.info(
+                "Practice after go %d: %s steps studied, %s waiting for the next round.",
+                self._episodes,
+                f"{practice.policy.steps:,}",
+                f"{practice.waiting:,}",
+            )
 
     def _new_way_out(self) -> WayOut | None:
         """Where the reward service can say which score pays, None without one."""
@@ -2638,6 +2729,8 @@ class TrainingService:
                 self._encoder.describe(),
             )
         self._say_lessons(result)
+        if self._runner is not None and self._runner.practises:
+            self._say_practice()
         self._history.append(record)
         if result.own and result.handover:
             log.info("%s", describe_handover(self._history))  # T-1185

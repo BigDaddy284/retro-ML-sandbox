@@ -37,6 +37,12 @@ class Learns(Protocol):
     @property
     def shape(self) -> tuple[int, int]: ...
 
+    @property
+    def moves(self) -> int: ...
+
+    @property
+    def steps(self) -> int: ...
+
     def choose(self, picture: NDArray[Any], dice: np.random.Generator) -> Pick: ...
 
     def study(self, played: Played, dice: np.random.Generator) -> None: ...
@@ -91,6 +97,10 @@ class Practice:
     def waiting(self) -> int:
         """Steps played that have not been studied yet."""
         return len(self._picks)
+
+    @property
+    def policy(self) -> Learns:
+        return self._policy
 
     def begin_go(self) -> None:
         """A go begins: nothing on the screen follows from what was there before."""

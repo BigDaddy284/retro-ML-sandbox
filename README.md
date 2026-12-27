@@ -420,21 +420,16 @@ was pay for dying). Health is left as it was, since games fill it up from
 nothing, and so is a value that only ever switches between 0 and 255.
 
 In a game where the score pays for every rise (one played on one screen, or
-one whose buttons fire shots), the AI also has lessons. Every fourth step or
-so it stops, plays that same moment with up to nine of its moves, off the
-record, and sees which brought the most points and which cost a life. Then it
-carries on from where it was, with the best of them. Where the moves all come
-to the same, as on an empty screen, it asks less often. What it learns that
-way goes by exactly where each thing on the screen is. It learns the mirror image
-of every lesson too: what was right to do about something on the left is right,
-the other way round, about the same thing on the right. In a game where that does
-not hold it finds out from its lessons, and leaves the mirror images out. Where no
-lesson has
-just shown the best move, it chooses only once it has proved, on
-lessons it had not learned from, to do better than what the AI would have done
-otherwise, and only as long as it does. The log says how it is getting on
-("Lessons after go 12: ..."), and when it begins or stops choosing. To turn
-lessons off, take out the reward "Your score goes up".
+one whose buttons fire shots), the AI practises. From the go after it has found
+the score, a network plays by itself from what is on the screen: it sees the
+last four pictures, picks each move, and is told whether the score rose and
+whether a life went. Every 1,024 steps it learns from all of them. It plays
+nothing it remembers and goes back for nothing while it does, so the goes start
+out clumsy, and it takes hours of play to get good: give it a fast emulator and
+time. After each go the log says how far it is ("Practice after go 12: 14,336
+steps studied, 312 waiting for the next round."). What it learned is saved with
+the AI and plays for it in a race. To train the way other games are trained,
+take out the reward "Your score goes up".
 
 In such a game the AI also looks for the way out of a room it has emptied. When
 the score has not gone up for 60 steps on a screen that stands still, it tries

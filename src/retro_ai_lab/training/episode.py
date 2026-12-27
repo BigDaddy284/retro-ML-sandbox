@@ -1625,6 +1625,17 @@ class EpisodeRunner:
     def watch(self) -> ScreenWatch | None:
         return self._watch
 
+    @property
+    def practises(self) -> bool:
+        """Whether this go is practice (T-1262), as long as it can be seen."""
+        return self._practises
+
+    def set_practice(self, practice: Practice | None) -> None:
+        """Who chooses the moves of the goes begun from now on (T-1263); None: the agent."""
+        if self.running:
+            raise ConfigurationError("A go is running: practice is set between goes.")
+        self._practice = practice
+
     def set_watch(self, watch: ScreenWatch | None) -> None:
         """Look at the screen while playing (T-976); None stops looking."""
         self._watch = watch

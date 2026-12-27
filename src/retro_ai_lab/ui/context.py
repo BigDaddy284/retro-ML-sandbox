@@ -86,6 +86,7 @@ class AppContext:
             keeps_per_go=KEEPS_PER_GO,  # T-1099: a life is gone back for on any game
             ask_before_waking=True,  # T-1100: a start that listens is not woken
             own_every=OWN_EVERY,  # T-1180: one go in five is the AI's own
+            practise=True,  # T-1263: where a score pays, the network plays and learns
         )
         self.saved_ai_store = SavedAiStore(self.data_dir / "saved_ais")
         self.saved_ais = SavedAiService(

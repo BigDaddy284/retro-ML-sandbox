@@ -50,6 +50,7 @@ from retro_ai_lab.core.types import Button, Frame, GameInfo, MemoryRegion
 from retro_ai_lab.emulator.base import EmulatorAdapter
 from retro_ai_lab.emulator.registry import AdapterRegistry
 from retro_ai_lab.learning.learner import Learner
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.services import (
     ConnectionService,
@@ -418,6 +419,7 @@ def evaluate(
     if agent is None or training.harness is None:
         raise ConfigurationError("There is no brain to evaluate, or no save states.")
     adapter.capture, pupil = [], training.pupil
+    practised = training.practice.policy if training.practice is not None else None
     try:
         results = training.compete(
             [("entrant", Noisy(agent, random_share, seed))],
@@ -427,6 +429,10 @@ def evaluate(
             pupils=None
             if random_share == 1 or pupil is None
             else {"entrant": NoisyPupil.of(pupil, random_share, seed + 1)},
+            # What practice taught it plays as in a race, by chances of its own (T-1264).
+            networks={"entrant": practised}
+            if random_share < 1 and isinstance(practised, Policy) and practised.steps
+            else None,
         )["entrant"]
         chosen = sum(r.taught_steps for r in results), sum(r.steps for r in results)
         return goes_from(adapter.capture, RACE_SLOT), chosen  # a race's own (T-1256)
@@ -466,6 +472,7 @@ class Report:
     summary: str = ""
     ai: tuple[Played, ...] = ()
     by_lessons: tuple[int, int] = (0, 0)  # the judged AI's steps they chose, of all
+    practised: int = 0  # steps of practice studied (T-1264)
     random: tuple[Played, ...] = ()
     start: str = ""  # where the console was when the app first saw it (T-1098)
     # Of ``goes``, those the AI played on its own: nothing remembered, no going back (T-1181).
@@ -606,6 +613,8 @@ class Report:
                     f"  {name}: {len(played)} goes, {total(played).describe()}; "
                     f"points a go: median {middle}, best {per_go[-1] if per_go else 0}"
                 )
+            if self.practised:
+                lines.append(f"  the AI had studied {self.practised:,} steps of practice")
             if self.by_lessons[0]:
                 chosen, steps = self.by_lessons
                 lines.append(f"  the AI chose by its lessons on {chosen} of {steps} steps")
@@ -625,11 +634,13 @@ def run(
     tell: Sequence[Told] = (),
     values: Mapping[str, float] | None = None,
     start: str = "",
+    practise: bool = True,
 ) -> Report:
     """Train on ``core`` for ``minutes`` of its clock, then evaluate. ``values`` sets
     what reward rows are worth by the kind of their trigger (``{"setback": -1}``),
     for asking "what if a life cost less?" without changing the app. ``start`` is
-    where ``core`` starts the console, for the report to say."""
+    where ``core`` starts the console, for the report to say. ``practise`` off trains as
+    the app did before T-1263."""
     if minutes <= 0:
         raise ConfigurationError("minutes must be more than nought.")
     report = Report(game, minutes, seed, start=start)
@@ -658,6 +669,7 @@ def run(
             keeps_per_go=KEEPS_PER_GO,  # as the app (T-1099)
             ask_before_waking=True,  # as the app (T-1100)
             own_every=OWN_EVERY,  # as the app (T-1180)
+            practise=practise,  # as the app (T-1263)
             seed=seed,
         )
         connection.connect(CoreAdapter.name, core=core, game=game)
@@ -708,6 +720,8 @@ def run(
                     _set_values(rewards, values)
             report.loads = adapter.loads
             report.summary = discovery.summary()
+            if training.practice is not None:
+                report.practised = training.practice.policy.steps
             training.stop()
             if eval_goes and training.harness is not None:
                 training.harness.restore()  # the spot the goes start from
@@ -776,6 +790,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="where the console is when the app first sees it: inside the game, as when a "
         "person has it going (the default), or from power on, title screen and menus first",
     )
+    parser.add_argument(
+        "--old-way", action="store_true", help="train without practice, as before T-1263"
+    )
     parser.add_argument("--log", type=Path, help="write the app's log to this file")
     parser.add_argument(
         "--json", type=Path, help="also write the run's numbers to this file, for the compare"
@@ -809,6 +826,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tell=args.tell,
             values=dict(args.value),
             start=args.start,
+            practise=not args.old_way,
         )
     except ConfigurationError as exc:
         print(exc, file=sys.stderr)

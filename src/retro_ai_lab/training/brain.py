@@ -15,6 +15,7 @@ from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.learning.demonstrations import Demonstrations
 from retro_ai_lab.learning.learner import Learner, learner_from_dict
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.training.records import EpisodeRecord
 
@@ -39,6 +40,24 @@ def saved_pupil(data: dict[str, Any], space: ActionSpace) -> Pupil | None:
         return None
 
 
+def saved_network(data: dict[str, Any], space: ActionSpace) -> Policy | None:
+    """What a saved brain learned from practice (T-1264), to choose among ``space``. None
+    where there is nothing, or nothing that can be used, as for lessons."""
+    network = data.get("network")
+    if network is None:
+        return None
+    try:
+        policy = Policy.from_dict(network)
+        if policy.moves != len(space):
+            raise ConfigurationError(f"it has {policy.moves} moves and the AI {len(space)}.")
+        return policy
+    except ConfigurationError as exc:
+        log.warning(
+            "Couldn't use what the saved AI learned from practice, so it is left out: %s", exc
+        )
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class Brain:
     game_id: str
@@ -53,6 +72,7 @@ class Brain:
     closer: tuple[tuple[str, int], ...] = ()  # sights read in fine steps (T-981)
     until_over: bool = False  # a go lasts until the game is over, not for a set time (T-1044)
     pupil: Pupil | None = None  # what it learned from lessons (T-1247)
+    network: Policy | None = None  # what it learned from practice (T-1264)
 
     def __post_init__(self) -> None:
         if not self.game_id or not isinstance(self.game_id, str):
@@ -91,6 +111,8 @@ class Brain:
             data["until_over"] = True
         if self.pupil is not None and self.pupil.lessons:
             data["lessons"] = self.pupil.to_dict()
+        if self.network is not None and self.network.steps:
+            data["network"] = self.network.to_dict()
         return data
 
     @classmethod
@@ -115,6 +137,7 @@ class Brain:
                 tuple((str(vid), int(b)) for vid, b in data.get("closer", [])),
                 data.get("until_over", False),
                 saved_pupil(data, agent.space),
+                saved_network(data, agent.space),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise ConfigurationError(f"Bad brain data: {exc}") from exc
@@ -124,4 +147,4 @@ def _steps_or_none(value: Any) -> int | None:
     return None if value is None else int(value)
 
 
-__all__ = ["SCHEMA_VERSION", "Brain", "saved_pupil"]
+__all__ = ["SCHEMA_VERSION", "Brain", "saved_network", "saved_pupil"]
