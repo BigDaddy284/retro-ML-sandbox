@@ -195,6 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1273 | The backdrop's colour is counted in half the time again. | 9 | Done | – | – |
+| T-1272 | A game that still pays after a lost life is not over. | 9 | Done | – | – |
 | T-1271 | A score that starts again with no life lost has fallen. | 9 | Done | – | – |
 | T-1270 | Run a game on an emulator core inside the app: the console the app sees. | 9 | Done | – | – |
 | T-1269 | Run a game on an emulator core inside the app: the core. | 9 | Done | – | – |
@@ -3316,6 +3318,33 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1273 – The backdrop's colour is counted in half the time again
+- **Status:** Done
+- **Phase:** 9 (follows T-1083).
+- **Objective:** `background_colour` gives the same answer in clearly less than the six tenths of the old time T-1083 promised, on every machine the tests run on.
+- **Why:** on some of GitHub's Ubuntu machines it takes 0.61 of it, time after time (0.193 against 0.314 ms, 0.191 against 0.311, 0.194 against 0.319), so main itself was red on 27 December. The test is right and stays as it is: the code was only just fast enough.
+- **Scope:** `observation/objects.py`: `background_colour`. Documents.
+- **Acceptance criteria:**
+  1. The same colour as before on every screen: the T-1083 tests, unchanged.
+  2. At most four tenths of the old time here, where it was 0.39.
+- **Test plan:** the T-1083 tests; tests that the slow count is not fallen back on; the time before and after.
+- **Results:** a colour is looked for byte after byte along each row, instead of in every third byte three times over. 0.105 ms against 0.192 before the change, 0.15 of the old time. 10 new tests (`test_backdrop_counted_by_bytes.py`): two of 7 deliberate breaks got past the T-1083 tests, as a count that comes out short only costs time; all are caught now.
+- **Commit:** see its PR.
+
+### T-1272 – A game that still pays after a lost life is not over
+- **Status:** Done
+- **Phase:** 9 (follows T-1266).
+- **Objective:** a go of practice is not cut short after a life that was not the last.
+- **Why:** on Boss's Smash T.V. (27 December, told nothing) all 127 goes of practice that had ended by 20:20 were ended by T-1266's question, 84 of them with 3 lives left and 4 with none. What the buttons change there depends on what is on the screen, so three times running it was not half of what they change where the go began. The AI hardly ever saw play after a lost life. In Balloon Fight 59 of 70 goes ended with the last life.
+- **Scope:** `EpisodeRunner` in goes of practice, `Practice`. Tests, documents.
+- **Acceptance criteria:**
+  1. A rise of the score `OVER_ASK_EVERY` (40) steps or more after a life lost ends the asking until the next life lost, whatever was answered so far, in light and whole steps alike.
+  2. A rise sooner says nothing: a shot fired before the life was lost may still land after the game is over.
+  3. A game that is over, and pays nothing more, ends the go as before.
+- **Test plan:** `tests/unit/training/test_a_game_that_pays_is_not_over.py`; the T-1266 tests unchanged. On Smash T.V. itself only with Boss's OK.
+- **Results:** 7 tests. 9 deliberate breaks, all caught. Not yet tried on Smash T.V. On the free shooter three runs of 9 minutes ended their goes as before. They also showed what T-1266's question misses there: the buttons change only two bytes of memory at the go's start, one of which follows the pad on the title screen too, so most goes run on for some 600 steps after the last life. Left as it is.
+- **Commit:** see its PR.
 
 ### T-1271 – A score that starts again with no life lost has fallen
 - **Status:** Done

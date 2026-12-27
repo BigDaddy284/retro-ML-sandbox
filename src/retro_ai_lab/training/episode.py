@@ -2442,6 +2442,7 @@ class EpisodeRunner:
         self._stood_for += 1
         self._actions_seen.add(action)
         practice.settled(now[score.id], lost=False)
+        self._paid_since_life(practice)
         if self._way_out is not None:
             self._way_out.saw(self.own_steps, now[score.id])
         return True
@@ -2464,6 +2465,7 @@ class EpisodeRunner:
             self._values = None  # what a light step after this one compares with
             if self._setbacks > lost_before:
                 self._life_at, self._life_noes = self._steps, 0
+            self._paid_since_life(self._practice)
             if settled and self._practice.new_game:
                 log.info(
                     "The score fell back to what it was when the go began: another game has "
@@ -2861,6 +2863,18 @@ class EpisodeRunner:
             self._steps - self._life_at,
         )
         return self._game_is_over()
+
+    def _paid_since_life(self, practice: Practice) -> None:
+        """A score that rises some time after a life was lost says the game is still
+        played, whatever its buttons answer (T-1272): on Boss's Smash T.V. what they
+        change depends on what is on the screen, and goes ended with three lives left.
+        A rise sooner may be a shot that was on its way when the last life went."""
+        if (
+            practice.rose
+            and self._life_at is not None
+            and self._steps - self._life_at >= OVER_ASK_EVERY
+        ):
+            self._life_at = None
 
     def _game_is_over(self) -> bool:
         """End the go with the game. Always False: there is no more of it."""

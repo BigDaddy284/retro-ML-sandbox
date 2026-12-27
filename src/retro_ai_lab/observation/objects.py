@@ -66,13 +66,21 @@ def background_colour(frame: Frame) -> tuple[int, ...]:
     shown, often = np.unique(
         _packed_colours(arr[::BACKDROP_STEP, ::BACKDROP_STEP]), return_counts=True
     )
+    rows = arr.reshape(frame.height, frame.width * channels)
+    # Which of a row's bytes are a pixel's first, short of the last pixel's others: the
+    # places a colour can begin at.
+    firsts = np.zeros(frame.width * channels - channels + 1, np.bool_)
+    firsts[::channels] = True
     best, best_n, counted = 0, -1, 0
     for i in np.argsort(-often, kind="stable")[:BACKDROP_FEW].tolist():
         value = int(shown[i])
-        same = arr[..., 0] == np.uint8(value >> (8 * (channels - 1)))
+        parts = [(value >> (8 * (channels - 1 - ch))) & 0xFF for ch in range(channels)]
+        # Byte after byte, never every third one: that is what NumPy is fast at (T-1273).
+        same = rows == np.tile(np.array(parts, np.uint8), frame.width)
+        here = same[:, : firsts.size] & firsts
         for ch in range(1, channels):
-            same &= arr[..., ch] == np.uint8((value >> (8 * (channels - 1 - ch))) & 0xFF)
-        n = int(np.count_nonzero(same))
+            here &= same[:, ch : ch + firsts.size]
+        n = int(np.count_nonzero(here))
         counted += n
         if n > best_n or (n == best_n and value < best):
             best, best_n = value, n
