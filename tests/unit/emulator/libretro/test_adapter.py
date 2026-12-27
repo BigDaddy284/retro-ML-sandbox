@@ -10,7 +10,9 @@ from typing import Any
 import pytest
 
 from retro_ai_lab.core import Button, Capabilities, ConfigurationError, EmulatorError
+from retro_ai_lab.emulator.base import EmulatorAdapter
 from retro_ai_lab.emulator.libretro.adapter import FRAMES_A_SECOND, LibretroAdapter
+from retro_ai_lab.testing.contract import AdapterContract
 from tests.unit.emulator.libretro.made_up_core import MadeUpCore
 
 RIGHT, A = Button("right", "Right"), Button("a", "A")
@@ -68,6 +70,24 @@ def bench(tmp_path: Path) -> Iterator[Bench]:
     yield out
     for adapter in out.made:
         adapter.disconnect()
+
+
+class TestLibretroContract(AdapterContract):
+    """What every console of the app's does, this one does."""
+
+    @pytest.fixture(autouse=True)
+    def _bench(self, tmp_path: Path) -> Iterator[None]:
+        self.folder, self.benches = tmp_path, list[Bench]()
+        yield
+        for bench in self.benches:
+            for adapter in bench.made:
+                adapter.disconnect()
+
+    def make_adapter(self, capabilities: Capabilities | None = None) -> EmulatorAdapter:
+        own = self.folder / str(len(self.benches))  # a core of its own
+        own.mkdir()
+        self.benches.append(Bench(own))
+        return self.benches[-1].console()
 
 
 def test_it_says_what_it_is(bench: Bench) -> None:

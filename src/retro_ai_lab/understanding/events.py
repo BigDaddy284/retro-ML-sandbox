@@ -282,6 +282,11 @@ class EventDetector:
         # last life begins a new game while the go is still on (T-1228).
         self._falls: dict[_Place, int] = {}
         self._began_anew: set[_Place] = set()  # the scores that did so in this go
+        # A game costs lives (T-1271): where a count of them has been seen to fall, that
+        # first time is held for a fall until a count of lives moves in the same go.
+        self._lost_there: set[_Place] = set()  # the counts of lives that have fallen
+        self._lives_moved = False  # in this go
+        self._unpaid: set[_Place] = set()  # the scores whose new game cost no life so far
         # How often each score rose by a sum that is no multiple of ``ROUND``, by
         # place (T-1159): points come in round sums; a timer or a count of things
         # taken for a score rises by ones, twos and fives. Kept as the rises are.
@@ -343,8 +348,11 @@ class EventDetector:
         self._asked = frozenset(str(i) for i in var_ids)
 
     def begin_go(self) -> None:
-        """A go starts: a new game begun in it is no fall of the score, once (T-1228)."""
+        """A go starts: a new game begun in it is no fall of the score, once (T-1228),
+        if it cost a life (T-1271)."""
         self._began_anew.clear()
+        self._unpaid.clear()
+        self._lives_moved = False
 
     def reset(self) -> None:
         self.begin_go()
@@ -462,6 +470,9 @@ class EventDetector:
                     pass  # the app's doing (T-1228)
                 elif place not in self._began_anew and self._at_a_start(watch, value):
                     self._began_anew.add(place)  # a new game, begun in the go (T-1228)
+                    if self._lives_known():  # taken back below where one has moved
+                        self._unpaid.add(place)
+                        self._falls[place] = self._falls.get(place, 0) + 1
                 else:
                     self._falls[place] = self._falls.get(place, 0) + 1
             if value != watch.last:
@@ -470,6 +481,10 @@ class EventDetector:
                     watch.moved = True
                     self._moved += 1
                 events.extend(self._judge(watch, value, snapshot.frame))
+                if var.kind is VariableKind.LIVES and not put_back:
+                    self._lives_moved = True
+                    if value < watch.last:
+                        self._lost_there.add(_place(var))
                 if var.kind in _STARTS_HIGH:
                     if value > watch.last:
                         given_back = True
@@ -487,6 +502,10 @@ class EventDetector:
                 # it has been there before (T-1022).
                 self._seen_at(var, value)
             watch.last = value
+        if self._lives_moved:
+            for place in self._unpaid & self._falls.keys():  # a new game after all: no fall
+                self._falls[place] -= 1
+            self._unpaid.clear()
         for place in score_rose:
             rises, in_a_row = self._rises.get(place, (0, 0))
             running = self._rose_last.get(place, 0)
@@ -553,7 +572,7 @@ class EventDetector:
         _carry(self._rises, old, new)
         for count in (self._low, self._high, self._falls, self._odd_rises):
             _carry(count, old, new)
-        for places in (self._said, self._counts_down, self._began_anew):
+        for places in (self._said, self._counts_down, self._began_anew, self._unpaid):
             if old in places:
                 places.discard(old)
                 places.add(new)
@@ -577,6 +596,13 @@ class EventDetector:
             place = _place(var)
             if value > self._high.get(place, value - 1):
                 self._high[place] = value
+
+    def _lives_known(self) -> bool:
+        """Is there a count of lives, still taken for one, that has been seen to fall?"""
+        return any(
+            v.kind is VariableKind.LIVES and _place(v) in self._lost_there
+            for v in self._tracked_list
+        )
 
     def _at_a_start(self, watch: _Watch, value: int) -> bool:
         """Is ``value`` where this value starts: where its watch began, or, for a

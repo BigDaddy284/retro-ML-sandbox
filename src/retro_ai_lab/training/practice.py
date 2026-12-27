@@ -88,6 +88,7 @@ class Practice:
         self._best: int | None = None  # the most points of the go
         self._read: tuple[object, ...] | None = None  # where and how they were read (T-1268)
         self._began, self._new_game = 0, False  # the score as the go began; it fell back to it
+        self._rose = False  # on the last step
         self._dice = np.random.default_rng(seed)
         self._learns = learns
         self._stack: Picture | None = None  # the last pictures, the latest last
@@ -180,21 +181,26 @@ class Practice:
         it was when the go began, or lower (T-1266): another game has begun."""
         return self._new_game
 
+    @property
+    def rose(self) -> bool:
+        """Whether the score rose on the last step past the best of the go."""
+        return self._rose
+
     def settled(self, points: int | None, *, lost: bool, settling: bool = False) -> None:
         """What came of the step just shown: ``points`` is the score after it. A rise is
         one past the best of the go: a score that is counted up and down pays once. Where
         another value is taken for the score, all of that counts from there. While
         the game is ``settling`` after a restore the memory may still be the old one's."""
-        rose = self._new_game = False
+        self._rose = self._new_game = False
         if points is not None:
             v = self.score
             read, self._read = self._read, (v.region, v.offset, v.encoding, v.length) if v else None
             if self._best is None or settling or read != self._read:
                 self._best = self._began = points
             self._new_game = points <= self._began < self._best
-            rose = points > self._best
+            self._rose = points > self._best
             self._best = max(points, self._best)
-        self.told(rose=rose, lost=lost)
+        self.told(rose=self._rose, lost=lost)
 
     def _end(self) -> None:
         """Nothing from here on is the doing of the steps before."""
