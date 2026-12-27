@@ -127,6 +127,22 @@ class ActionSpace:
         wider.rest(self._idle)
         return wider
 
+    # ------------------------------------------------------------ mirror images
+
+    def mirrored(self) -> tuple[int, ...] | None:
+        """For each move the one that holds left for its right and right for its left
+        (T-1257). None where some move has none among these, and where no move holds
+        either, so that every move would be its own."""
+        swap = dict(zip(HORIZONTAL, reversed(HORIZONTAL), strict=True))
+        turned = [
+            self._by_buttons.get(frozenset(swap.get(b, b) for b in a.buttons))
+            for a in self._actions
+        ]
+        if self._buttons.isdisjoint(HORIZONTAL):
+            return None
+        found = tuple(a.index for a in turned if a is not None)
+        return found if len(found) == len(self) else None
+
     # ------------------------------------------------------------ container
 
     def __len__(self) -> int:

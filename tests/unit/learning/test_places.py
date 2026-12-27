@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from retro_ai_lab.core import ConfigurationError
-from retro_ai_lab.learning.places import ACROSS, AHEAD, GAP, KINDS, POINTS, SIZE, Places, Thing
+from retro_ai_lab.learning.places import (
+    ACROSS,
+    AHEAD,
+    GAP,
+    KINDS,
+    POINTS,
+    SIZE,
+    Places,
+    Thing,
+    mirrored,
+)
 
 BOX = (150, 100, 20, 20)  # its middle is at (160, 110)
 WIDTH = 320
@@ -191,3 +202,40 @@ def test_bad_widths_are_refused() -> None:
     for width in (0, -1, True, 3.5):
         with pytest.raises(ConfigurationError):
             Places().row(0, BOX, [], width)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- its mirror image (T-1257)
+
+
+def test_the_mirror_image_is_the_view_of_the_mirrored_screen() -> None:
+    width = 320
+
+    def looks(turned: bool) -> np.ndarray:
+        places, row = Places(), None
+        for step, moved in ((0, 0), (4, 6)):
+            box = (100 + moved, 150, 20, 24)
+            things = [
+                Thing(1, 40 + 2 * moved, 60, 14, 9),
+                Thing(2, 150, 80 + moved, 30, 30),
+                Thing(3, 105, 100, 4, 6, shot=True),
+            ]
+            if turned:
+                box = (width - box[0] - box[2], *box[1:])
+                things = [replace(t, x=width - t.x - t.width) for t in things]
+            row = places.row(step, box, things, width)
+        assert row is not None
+        return row
+
+    straight, turned = looks(False), looks(True)
+    assert not np.allclose(straight, turned)
+    assert mirrored(straight[None])[0] == pytest.approx(turned, abs=1e-5)
+    both = mirrored(np.stack([straight, turned]))
+    assert both == pytest.approx(np.stack([turned, straight]), abs=1e-5)
+
+
+def test_the_mirror_image_leaves_the_view_as_it_was() -> None:
+    row = np.arange(SIZE, dtype=np.float16)[None]
+    before = row.copy()
+    turned = mirrored(row)
+    assert np.array_equal(row, before) and turned.dtype == row.dtype
+    assert np.array_equal(mirrored(turned), row)
