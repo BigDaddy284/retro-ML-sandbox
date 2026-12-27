@@ -195,7 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
-| T-1257 | The learner of lessons weighs what it sees directly, and learns each lesson's mirror image where left and right are alike. | 8 | In progress | – | see its PR |
+| T-1258 | A guess from an earlier session keeps its kind while this one has seen its value take only two values. | 8 | In progress | – | see its PR |
+| T-1257 | The learner of lessons weighs what it sees directly, and learns each lesson's mirror image where left and right are alike. | 8 | Done | – | see its PR |
 | T-1256 | A race leaves the way the AI remembers alone: it is run from a save state of its own. | 8 | Done | – | see its PR |
 | T-1255 | The learner of lessons leads unless it is surely worse than the brain, not only while its mark is the higher. | 8 | Done | – | see its PR |
 | T-1254 | A dead screen is known by its picture, so a map between two rooms no longer hides the game over screen. | 8 | Done | – | see its PR |
@@ -3303,8 +3304,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
 
-### T-1257 – Lessons and their mirror images
+### T-1258 – Two values seen say little
 - **Status:** In progress
+- **Phase:** 8 (follows T-926, T-1101 and T-1190).
+- **Why (measured on Boss's PC, 27 Dec):** the AI had counted lives on Smash T.V.'s real count of lives for hours, and the game had borne it out: 6 of 6 falls asked about came as the controls went. In the next session, 22 seconds after the start and at the first life lost, "the AI changed its mind about 47 of its own guesses", took the count for a flag, and counted lives on another value: 0 or 1 lives lost a go were counted in most goes of that race, where 5 were lost. While it counts on the wrong value, lessons don't take anything off a move that costs a life.
+- **Cause:** the counts of changes start at zero with every connection, and with them the record of how much each guess was judged on (T-926), so the first verdict of a session outweighs all the sessions before. A byte that has changed once has shown two values, and whatever shows two values is judged a flag. The count had read 4 and 3. Every guess that is no flag was made on three values or more, and within a session the values seen only grow: a flag verdict on such a guess never says something new, only that less has been seen so far.
+- **Objective:** a guess of another kind is not taken for a flag because this session has seen two of its values. It is judged again as soon as a third is seen.
+- **Scope:** `rethink_candidates` in `understanding/variables.py`, tests, the documents. **Not in it:** verdicts on three values or more; the evidence dropped when a kind changes; guesses the AI dropped as flags.
+- **Acceptance criteria:**
+  1. A life count, health, score, progress, speed, position or timer guess of the AI's own keeps its kind, evidence and id while its byte has shown two values. This holds for a guess the AI dropped too: it stays dropped. A guess of no kind yet (unknown) may still become a flag.
+  2. With a third value seen the guess is judged as before, and changes where the verdict differs.
+  3. Flags are found, doubted and rethought as before.
+  4. End to end: a life count found in one session, saved and picked up in the next is still what lives are counted on after the first life lost there.
+- **Test plan:** made bytes through the change tracker, each kind (1), two values then three (2), a new two-value byte and a flag that turns out to be more (3), two sessions of the practice racer through the discovery service (4). Deliberate breaks for each.
+
+### T-1257 – Lessons and their mirror images
+- **Status:** Done
 - **Phase:** 8 (follows T-1245 and T-1255).
 - **Why (measured, 26 and 27 Dec):** on Boss's Smash T.V. the learner alone was no better after 3,975 lessons than after 3,335, and at 32 moments it had not seen its choice came to +0.39 against the average move. One play of the moment with every move finds +0.86, so the lessons are sound enough: the learner does not carry what one said over to the next moment. On the free console shooter (8 runs of about 560 lessons, each tested on the lessons of the other seven) the network of 64 by 64 picks +0.19, no more than always one move (+0.18); with the hidden layers taken out +0.21, and with mirror images as well +0.25.
 - **What plays best there:** learners made from the same lessons, 10 goes alone each and 3,000 steps a go at most, mean of 8 runs:
@@ -3329,6 +3344,10 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   6. The free console shooter through the app, 180 console minutes, 8 seeds: no worse than before on average.
 - **Test plan:** made views and mirrored screens (1); lessons of one side only (2); made games with left and right alike, not alike, and that change (3); the same lessons in one go and in ten (4); a saved one of the old kind (5); the bench (6). Deliberate breaks for each.
 - **Trained from scratch through the app** (criterion 6; 180 console minutes, then 10 goes alone of 3,000 steps at most), points a go, seeds 0 to 7. As it was (cb0930e): 252, 288, 300, 398, 296, 314, 334, 320: mean 313, 105 points a life. With this task: 270, 294, 422, 170, 392, 418, 398, 386: mean 344, 124 points a life. Better on seven seeds of eight; the mean difference, +31, is less than its standard error of 39, so a small gain at best. Random buttons made 106 to 144.
+- **Sixteen seeds** (0 to 15, the same way): 313 points a go against 272, +41 with a standard error of 30, better on 11; 109 points a life against 91. Most of the seeds that went badly are those where the lessons were not let lead (one of 16 now, three of 16 before): with the same saved lessons made to lead, three of the four play 290, 296 and 314 points a go. A gentler rule (100 tests, 1 standard error) on the same seeds: 314, so the same on average, and the worst seed 170 in place of 76.
+- **Smash T.V. on Boss's PC, 27 Dec:** from the same 3,975 saved lessons 42,100 ± 1,600 points a go against 45,100 ± 2,500 as it was (random buttons 23,000 ± 2,800). Each trained from nothing for two hours: in training 72,100, 75,600 and 72,200 points per 1,000 steps in the second to fourth half hour against 68,700, 64,900 and 64,900; alone 34,600 ± 2,400 a go against 32,100 ± 1,200. No worse, and not surely better. Alone neither leaves the first room.
+- **CI:** one timing test (`test_a_hopper_screen_takes_at_most_six_tenths_of_the_old_time`, code this task does not touch) failed on one runner, 0.62 against 0.60, and passed when that job was run once more.
+- **Commit:** see PR #458. **PR:** #458.
 
 ### T-1256 – A race forgets no way
 - **Status:** Done
