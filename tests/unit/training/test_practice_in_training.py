@@ -9,6 +9,8 @@ import pytest
 
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.emulator.base import Capabilities
+from retro_ai_lab.learning.actions import ActionSpace
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.rewards.score_rises import SCORE_RISES_ID
 from retro_ai_lab.training import TrainingService
 from retro_ai_lab.training.practice import Practice, grey
@@ -150,20 +152,57 @@ def test_a_start_from_scratch_forgets_it(lab: Lab, monkeypatch: pytest.MonkeyPat
     t.stop()
 
 
-def test_new_moves_begin_a_new_network(
+def moved(t: TrainingService, space: ActionSpace, caplog: pytest.LogCaptureFixture) -> str:
+    """The AI has the moves of ``space`` from the next go on, which is played; the log."""
+    if t.agent is not None and len(space) != len(t.agent.space):
+        t._widen(space)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger=SERVICE):
+        a_go(t)
+    return " ".join(r.getMessage() for r in caplog.records)
+
+
+def test_moves_that_were_added_are_added_to_what_it_learned(
+    lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """T-1267: diagonals found after hours of practice cost none of it."""
+    t = practising(lab, monkeypatch)
+    a_go(t)
+    assert t.agent is not None and t.practice is not None
+    old, wide = t.practice.policy, t.agent.space.with_diagonals()
+    assert isinstance(old, Policy) and len(wide) > old.moves
+    old._steps = 5000
+    said = moved(t, wide, caplog)
+    new = t.practice.policy
+    assert isinstance(new, Policy)
+    assert (new.moves, new.steps) == (len(wide), 5000)
+    assert (new.weights["hidden"] == old.weights["hidden"]).all()
+    likes = wide.grown_from(ActionSpace([a.buttons for a in wide][: old.moves]))
+    assert likes is not None
+    want = old.weights["moves"][:, list(likes[0])].mean(axis=1)
+    assert new.weights["moves"][:, old.moves] == pytest.approx(want, abs=1e-6)
+    assert f"{len(wide) - old.moves} more moves" in said and "afresh" not in said
+    practice = t.practice
+    a_go(t)
+    assert t.practice is practice  # once
+    t.stop()
+
+
+def test_other_moves_begin_a_new_network(
     lab: Lab, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     t = practising(lab, monkeypatch)
     a_go(t)
     assert t.agent is not None and t.practice is not None
-    was, wide = t.practice, t.agent.space.with_diagonals()
-    assert len(wide) > len(t.agent.space)
-    t._widen(wide)
-    with caplog.at_level(logging.INFO, logger=SERVICE):
-        a_go(t)
-    assert t.practice is not None and t.practice is not was
-    assert t.practice.policy.moves == len(wide)
-    assert any("other moves" in r.getMessage() for r in caplog.records)
+    network, count = t.practice.policy, len(t.agent.space)
+    assert isinstance(network, Policy)
+    # As if it had been made for two moves, neither of them the AI's first.
+    t._practice = t._practice_of(Policy(network.shape, 2))
+    t._practice_moves = ActionSpace([("x",), ("y",)])
+    t.practice.policy._steps = 5000  # type: ignore[attr-defined]
+    said = moved(t, t.agent.space, caplog)
+    assert t.practice.policy.moves == count and t.practice.policy.steps == 0
+    assert "other moves" in said
     t.stop()
 
 

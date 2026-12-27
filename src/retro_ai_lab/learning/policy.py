@@ -19,7 +19,7 @@ from __future__ import annotations
 import base64
 import binascii
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,6 +193,26 @@ class Policy:
                     slopes(self, pictures[some], moves[some], chances[some], part, due[some])
                 )
         self._steps += len(moves)
+
+    def wider(self, likes: Sequence[Sequence[int]]) -> Policy:
+        """A network that goes on from this one with a move more for each of ``likes``,
+        the moves that one is like (T-1267): to begin with it is about as likely as they
+        are. This network is left as it was."""
+        if any(not like or min(like) < 0 or max(like) >= self._moves for like in likes):
+            raise ConfigurationError("A new move is like one or more of those there are.")
+        out = Policy(self.shape, self._moves + len(likes), kind=self._kind)
+        out._steps, out._times = self._steps, self._times
+        for new, old in (
+            (out.weights, self.weights),
+            (out._slow, self._slow),
+            (out._square, self._square),
+        ):
+            for name, array in old.items():
+                new[name] = array.copy()
+                if name in ("moves", "moves_0"):
+                    more = [array[..., list(like)].mean(axis=-1) for like in likes]
+                    new[name] = np.concatenate([array, np.stack(more, axis=-1)], axis=-1)
+        return out
 
     def _check(self, pictures: Array) -> None:
         if (

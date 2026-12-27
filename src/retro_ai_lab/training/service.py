@@ -464,6 +464,7 @@ class TrainingService:
         self._pupil: Pupil | None = None  # of lessons (T-1247)
         self._practise = practise  # goes are practice where a score pays (T-1263)
         self._practice: Practice | None = None  # the network's, for the game it is on
+        self._practice_moves: ActionSpace | None = None  # what its moves were at the last go
         self._practice_said = False
         self._practised = 0  # goes of practice begun since the game was connected
         self._lessons_lead = False  # whether its choosing the moves was said
@@ -2032,10 +2033,22 @@ class TrainingService:
         """The practice the next go is for, made where there is none for these moves."""
         if not self._can_practise() or self._agent is None or self._rewards is None:
             return None
-        moves = len(self._agent.space)
+        space = self._agent.space
+        moves = len(space)
         if self._practice is not None and self._practice.policy.moves != moves:
-            log.info("The AI has other moves now, so its practice begins afresh on them.")
-            self._practice = None
+            network, had = self._practice.policy, self._practice_moves
+            likes = space.grown_from(had) if had is not None else None
+            if likes and isinstance(network, Policy):
+                log.info(
+                    "The AI has %d more moves now. What it learned by practice stays, and "
+                    "it begins with each of them as with the moves it is made of.",
+                    len(likes),
+                )
+                self._practice = self._practice_of(network.wider(likes))
+            else:
+                log.info("The AI has other moves now, so its practice begins afresh on them.")
+                self._practice = None
+        self._practice_moves = space
         if self._practice is None:
             screen = grey(self._connection.call(lambda a: a.capture_frame()))
             rows, columns = screen.shape

@@ -360,3 +360,64 @@ def test_a_damaged_file_is_refused(how) -> None:
     data = json.loads(json.dumps(a_policy().to_dict()))
     with pytest.raises(ConfigurationError):
         Policy.from_dict(spoil(data, how))
+
+
+def studied(policy: Policy, seed: int = 0) -> Policy:
+    """``policy`` after a round on made-up steps."""
+    dice = np.random.default_rng(seed)
+    steps = 64
+    policy.study(
+        Played(
+            pictures=pictures(steps, seed)[None],
+            moves=dice.integers(0, policy.moves, (1, steps)),
+            chances=np.full((1, steps), -math.log(policy.moves)),
+            worth=np.zeros((1, steps)),
+            pay=(dice.random((1, steps)) < 0.2).astype(float),
+            ended=np.zeros((1, steps), bool),
+            after=np.zeros(1),
+        ),
+        dice,
+        batch=32,
+    )
+    return policy
+
+
+def test_a_network_with_moves_added_goes_on_from_what_it_knew() -> None:
+    """T-1267."""
+    old = studied(a_policy(5))
+    before = json.dumps(old.to_dict())
+    new = old.wider([(1, 3), (4,)])
+    seen = pictures(6, 9)
+    (was, was_worth), (logs, worth) = old.look(seen), new.look(seen)
+    assert (new.moves, new.steps, new.shape) == (7, 64, old.shape)
+    assert worth == pytest.approx(was_worth, abs=1e-6)
+    # The old moves are as likely against each other as they were ...
+    assert logs[:, :5] - logs[:, :1] == pytest.approx(was - was[:, :1], abs=1e-4)
+    # ... and a new one is between those it is like, or as likely as the one.
+    assert logs[:, 5] == pytest.approx((logs[:, 1] + logs[:, 3]) / 2, abs=1e-4)
+    assert logs[:, 6] == pytest.approx(logs[:, 4], abs=1e-4)
+    left_alone = json.dumps(old.to_dict()) == before  # (a long text: no showing how it differs)
+    assert left_alone
+    after = studied(new, 1)  # it learns on, and is saved
+    left_alone = json.dumps(old.to_dict()) == before
+    assert after.steps == 128 and left_alone
+    assert (after.look(seen)[0] != logs).any()
+    again = Policy.from_dict(json.loads(json.dumps(after.to_dict())))
+    assert (again.look(seen)[0] == after.look(seen)[0]).all()
+
+
+def test_what_the_steps_before_say_goes_to_the_new_moves_too() -> None:
+    """The run of its slopes (Adam's) is each new move's as it is of those it is like."""
+    old = studied(a_policy(5))
+    new = old.wider([(1, 3)])
+    for part in ("_slow", "_square"):
+        had, has = getattr(old, part)["moves"], getattr(new, part)["moves"]
+        assert has[:, 5] == pytest.approx((had[:, 1] + had[:, 3]) / 2)
+        assert (getattr(new, part)["hidden"] == getattr(old, part)["hidden"]).all()
+    assert new._times == old._times
+
+
+@pytest.mark.parametrize("likes", [[()], [(5,)], [(-1,)]])
+def test_a_new_move_must_be_like_one_there_is(likes: list[tuple[int, ...]]) -> None:
+    with pytest.raises(ConfigurationError):
+        a_policy(5).wider(likes)
