@@ -54,6 +54,7 @@ BIG_FALLS = 2  # falls by more than one before a byte is no life count (T-1097)
 ONE_IN = 10  # and more than one such fall in this many: fewer are the game's own doing
 LOOK_ONE_IN = 3  # falls that fit their look: at most one in this many falls (T-1105)
 FALLS_BY_MORE = "falls-by-more"  # the reason, and the evidence kind
+EARLIER_AT_MOST = 30  # changes a guess of an earlier session waits for at most (T-1259)
 SELDOM = 0.01  # changes a step: a count gained as it is lost moves no oftener (T-1101)
 ROUND_LEAST = 4  # rises, every one round, before a byte is taken for points (T-1130)
 ROUND_RISES = "round-rises"  # the evidence kind (T-1130)
@@ -812,7 +813,11 @@ def rethink_candidates(
     judged (T-917): on the user's game a byte on the edge of a rule flipped
     kind at every review, and with it the brain's seats; doubling bounds the
     rethinks of a byte to a handful over a session and lets each verdict
-    rest on twice the evidence of the last. A guess with no record (an older
+    rest on twice the evidence of the last. A guess of an earlier session waits
+    until this one has seen its byte change as often as it had when the guess was
+    judged there, ``EARLIER_AT_MOST`` times at the most (T-1259): the counts start
+    from nothing at every connection, and on two or three rises any score is a
+    value that takes few values and jumps. A guess with no record (an older
     file, a planted guess) is rethought on the first differing verdict.
 
     A score guess of two bytes counting together whose low byte the classifier
@@ -855,7 +860,7 @@ def rethink_candidates(
                 continue
         if v is None or not _rethinkable(v):
             continue
-        if above is None and c.changes < 2 * v.judged:
+        if above is None and c.changes < max(2 * v.judged, min(v.earlier, EARLIER_AT_MOST)):
             continue
         if c.kind is VariableKind.FLAG and v.kind not in (VariableKind.FLAG, VariableKind.UNKNOWN):
             # Two values seen this session, of a byte that had shown more in one before
@@ -910,6 +915,7 @@ def _take(knowledge: Knowledge, v: Variable, c: Candidate) -> Variable:
         rejected=False,
         evidence=(*c.evidence, *kept),
         judged=c.changes,
+        earlier=0,
     )
 
 
@@ -942,6 +948,7 @@ __all__ = [
     "CLASSIFIER_KINDS",
     "DIGITS",
     "DIGITS_WEIGHT",
+    "EARLIER_AT_MOST",
     "FALLS_BY_MORE",
     "FEW_VALUES",
     "HELD_KINDS",

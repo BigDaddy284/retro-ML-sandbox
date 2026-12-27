@@ -496,6 +496,7 @@ class Variable:
     rejected: bool = False  # a person said "no, that's wrong"
     notes: str = ""
     judged: int = 0  # how many changes of the byte the classifier last judged it on (T-917)
+    earlier: int = 0  # ... and in the last session that judged it, if this one hasn't (T-1259)
     length: int = 0  # bytes taken by a sized encoding (T-941); 0 means the encoding's own width
     # Worked out once from the fields above (T-841): the detector, the long look and
     # the suggestion rules read it for every variable on every snapshot.
@@ -575,6 +576,7 @@ class Variable:
             "rejected": self.rejected,
             "notes": self.notes,
             "judged": self.judged,
+            "earlier": self.earlier,
             "length": self.length,
         }
 
@@ -593,6 +595,7 @@ class Variable:
                 rejected=bool(data.get("rejected", False)),
                 notes=data.get("notes", ""),
                 judged=int(data.get("judged", 0)),
+                earlier=int(data.get("earlier", 0)),
                 length=int(data.get("length", 0)),
             )
         except (KeyError, TypeError, ValueError) as exc:
@@ -1114,17 +1117,20 @@ class Knowledge:
         return updated
 
     def forget_judged(self) -> int:
-        """Set every guess's ``judged`` count to zero; returns how many had one.
+        """Set every guess's ``judged`` count to zero, kept as ``earlier``; returns how
+        many had one.
 
         The count says how many changes of its byte a guess was last judged on
         (T-917), and those changes are a run's: the tracker starts from zero at
         every connection, so a count saved from an earlier run could never be
-        reached again and nothing was rethought (T-926).
+        reached again and nothing was rethought (T-926). It says what the guess stands
+        on, though, and is kept for that (T-1259): a guess of an earlier session is
+        judged again once this one has seen as much.
         """
         with self._lock:
             stale = [v for v in self._variables.values() if v.judged]
             for v in stale:
-                self._variables[v.id] = replace(v, judged=0)
+                self._variables[v.id] = replace(v, judged=0, earlier=v.judged)
             if stale:
                 self._version += 1
             return len(stale)

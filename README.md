@@ -308,9 +308,10 @@ often as down. So a value that has only ever moved by one, either way, through
 values that lie next to each other, and changes at most once in a hundred
 steps is kept as a life count as well (T-1101); one that weaves up and down
 every few steps is not, and neither is one that reads 0, 1 and 255.
-What the app has learned about a value it keeps the next time you start it: after
-the first life lost a count has shown only two values, as an on/off switch does,
-so the app waits for a third before it changes its mind (T-1258).
+What the app has learned about a value it keeps the next time you start it. It
+changes its mind only once it has seen the value change as often as when it made
+up its mind, or 30 times (T-1259). And a count it knows is not taken for an on/off
+switch because it has shown only two values so far this time (T-1258).
 If three goes running lose their first life at the same early step, the app
 checks whether the spot the goes start from loses it by itself (it runs the
 game from there holding nothing, then holding each of the AI's buttons in
