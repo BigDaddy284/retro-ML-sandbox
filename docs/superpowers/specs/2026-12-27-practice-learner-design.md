@@ -1,6 +1,6 @@
 # A learner that lives on practice
 
-Status: proposal, 27 Dec 2026. Boss has been asked whether to replace the learner; nothing is built until he answers or an off-by-default part is ready to show.
+Status: agreed. Boss chose "Yes, replace it" on 27 Dec 2026, 14:19.
 
 ## Why
 

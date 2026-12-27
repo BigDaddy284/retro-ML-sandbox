@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1260 | A network that sees the picture, says how likely each move is and what is to come, and learns from every step played (the standard method, PPO). | 9 | Done | – | – |
 | T-1259 | After a restart a guess of the AI's own is judged again only on as much as it was made on. | 8 | Done | – | see its PR |
 | T-1258 | A guess from an earlier session keeps its kind while this one has seen its value take only two values. | 8 | Done | – | see its PR |
 | T-1257 | The learner of lessons weighs what it sees directly, and learns each lesson's mirror image where left and right are alike. | 8 | Done | – | see its PR |
@@ -3304,6 +3305,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1260 – A network that learns from every step played
+- **Status:** Done
+- **Phase:** 9 (step 1 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; Boss chose "Yes, replace it" on 27 Dec).
+- **Why:** a standard method (PPO), learning from every step it plays, beat the app's learner on the free shooter (1,725 points a go against 313), Smash T.V. (51,000 against 32,100 to 34,600) and probably Balloon Fight (6,775 ± 1,942 against 950).
+- **Objective:** the network and its sums as a part of the app that nothing uses yet.
+- **Scope:** new `learning/policy.py`: `Policy` (four pictures in; a chance for each move and the worth of the moment out; one round of study on steps played; saving) and `advantages`. Tests, documents. **Not in it:** playing, pay, saves of the game, the service, the window.
+- **Acceptance criteria:**
+  1. The chances of the moves sum to one; nothing depends on the other pictures in the batch; the same seed gives the same network.
+  2. The slopes used in a round of study equal those measured by small changes, for every array of the network.
+  3. `advantages` equals the sum worked out by hand, takes nothing over the end of a life, and counts what follows the last step.
+  4. It learns: told by pictures which of its moves pays, it comes to make that move.
+  5. Saved and loaded it plays and studies on exactly as before; a damaged file, wrong sizes or numbers that are not finite are refused with the app's own error.
+- **Test plan:** `tests/unit/learning/test_policy.py`, a test or more for each criterion, bad input for every public call. Deliberate breaks for each part of the sums.
+- **Results:** 51 tests, written first. They found that the patches missed the last rows and columns of most picture sizes, as the scratch version of 27 December did; the picture now gets dark edges. 19 deliberate breaks, all caught, three only after tests were added (the pull towards spread moves, the size of the first change, learning after a wild round). Ruff and mypy (3.13, and 3.11 with CI's older NumPy) are clean.
+- **Commit:** see the PR of T-1261.
 
 ### T-1259 – As much seen as before
 - **Status:** Done
