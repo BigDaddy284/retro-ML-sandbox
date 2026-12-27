@@ -3306,7 +3306,7 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 ### T-1257 – Lessons and their mirror images
 - **Status:** In progress
 - **Phase:** 8 (follows T-1245 and T-1255).
-- **Why (measured, 26 and 27 Dec):** on Boss's Smash T.V. the learner alone was no better after 3,975 lessons than after 3,335, and at 32 moments it had not seen its choice came to +0.39 against the average move where always making the one best move came to +0.47. One play of the moment with every move finds +0.86, so the lessons are sound enough: the learner does not carry what one said over to the next moment. On the free console shooter (8 runs of about 560 lessons, each tested on the lessons of the other seven) the network of 64 by 64 picks +0.19, no more than always one move (+0.18); with the hidden layers taken out +0.21, and with mirror images as well +0.25.
+- **Why (measured, 26 and 27 Dec):** on Boss's Smash T.V. the learner alone was no better after 3,975 lessons than after 3,335, and at 32 moments it had not seen its choice came to +0.39 against the average move. One play of the moment with every move finds +0.86, so the lessons are sound enough: the learner does not carry what one said over to the next moment. On the free console shooter (8 runs of about 560 lessons, each tested on the lessons of the other seven) the network of 64 by 64 picks +0.19, no more than always one move (+0.18); with the hidden layers taken out +0.21, and with mirror images as well +0.25.
 - **What plays best there:** learners made from the same lessons, 10 goes alone each and 3,000 steps a go at most, mean of 8 runs:
 
 | Learner | Points a go | Points a life | +/- on lessons not seen |

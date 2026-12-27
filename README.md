@@ -421,7 +421,11 @@ so it stops, plays that same moment with up to nine of its moves, off the
 record, and sees which brought the most points and which cost a life. Then it
 carries on from where it was, with the best of them. Where the moves all come
 to the same, as on an empty screen, it asks less often. What it learns that
-way goes by exactly where each thing on the screen is. Where no lesson has
+way goes by exactly where each thing on the screen is. It learns the mirror image
+of every lesson too: what was right to do about something on the left is right,
+the other way round, about the same thing on the right. In a game where that does
+not hold it finds out from its lessons, and leaves the mirror images out. Where no
+lesson has
 just shown the best move, it chooses only once it has proved, on
 lessons it had not learned from, to do better than what the AI would have done
 otherwise, and only as long as it does. The log says how it is getting on
