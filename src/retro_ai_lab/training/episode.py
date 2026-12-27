@@ -205,6 +205,9 @@ NOT_PLAY_ASKS = 3
 OVER_ASK_EVERY = 40
 OVER_NOES = 3
 OVER_ASKS_MOST = 8
+# Times the same question is tried out in the middle of play for each place the goes
+# start from (T-1275): one "not as at the start" there, and it is not gone by.
+PLAY_ASKS = 3
 # Steps running that every look shows a screen from before play (T-1216), after which
 # the go ends: at 4 frames a step 4 seconds, by which a card that comes and goes in play
 # has gone.
@@ -1379,6 +1382,10 @@ class EpisodeRunner:
         # since that it is still played, and how often it said it is not (T-1266).
         self._life_at: int | None = None
         self._life_noes = 0
+        # What that question said in the middle of play, for the checkpoint it was tried
+        # out for, and the step it was last tried at in this go (T-1275).
+        self._play_told: tuple[tuple[str, int] | None, list[bool]] = (None, [])
+        self._play_asked = 0
         self._practises = False  # this go: it does until a screen can't be shown to it
         self._light_goes = False  # its goes are light ones (T-1265)
         self._light = False  # and this one is
@@ -1882,7 +1889,7 @@ class EpisodeRunner:
         if self._way_out is not None:
             self._way_out.begin_go()
         self._practises, self._screen = self._practice is not None, None
-        self._life_at, self._life_noes = None, 0
+        self._life_at, self._life_noes, self._play_asked = None, 0, 0
         self._light = self._light_goes  # (its first step is whole, whatever was read before)
         if self._practice is not None:
             self._practice.begin_go()
@@ -2807,13 +2814,8 @@ class EpisodeRunner:
             return False
         if not start:
             return True  # nothing to hold the answer against
-        try:
-            fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: search"):
-                moves = moves_here(self._connection, control_buttons(self._agent.space))
-        except EmulatorError:
-            self._ended_by = "disconnected"
-            self._signals.stop()
+        moves = self._moves_now()
+        if moves is None:
             return False
         self._over_asked += 1
         if as_at_start(start, moves):
@@ -2832,8 +2834,11 @@ class EpisodeRunner:
         """In a go of practice, ask some time after a life was lost whether the game is
         still played (T-1266): the question of :meth:`_over_asked_again`, asked whatever
         the life count says. An answer as at the go's start ends the asking until the
-        next life lost; ``OVER_NOES`` that are not end the go. False if it has ended."""
+        next life lost; ``OVER_NOES`` that are not end the go. False if it has ended.
+        Where it has failed to know play for what it is, nothing is asked (T-1275)."""
         if self._life_at is None:
+            return self._try_out_the_question()
+        if not all(self._told_in_play()):
             return True
         if self._steps - self._life_at < OVER_ASK_EVERY * (self._life_noes + 1):
             return True
@@ -2843,13 +2848,8 @@ class EpisodeRunner:
         if not start:
             self._life_at = None  # nothing to hold the answer against
             return True
-        try:
-            fast = self._flat_out() if self._flat_out is not None else nullcontext()
-            with fast, app_work.timed("step: search"):
-                moves = moves_here(self._connection, control_buttons(self._agent.space))
-        except EmulatorError:
-            self._ended_by = "disconnected"
-            self._signals.stop()
+        moves = self._moves_now()
+        if moves is None:
             return False
         if as_at_start(start, moves):
             self._life_at = None
@@ -2863,6 +2863,60 @@ class EpisodeRunner:
             self._steps - self._life_at,
         )
         return self._game_is_over()
+
+    def _moves_now(self) -> frozenset[tuple[str, int]] | None:
+        """What the buttons change where the game is, asked off the record. None if the
+        link dropped, which ends the go."""
+        try:
+            fast = self._flat_out() if self._flat_out is not None else nullcontext()
+            with fast, app_work.timed("step: search"):
+                return moves_here(self._connection, control_buttons(self._agent.space))
+        except EmulatorError:
+            self._ended_by = "disconnected"
+            self._signals.stop()
+            return None
+
+    def _told_in_play(self) -> list[bool]:
+        """Whether the game answered as at the start each time it was asked in the middle
+        of play, for the checkpoint the goes start from now (T-1275)."""
+        spot = None if self._harness is None else (self._harness.slot, self._harness.taken)
+        if self._play_told[0] != spot:
+            self._play_told = (spot, [])
+        return self._play_told[1]
+
+    def _try_out_the_question(self) -> bool:
+        """Ask in the middle of play what is asked after a life lost (T-1275), to see that
+        it knows play: right after a score that rose before any life of the go was lost,
+        ``PLAY_ASKS`` times for each checkpoint, at least ``OVER_ASK_EVERY`` steps from
+        the go's start and from each other. On Boss's Smash T.V. what the buttons change
+        depends on what is on the screen: it is never as at the start, and 309 goes of 324
+        were ended with lives left. False if the go has ended."""
+        if self._practice is None or not self._practises or not self._practice.rose:
+            return True
+        if self._setbacks or self._steps - self._play_asked < OVER_ASK_EVERY:
+            return True
+        told = self._told_in_play()
+        if len(told) >= PLAY_ASKS or not all(told):
+            return True
+        start = self._start_noted_late()
+        if self._ended_by is not None:
+            return False
+        if not start:
+            return True
+        moves = self._moves_now()
+        if moves is None:
+            return False
+        self._play_asked = self._steps
+        told.append(as_at_start(start, moves))
+        if not told[-1]:
+            log.info(
+                "Points were coming in, and what the buttons changed was not as where the go "
+                "began: %d of the %d values. So that tells nothing about whether a game is "
+                "over here, and no go of practice is ended by it.",
+                len(moves & start),
+                len(start),
+            )
+        return True
 
     def _paid_since_life(self, practice: Practice) -> None:
         """A score that rises some time after a life was lost says the game is still

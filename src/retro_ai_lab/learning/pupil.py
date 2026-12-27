@@ -108,7 +108,12 @@ class Pupil:
 
     def _new_net(self) -> Network:
         seed = int(self._dice.integers(2**32))
-        return Network((self._inputs, len(self._space)), seed=seed, learning_rate=LEARNING_RATE)
+        net = Network((self._inputs, len(self._space)), seed=seed, learning_rate=LEARNING_RATE)
+        # Chance weights are there to tell the units of a layer in between apart, and there
+        # is none: they would only give a say to things no lesson has shown (T-1274).
+        for weights in net.parameters:
+            weights[...] = 0.0
+        return net
 
     # ------------------------------------------------------------ queries
 
