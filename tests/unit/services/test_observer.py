@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from retro_ai_lab.core import Capabilities, ConfigurationError, EmulatorError, Frame
@@ -9,6 +11,7 @@ from retro_ai_lab.core.events import EventBus
 from retro_ai_lab.emulator.fake import FakeEmulatorAdapter
 from retro_ai_lab.emulator.fake.toy_racer import BUTTONS, LAYOUT
 from retro_ai_lab.emulator.registry import default_registry
+from retro_ai_lab.observation.memory import MemorySnapshot
 from retro_ai_lab.services import ConnectionService
 from retro_ai_lab.services.observer import MemoryObserved, ObservationService
 
@@ -159,6 +162,39 @@ def test_ring_capacity_is_honoured(
 def test_advance_rejects_negative(observer: ObservationService) -> None:
     with pytest.raises(ValueError):
         observer.advance(-1)
+
+
+def test_frames_nobody_looked_after_are_counted_and_told_with_the_next_look(
+    observer: ObservationService,
+    connection: ConnectionService,
+    events: list[MemoryObserved],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T-1265: light steps of practice pass without a snapshot."""
+    connection.connect("fake", seed=1)
+    observer.observe()
+    told: list[int] = []
+    real = observer.tracker.observe
+
+    def observe(snapshot: MemorySnapshot, *, frames: int = 1) -> Any:
+        told.append(frames)
+        return real(snapshot, frames=frames)
+
+    monkeypatch.setattr(observer.tracker, "observe", observe)
+    observer.skip(4)
+    observer.skip(4)
+    assert observer.frame == 8 and len(events) == 1
+    after = observer.advance(4)
+    assert after is not None and after.snapshot.frame == observer.frame == 12
+    observer.advance(4)
+    assert told == [12, 4]
+    with pytest.raises(ValueError):
+        observer.skip(-1)
+    observer.skip(4)
+    connection.disconnect()
+    connection.connect("fake", seed=1)
+    observer.advance(1)
+    assert told[-1] == 1 and observer.frame == 1
 
 
 # ------------------------------------------------------------- screen (T-203)

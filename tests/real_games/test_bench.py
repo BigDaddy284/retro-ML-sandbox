@@ -16,6 +16,7 @@ import pytest
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.core.types import Button, Frame
 from retro_ai_lab.learning.actions import ActionSpace
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.learning.pupil import Pupil
 from retro_ai_lab.training.episode import EpisodeResult
 from retro_ai_lab.training.records import EpisodeRecord, Mode
@@ -256,6 +257,41 @@ def test_the_ai_is_judged_with_its_lessons_and_random_buttons_without(
     assert "chose by its lessons" not in Report("stub", 1.0, 4, ai=report.ai).text()
 
 
+def test_the_ai_is_judged_with_what_it_practised_and_random_buttons_without(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[dict[str, Policy] | None] = []
+    asked: list[bool] = []
+
+    class Races(bench.TrainingService):
+        def __init__(self, *args: Any, **kw: Any) -> None:
+            asked.append(kw["practise"])
+            super().__init__(*args, **kw)
+
+        def stop(self) -> None:
+            super().stop()
+            if self._practise:
+                network = Policy((40, 40), len(self.agent.space), seed=1)
+                network._steps = 2048
+                self._practice = self._practice_of(network)
+
+        def compete(self, *args: Any, **kw: Any) -> Any:
+            given.append(kw.get("networks"))
+            return super().compete(*args, **{**kw, "networks": None})
+
+    monkeypatch.setattr(bench, "TrainingService", Races)
+    report = bench.run(StubCore, game="stub", minutes=0.1, seed=1, eval_goes=1, eval_steps=20)
+    assert given[0] is not None and given[0]["entrant"].steps == 2048 and given[1] is None
+    report.practised = 2048
+    assert "the AI had studied 2,048 steps of practice" in report.text()
+    given.clear()
+    report = bench.run(
+        StubCore, game="stub", minutes=0.1, seed=1, eval_goes=1, eval_steps=20, practise=False
+    )
+    assert given == [None, None] and asked == [True, False]
+    assert report.practised == 0 and "steps of practice" not in report.text()
+
+
 def test_the_report_puts_goes_in_thirds_and_says_both_measures() -> None:
     report = Report("stub", 1.0, 4)
     assert report.limit == 3600
@@ -398,6 +434,7 @@ def test_the_command_takes_the_start_and_the_report_says_it(
     # The whole command: the core is made with the start asked for, and the run told of it.
     made: list[tuple[str, str]] = []
     told: list[str] = []
+    practised: list[object] = []
 
     class _Core(StubCore):
         def __init__(self, game: str, start: str = bench.DEFAULT_START) -> None:
@@ -406,6 +443,7 @@ def test_the_command_takes_the_start_and_the_report_says_it(
 
     def run(core: object, **kwargs: object) -> Report:
         told.append(str(kwargs["start"]))
+        practised.append(kwargs["practise"])
         core()  # type: ignore[operator]
         return Report("stub", 1.0, 0, start=str(kwargs["start"]))
 
@@ -416,6 +454,8 @@ def test_the_command_takes_the_start_and_the_report_says_it(
     assert "started from power on" in capsys.readouterr().out
     assert bench.main(["stub", "--minutes", "1"]) == 0
     assert told[-1] == "game" and made[-1] == ("stub", "game")
+    assert bench.main(["stub", "--minutes", "1", "--old-way"]) == 0
+    assert practised == [True, True, False]
 
 
 # ------------------------------------------------- the AI's own goes, apart (T-1181)

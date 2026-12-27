@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from retro_ai_lab.comparison import (
@@ -19,6 +20,7 @@ from retro_ai_lab.core import Capabilities, ConfigurationError, UnsupportedCapab
 from retro_ai_lab.emulator.fake.toy_racer import BUTTONS
 from retro_ai_lab.learning import ActionSpace, QLearningAgent, Settings
 from retro_ai_lab.learning.greedy import GreedyPlayer
+from retro_ai_lab.learning.policy import Policy
 from retro_ai_lab.learning.state import State
 from retro_ai_lab.storage import SavedAiStore
 from retro_ai_lab.training import EpisodeResult, Status
@@ -144,3 +146,32 @@ def test_saved_ais_race_from_the_same_start(lab: Lab, tmp_path: Path) -> None:
     )
     with pytest.raises(UnsupportedCapabilityError, match="no save states"):
         ais.compete(["AI A", "AI B"])
+
+
+def test_each_saved_ai_races_with_what_it_practised(
+    lab: Lab, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ais = SavedAiService(
+        lab.rewards, lab.goals, lab.training, lab.bus, store=SavedAiStore(tmp_path / "ais")
+    )
+    lab.connect()
+    t = lab.training
+    t.train(1)
+    ais.save_as("Before")
+    assert t.space is not None
+    network = Policy((40, 40), len(t.space), seed=2)
+    network._steps = 1024
+    t._practice = t._practice_of(network)
+    ais.save_as("After")
+    given: list[Any] = []
+    real = t.compete
+
+    def compete(*args: Any, **kw: Any) -> Any:
+        given.append(kw["networks"])
+        return real(*args, **{**kw, "networks": None})
+
+    monkeypatch.setattr(t, "compete", compete)
+    ais.compete(["Before", "After"], Challenge(goes=1, max_steps=5, frames_per_step=3))
+    assert [sorted(g) for g in given] == [["After"]]
+    kept = given[0]["After"]
+    assert kept.steps == 1024 and np.array_equal(kept.weights["moves"], network.weights["moves"])

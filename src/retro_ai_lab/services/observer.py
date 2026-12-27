@@ -109,6 +109,7 @@ class ObservationService:
         self._capture: MemoryCapture | None = None
         self._enabled = False
         self._frame = 0
+        self._skipped = 0  # frames since the last snapshot that nobody looked after (T-1265)
         self._errors = 0
         bus.subscribe(EmulatorConnected, self._on_connected)
         bus.subscribe(EmulatorDisconnected, self._on_disconnected)
@@ -182,6 +183,14 @@ class ObservationService:
         self._frame += frames
         return self.observe(snapshot=snapshot, frames=frames)
 
+    def skip(self, frames: int) -> None:
+        """``frames`` frames passed and nobody looks at the memory after them (T-1265):
+        they are counted, and the next snapshot knows it is that much later."""
+        if frames < 0:
+            raise ValueError("frames must be >= 0")
+        self._frame += frames
+        self._skipped += frames
+
     def expect_jump(self, *, back: bool = False) -> None:
         """The game was just put back to a saved state: the next snapshot's jump is
         not a change the game made (T-935).
@@ -217,6 +226,7 @@ class ObservationService:
             self._errors += 1
             return None
         self._ring.append(captured)
+        frames, self._skipped = frames + self._skipped, 0
         game_loads = self._tracker.loads
         with app_work.timed("observe: track"):
             diff = self._tracker.observe(captured, frames=frames)
@@ -272,7 +282,7 @@ class ObservationService:
         self._screen.reset()
         self._inputs.clear()
         self._frames_seen = 0
-        self._frame = 0
+        self._frame = self._skipped = 0
         self._errors = 0
         self._enabled = event.capabilities.memory_read
         self._capture = MemoryCapture(self._connection) if self._enabled else None

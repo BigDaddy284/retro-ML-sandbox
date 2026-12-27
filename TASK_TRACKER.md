@@ -195,6 +195,15 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1268 | Practice starts counting anew when another value is taken for the score. | 9 | Done | – | – |
+| T-1267 | Practice is kept when the AI finds new moves. | 9 | Done | – | – |
+| T-1266 | A go of practice ends when the game is over. | 9 | Done | – | – |
+| T-1265 | Light steps: a step of practice does only what practice needs. | 9 | Done | – | – |
+| T-1264 | What practice learned is saved with the AI and plays alone in a race. | 9 | Done | – | – |
+| T-1263 | Training practises: where the score pays for every rise, goes are practice for the network. | 9 | Done | – | – |
+| T-1262 | Practice in a go: the network chooses the moves of a go, and is told what the score and the lives did. | 9 | Done | – | – |
+| T-1261 | Practice: what the AI sees and does in play becomes rounds of study for the network. | 9 | Done | – | – |
+| T-1260 | A network that sees the picture, says how likely each move is and what is to come, and learns from every step played (the standard method, PPO). | 9 | Done | – | – |
 | T-1259 | After a restart a guess of the AI's own is judged again only on as much as it was made on. | 8 | Done | – | see its PR |
 | T-1258 | A guess from an earlier session keeps its kind while this one has seen its value take only two values. | 8 | Done | – | see its PR |
 | T-1257 | The learner of lessons weighs what it sees directly, and learns each lesson's mirror image where left and right are alike. | 8 | Done | – | see its PR |
@@ -3304,6 +3313,141 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1268 – Practice starts counting anew when another value is taken for the score
+- **Status:** Done
+- **Phase:** 9 (follows T-1262 and T-1266).
+- **Why:** on the free-game bench, told nothing, the app changed its mind twice within seconds about which value the score is, in the middle of a go of practice. The new value was held against the best of the old one: that can pay for nothing, or end the go as another game.
+- **Objective:** what one value came to is never held against another.
+- **Scope:** `Practice.settled`. Tests, documents.
+- **Acceptance criteria:** on the first step told by another value nothing rose and no new game began, and rises, and a fall to where it began, count from there. A value whose place is the same but which is read in another way is another value.
+- **Test plan:** `test_practice_ends_with_the_game.py`.
+- **Results:** 2 tests. 5 deliberate breaks, all caught.
+- **Commit:** see its PR.
+
+### T-1267 – Practice is kept when the AI finds new moves
+- **Status:** Done
+- **Phase:** 9 (follows T-1263, whose new moves began a new network).
+- **Why:** the app finds out by itself that a game takes diagonals, and may do so late: most goes of practice ask nothing about the buttons (T-1265). Hours of practice must not be thrown away for it.
+- **Objective:** a network goes on with what it learned when moves are added to the ones it knows.
+- **Scope:** `Policy.wider`, `ActionSpace.grown_from`, `TrainingService`. Tests, documents.
+- **Acceptance criteria:**
+  1. `space.grown_from(before)` tells for each move added to `before` which of the old moves it is made of: those with the most buttons among the ones all of whose buttons it holds. None where the old moves are not the first of the new ones, unchanged.
+  2. `policy.wider(likes)` is a network that sees and values every picture as the old one does, whose old moves keep their chances relative to each other, and whose new moves are each about as likely as the moves they are like. The steps studied are kept, it can be studied on and saved, and the old one is left as it was.
+  3. In training, moves that were added widen the network, and the log says so. Other changes of the moves begin a new one, as before.
+- **Test plan:** `test_policy.py`, `test_actions.py`, `test_practice_in_training.py`.
+- **Results:** 7 tests more; the one of T-1263 that new moves begin a new network (this branch's own) became two, one for moves added and one for other moves. 16 deliberate breaks, all caught.
+- **Commit:** see its PR.
+
+### T-1266 – A go of practice ends when the game is over
+- **Status:** Done
+- **Phase:** 9 (step 3, "a game over from the app's own signs"; follows T-1265).
+- **Why:** on the free-game bench a go of practice was played on for up to 600 steps after the last life, on screens that teach nothing, or into a new game whose points paid nothing until they passed the last one's best.
+- **Objective:** a go of practice is over soon after the game is.
+- **Scope:** `EpisodeRunner` in goes of practice. Tests, documents.
+- **Acceptance criteria:**
+  1. After a life lost the game is asked, `OVER_ASK_EVERY` (40) steps later, whether its buttons do what they do where the go began (T-1170's question). Yes ends the asking until the next life lost; `OVER_NOES` (3) times no, 40 steps apart, ends the go: "game_over".
+  2. A score that falls back to what it was when the go began, or lower, after it had risen, is a new game: the go ends "game_over" on that step.
+  3. Where the go's start tells nothing (no save, no buttons that move anything) nothing is asked twice and the go goes on as before.
+  4. Goes that are not practice are as before.
+- **Test plan:** `tests/unit/training/test_practice_ends_with_the_game.py`; the bench before and after.
+- **Results:** 11 tests. 15 deliberate breaks, all caught (two more showed code that did nothing, now gone). On the free-game bench goes of practice end after about 365 to 485 steps, where they ran for up to 1,070; the light ones take 2 to 4 seconds each.
+- **Commit:** see its PR.
+
+### T-1265 – Light steps
+- **Status:** Done
+- **Phase:** 9 (step 6, "a cheaper step", of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1264).
+- **Why:** practice needs hundreds of thousands of steps. On the free-game bench a step of it takes about 25 ms beside 1 ms of the emulator: following every thing on the screen (20 ms a look), asking the game off the record, and counting how each of 65,000 bytes changes (9 ms). In today's comparison a step took 5 ms, emulator and all.
+- **Objective:** most goes of practice are light: between two whole steps the app plays seven that read only the score and the lives.
+- **Scope:** `EpisodeRunner.set_practice(practice, light=)`, `ObservationService.skip`, `Practice.quiet`, the service's choice of light goes. Tests, documents.
+- **Acceptance criteria:**
+  1. In a light go every `WHOLE_EVERY`th step (8) is whole: memory observed, rewards, restarts, dead screens and the way out as ever, but no look at the things on the screen and no question to the game about its buttons. The others press the network's move, take the picture, and read the score and the lives counts alone.
+  2. A light step after which a lives count has changed, or the score has fallen, is made whole at once: the life is counted on the step it went.
+  3. The go's steps, frames, length, and the frames the observation counts are as if every step were whole. Practice is told the same rises and losses.
+  4. The first `WHOLE_GOES` (5) goes of practice in a session and every 20th after are whole ones, so the app goes on learning about the game's buttons and values.
+  5. The way out is looked for in a go of practice when the score is due and the picture is quiet: over the last 60 steps it was never another picture, and changed at all in half of them or more (a map or a dead screen does not).
+  6. A go without practice, and a whole go of practice, are as before.
+  7. On the free-game bench a light step takes less than a third of the time of a whole one.
+- **Test plan:** `tests/unit/training/test_light_steps.py`; `test_observer.py` for `skip`; the bench before and after.
+- **Results:** 19 tests, and one of the observation service. 26 deliberate breaks, all caught, six only after tests were added; one more showed a line that did nothing, now gone. On the free-game bench a whole go of practice made about 28 steps a second and a light one about 130, both with other work on the machine. Two tests of T-1262 (this branch's own) now say the picture is quiet by what practice sees.
+- **Commit:** see its PR.
+
+### T-1264 – The network is saved, picked up and raced
+- **Status:** Done
+- **Phase:** 9 (step 5 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1263).
+- **Objective:** practice goes on in the next session where it stopped, and a saved AI that has practised plays by what it learned when it is raced.
+- **Scope:** `Brain.network` and `saved_network`, `TrainingService.compete(networks=)`, the comparison service, the free-game bench. Tests, documents. **Not in it:** the window.
+- **Acceptance criteria:**
+  1. A brain keeps the network once it has studied anything; a brain that has none is saved as it was before.
+  2. Connecting the game, or loading a saved AI, goes on with that network: same choices, same count of steps studied. One that can't be used (damaged, other moves) is left out with a line in the log, and the rest of the brain is kept.
+  3. In a race an entrant with a network plays by it and learns nothing; the others play as before; the AI in training is not touched.
+  4. The free-game bench trains as the app does and judges the network alone, playing as it does in a race; `--old-way` trains without practice, for comparing the two.
+- **Test plan:** `tests/unit/training/test_practice_kept.py`; the bench's own tests; the older tests of brains and races as they stand.
+- **Results:** 6 tests, one of the comparison service and one of the bench, whose test of its options now asks about `--old-way` too. 13 deliberate breaks, all caught (three by tests that ran over their time on a busy machine). A saved network is about 11 MB and takes under a tenth of a second to write out.
+- **Commit:** see its PR.
+
+### T-1263 – Training practises where the score pays
+- **Status:** Done
+- **Phase:** 9 (steps 3 and 4 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1262).
+- **Objective:** the app's training plays its goes with the network wherever a score pays for every rise, by the same rule as lessons (T-1247), so games paid by ground are trained as before.
+- **Scope:** `TrainingService(practise=)`, `EpisodeRunner.set_practice`, the app's own setting, the log. Tests, documents. **Not in it:** saving the network, races, the window.
+- **Acceptance criteria:**
+  1. While the reward service names a score that pays for every rise and the console shows its screen, every go of the AI's is practice from the start of the goes: nothing remembered is played, nothing gone back for, and the search for the way out still runs.
+  2. Without such a score, without a screen, or with `practise` off, a go is as it was before. The rule is asked anew at every go.
+  3. The network and its unfinished round go on from go to go. New moves (diagonals) or a start from scratch begin a new network.
+  4. The log says once when practice begins, and after each such go how much it has studied.
+  5. The app asks for it; a service made without saying so trains as before.
+- **Test plan:** `tests/unit/training/test_practice_in_training.py` on the practice platform game behind the real services; the older tests of training as they stand.
+- **Results:** 12 tests. 15 deliberate breaks, all caught, two only after tests were added (which score pays, setting practice in a running go). On the free-game bench practice begins at the third go and each step takes far too long beside the emulator: T-1265.
+- **Commit:** see its PR.
+
+### T-1262 – Practice in a go
+- **Status:** Done
+- **Phase:** 9 (step 3 and part of 4 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1261).
+- **Objective:** a go in which `Practice` chooses the moves, paid by the score and lives the app has found.
+- **Scope:** `EpisodeRunner(practice=)` in `training/episode.py`; `Practice(score=)` and `Practice.settled` in `training/practice.py`. Tests, documents. **Not in it:** when the app practises, saving, races, the window.
+- **Acceptance criteria:**
+  1. Before every step the go chooses for itself, `Practice` is shown the screen as it is then and its move is played; a move that is forced (the way out, the way remembered, a wake press) is shown to it and not chosen by it.
+  2. After the step it is told whether the value that pays every rise went past the best of the go, and whether a life went. Without such a value nothing is a rise.
+  3. The brain that played before learns nothing from such a go, and no lesson is asked.
+  4. Asking the game something off the record does not change what practice sees; nor does the search for the way out.
+  5. An emulator that gives no picture, or one of another size, leaves the choice to the brain.
+  6. A go without practice is played as before, step for step.
+- **Test plan:** `tests/unit/training/test_practice_in_a_go.py` on the practice platform game, and the older tests of goes as they stand.
+- **Results:** 18 tests. 19 deliberate breaks: 11 caught at first, 7 only after tests were added (a wake press, pictures asked for twice, the next go's screen and best score, a life told twice, being put back); one showed a line that did nothing, now gone. A score left from the go before (an emulator may give the old memory for a step or two after a restore) was found by thinking it through, and has its test. Ruff and mypy clean. The whole suite runs before the PR.
+- **Commit:** see its PR.
+
+### T-1261 – Practice: from play to rounds of study
+- **Status:** Done
+- **Phase:** 9 (step 2 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1260).
+- **Objective:** a player that is shown the screen before each step, chooses the move, is told what came of it, and after every 1,024 steps learns from all of them.
+- **Scope:** new `training/practice.py`: `Practice` and the grey picture it sees (`grey`). Tests, documents. **Not in it:** calling it from a go, finding the pay, saving, the window.
+- **Acceptance criteria:**
+  1. A screen of any console becomes a grey picture of at most 7,000 cells, each the mean of a square of the screen; the network sees the last four, and at the start of a go the first one four times.
+  2. A rise of the score is worth 1 however large it is, everything else nothing; what follows a lost life or the end of a go does not count for the steps before it.
+  3. After `ROUND` steps told it studies once, with the worth of the moment it is in now as what follows, before it chooses that move; the steps are then forgotten.
+  4. Steps that somebody else chose are in no round, and do not break one.
+  5. Playing without learning (`learns=False`) changes nothing in the network.
+  6. A screen of another size makes it start its pictures and its round anew, and is refused where the network was made for a different shape.
+- **Test plan:** `tests/unit/training/test_practice.py`, for each criterion; a small made game in which it must learn to move to the light. Deliberate breaks.
+- **Results:** 26 tests, written first. 18 deliberate breaks, all caught, three only after tests were added (a see-through screen, a very large one, a choice something else took over). In the made game of the light it goes from chance to over 70% right in 1,300 steps. Ruff and mypy clean.
+- **Commit:** see its PR.
+
+### T-1260 – A network that learns from every step played
+- **Status:** Done
+- **Phase:** 9 (step 1 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; Boss chose "Yes, replace it" on 27 Dec).
+- **Why:** a standard method (PPO), learning from every step it plays, beat the app's learner on the free shooter (1,725 points a go against 313), Smash T.V. (51,000 against 32,100 to 34,600) and probably Balloon Fight (6,775 ± 1,942 against 950).
+- **Objective:** the network and its sums as a part of the app that nothing uses yet.
+- **Scope:** new `learning/policy.py`: `Policy` (four pictures in; a chance for each move and the worth of the moment out; one round of study on steps played; saving) and `advantages`. Tests, documents. **Not in it:** playing, pay, saves of the game, the service, the window.
+- **Acceptance criteria:**
+  1. The chances of the moves sum to one; nothing depends on the other pictures in the batch; the same seed gives the same network.
+  2. The slopes used in a round of study equal those measured by small changes, for every array of the network.
+  3. `advantages` equals the sum worked out by hand, takes nothing over the end of a life, and counts what follows the last step.
+  4. It learns: told by pictures which of its moves pays, it comes to make that move.
+  5. Saved and loaded it plays and studies on exactly as before; a damaged file, wrong sizes or numbers that are not finite are refused with the app's own error.
+- **Test plan:** `tests/unit/learning/test_policy.py`, a test or more for each criterion, bad input for every public call. Deliberate breaks for each part of the sums.
+- **Results:** 51 tests, written first. They found that the patches missed the last rows and columns of most picture sizes, as the scratch version of 27 December did; the picture now gets dark edges. 19 deliberate breaks, all caught, three only after tests were added (the pull towards spread moves, the size of the first change, learning after a wild round). Ruff and mypy (3.13, and 3.11 with CI's older NumPy) are clean.
+- **Commit:** see the PR of T-1261.
 
 ### T-1259 – As much seen as before
 - **Status:** Done

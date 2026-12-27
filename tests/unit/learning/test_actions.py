@@ -180,3 +180,23 @@ def test_the_mirror_image_of_the_moves_swaps_left_and_right() -> None:
 )
 def test_moves_with_no_mirror_image(moves: list[list[str]]) -> None:
     assert ActionSpace(moves).mirrored() is None
+
+
+def test_the_moves_a_new_one_is_made_of() -> None:
+    """T-1267: the old moves with the most buttons that are all in it."""
+    before = ActionSpace([(), ("up",), ("left",), ("b",), ("up", "b"), ("left", "b")])
+    wide = before.with_diagonals()
+    named = {tuple(sorted(a.buttons)): a.index for a in wide}
+    likes = wide.grown_from(before)
+    assert likes is not None and len(likes) == len(wide) - len(before) == 2
+    assert likes[named["left", "up"] - 6] == (1, 2)
+    assert likes[named["b", "left", "up"] - 6] == (4, 5)
+    assert ActionSpace([(), ("up",), ("x",)]).grown_from(ActionSpace([(), ("up",)])) == ((0,),)
+    assert ActionSpace([("up",), ("x",)]).grown_from(ActionSpace([("up",)])) == ((0,),)
+    assert before.grown_from(before) == ()
+
+
+def test_moves_that_were_changed_were_not_added() -> None:
+    before = ActionSpace([(), ("up",), ("left",)])
+    assert ActionSpace([(), ("left",), ("up",), ("b",)]).grown_from(before) is None
+    assert ActionSpace([(), ("up",)]).grown_from(before) is None

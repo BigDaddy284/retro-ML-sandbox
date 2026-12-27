@@ -127,6 +127,20 @@ class ActionSpace:
         wider.rest(self._idle)
         return wider
 
+    def grown_from(self, before: ActionSpace) -> tuple[tuple[int, ...], ...] | None:
+        """For each move added to those of ``before`` the old ones it is made of (T-1267):
+        with the most buttons among those it holds all of, or every one where it holds
+        none. None where the moves of ``before`` are not the first of these."""
+        old = [a.buttons for a in before]
+        if [a.buttons for a in self._actions[: len(old)]] != old:
+            return None
+        out = []
+        for action in self._actions[len(old) :]:
+            held = [(len(b), i) for i, b in enumerate(old) if b <= action.buttons]
+            most = max(held)[0] if held else None
+            out.append(tuple(i for n, i in held if n == most) or tuple(range(len(old))))
+        return tuple(out)
+
     # ------------------------------------------------------------ mirror images
 
     def mirrored(self) -> tuple[int, ...] | None:
