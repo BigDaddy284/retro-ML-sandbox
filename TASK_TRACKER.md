@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1271 | A score that starts again with no life lost has fallen. | 9 | Done | – | – |
 | T-1270 | Run a game on an emulator core inside the app: the console the app sees. | 9 | Done | – | – |
 | T-1269 | Run a game on an emulator core inside the app: the core. | 9 | Done | – | – |
 | T-1268 | Practice starts counting anew when another value is taken for the score. | 9 | Done | – | – |
@@ -3315,6 +3316,20 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1271 – A score that starts again with no life lost has fallen
+- **Status:** Done
+- **Phase:** 9 (follows T-1228 and T-1266).
+- **Objective:** a counter that runs up and drops to nothing is not kept as the score for want of falls.
+- **Why:** in one of two runs of the whole app on the free shooter (27 December, told nothing), the AI took eight counters of the explosions (0, 2, 3, 4, 0) for the digits of the score. A score may go back to its start once in a go, which is a new game (T-1228), and since T-1266 a go of practice ends when it does. So every go was allowed its one fall, none was ever counted, and the goes were about 70 steps long for the rest of the run.
+- **Scope:** `understanding/events.py`. Tests, documents.
+- **Acceptance criteria:**
+  1. Where the app watches a count of lives that has been seen to fall, a score going back to its start in a go in which no such count has moved is a fall. Lives that move later in that go take it back: a new game may set the score first.
+  2. Where no count of lives is known, or none has fallen yet, all is as before.
+  3. A life lost in an earlier go excuses nothing in this one, nor does a count the app put back.
+- **Test plan:** `tests/unit/understanding/test_a_new_game_costs_lives.py`; the T-1228 tests unchanged; the run that showed the fault, again.
+- **Results:** 11 tests. 13 deliberate breaks, all caught, one after a test was added; a test for a score dropped in between showed that the first version would have stopped the training with an error. The run that showed the fault (seed 2) took the same counters for the score again, for 0.6 seconds, and went back to the value it had. That value is the game's best score, which rises with the score from the start the goes have. A second run (seed 3) never took a wrong one in its first 8 minutes.
+- **Commit:** see its PR.
 
 ### T-1270 – Run a game on an emulator core inside the app: the console the app sees
 - **Status:** Done
