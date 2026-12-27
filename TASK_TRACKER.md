@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1262 | Practice in a go: the network chooses the moves of a go, and is told what the score and the lives did. | 9 | Done | – | – |
 | T-1261 | Practice: what the AI sees and does in play becomes rounds of study for the network. | 9 | Done | – | – |
 | T-1260 | A network that sees the picture, says how likely each move is and what is to come, and learns from every step played (the standard method, PPO). | 9 | Done | – | – |
 | T-1259 | After a restart a guess of the AI's own is judged again only on as much as it was made on. | 8 | Done | – | see its PR |
@@ -3306,6 +3307,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1262 – Practice in a go
+- **Status:** Done
+- **Phase:** 9 (step 3 and part of 4 of docs/superpowers/specs/2026-12-27-practice-learner-design.md; follows T-1261).
+- **Objective:** a go in which `Practice` chooses the moves, paid by the score and lives the app has found.
+- **Scope:** `EpisodeRunner(practice=)` in `training/episode.py`; `Practice(score=)` and `Practice.settled` in `training/practice.py`. Tests, documents. **Not in it:** when the app practises, saving, races, the window.
+- **Acceptance criteria:**
+  1. Before every step the go chooses for itself, `Practice` is shown the screen as it is then and its move is played; a move that is forced (the way out, the way remembered, a wake press) is shown to it and not chosen by it.
+  2. After the step it is told whether the value that pays every rise went past the best of the go, and whether a life went. Without such a value nothing is a rise.
+  3. The brain that played before learns nothing from such a go, and no lesson is asked.
+  4. Asking the game something off the record does not change what practice sees; nor does the search for the way out.
+  5. An emulator that gives no picture, or one of another size, leaves the choice to the brain.
+  6. A go without practice is played as before, step for step.
+- **Test plan:** `tests/unit/training/test_practice_in_a_go.py` on the practice platform game, and the older tests of goes as they stand.
+- **Results:** 18 tests. 19 deliberate breaks: 11 caught at first, 7 only after tests were added (a wake press, pictures asked for twice, the next go's screen and best score, a life told twice, being put back); one showed a line that did nothing, now gone. A score left from the go before (an emulator may give the old memory for a step or two after a restore) was found by thinking it through, and has its test. Ruff and mypy clean. The whole suite runs before the PR.
+- **Commit:** see its PR.
 
 ### T-1261 – Practice: from play to rounds of study
 - **Status:** Done

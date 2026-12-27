@@ -13,6 +13,7 @@ enough. How far the score rose is left out, or a rare prize would drown everythi
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import numpy as np
@@ -20,6 +21,8 @@ from numpy.typing import NDArray
 
 from retro_ai_lab.core import ConfigurationError, Frame
 from retro_ai_lab.learning.policy import SEEN, Pick, Played
+from retro_ai_lab.observation.memory import MemorySnapshot
+from retro_ai_lab.understanding.knowledge import Variable
 
 ROUND = 1024  # steps played between two rounds of study
 CELLS = 7000  # of the picture it sees, at most: finer costs time and tells little more
@@ -59,10 +62,21 @@ def grey(frame: Frame) -> Picture:
 
 
 class Practice:
-    """Plays with ``policy`` and has it learn; with ``learns=False`` it only plays."""
+    """Plays with ``policy`` and has it learn; with ``learns=False`` it only plays.
 
-    def __init__(self, policy: Learns, *, seed: int | None = None, learns: bool = True) -> None:
+    ``score`` gives the value every rise of which pays, None while there is none."""
+
+    def __init__(
+        self,
+        policy: Learns,
+        *,
+        score: Callable[[], Variable | None] = lambda: None,
+        seed: int | None = None,
+        learns: bool = True,
+    ) -> None:
         self._policy = policy
+        self._score = score
+        self._best: int | None = None  # the most points of the go
         self._dice = np.random.default_rng(seed)
         self._learns = learns
         self._stack: Picture | None = None  # the last pictures, the latest last
@@ -80,7 +94,7 @@ class Practice:
 
     def begin_go(self) -> None:
         """A go begins: nothing on the screen follows from what was there before."""
-        self._stack, self._pick, self._open = None, None, False
+        self._stack, self._pick, self._open, self._best = None, None, False, None
         self._end()
 
     def shown(self, frame: Frame) -> Picture:
@@ -122,6 +136,19 @@ class Practice:
             self._ended.append(False)
         if lost:
             self._end()
+
+    def settled(self, memory: MemorySnapshot, *, lost: bool, settling: bool = False) -> None:
+        """What came of the step just shown, from the game's memory after it. A rise is
+        one past the best of the go: a score that is counted up and down pays once. While
+        the game is ``settling`` after a restore the memory may still be the old one's."""
+        score, rose = self._score(), False
+        if score is not None:
+            points = score.decode(memory)
+            if self._best is None or settling:
+                self._best = points
+            rose = points > self._best
+            self._best = max(points, self._best)
+        self.told(rose=rose, lost=lost)
 
     def _end(self) -> None:
         """Nothing from here on is the doing of the steps before."""

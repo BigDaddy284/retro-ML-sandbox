@@ -70,6 +70,7 @@ from retro_ai_lab.training.idle import QUIET, Idle, shows
 from retro_ai_lab.training.keep import keep_life
 from retro_ai_lab.training.lessons import lesson
 from retro_ai_lab.training.moments import LEAD, Moment, Moments
+from retro_ai_lab.training.practice import Practice
 from retro_ai_lab.training.route import BACKS_MOST, WAKE, Route
 from retro_ai_lab.training.search import BUDGET, TOP, Known, Spot, Way, find_way, tell
 from retro_ai_lab.training.shooting import FireAnswers, buttons_that_fire, fired
@@ -1142,6 +1143,7 @@ class EpisodeRunner:
         ask_still: bool = False,
         taught: Taught | None = None,
         way_out: WayOut | None = None,
+        practice: Practice | None = None,
     ) -> None:
         if (rise_worth_asking is None) != (rise_answered is None):
             raise ConfigurationError("rise_worth_asking and rise_answered go together.")
@@ -1363,6 +1365,11 @@ class EpisodeRunner:
         # Where the AI has been seen since a screen was found dead (T-1252).
         self._walked: set[tuple[int, int]] = set()
         self._way_out = way_out  # when to look for the way out of a room (T-1251)
+        if practice is not None and not isinstance(practice, Practice):
+            raise ConfigurationError("practice must be a Practice.")
+        self._practice = practice  # chooses the moves of the go, and learns (T-1262)
+        self._practises = False  # this go: it does until a screen can't be shown to it
+        self._screen: Frame | None = None  # the screen now, where practice needs it
         self._taught = taught  # what lessons have taught, and when to have one (T-1246)
         self._taught_steps = 0
         self._shown_steps = 0
@@ -1846,6 +1853,9 @@ class EpisodeRunner:
             self._taught.begin_go()
         if self._way_out is not None:
             self._way_out.begin_go()
+        self._practises, self._screen = self._practice is not None, None
+        if self._practice is not None:
+            self._practice.begin_go()
         self._aimed_at = None
         self._last_scored = 0
         self._frames = 0
@@ -2211,6 +2221,7 @@ class EpisodeRunner:
                     screens.meets(shown)
                     self._meets_dead_screen(dead_met=True)
             action = None
+            self._practise(chooses=False)
             self._count_press()
             self._unsticks += 1
             self._same_state = 0
@@ -2257,6 +2268,7 @@ class EpisodeRunner:
             self._press_on()
             if self._forced:
                 action = self._forced.popleft()  # a way worked out for it (T-1004)
+                self._practise(chooses=False)
                 if self._taught is not None:
                     self._taught.let_go()
                 if self._way_left:
@@ -2270,6 +2282,8 @@ class EpisodeRunner:
                     self._route_left -= 1
                     self._from_memory += 1
                     from_route = True
+            elif (practised := self._practise(chooses=True)) is not None:
+                action = practised
             else:
                 if not self._have_lesson(state):
                     return False
@@ -2310,13 +2324,14 @@ class EpisodeRunner:
             pressed = frozenset(held)
             look = self._watch is not None and self._steps % self._look_every == 0
             self._unseen_pressed |= self._last_buttons
-            shot = look or self._pictures
+            shot = look or self._pictures or self._practises
             with app_work.timed("step: emulator"):
                 result = self._connection.call(
                     lambda a: a.step(frames, pressed=pressed, reads=reads, screenshot=shot)
                 )
             self._seen = result.frame if look else None
             self._shot = result.frame if self._pictures else None
+            self._screen = result.frame if self._practises else None
             # The snapshot's readers (change tracker, discovery, rewards) run inside.
             with app_work.timed("step: observe"):
                 self._observation.advance(frames, snapshot=result.reads if reads else None)
@@ -2330,6 +2345,12 @@ class EpisodeRunner:
             self._moments.did(action)  # an unstick press is a hole: it forgets them
         lost_before = self._setbacks
         settled = self._settle(state, action, self._frames_per_step, "ai")
+        if self._practises and self._practice is not None:
+            memory = self._observation.latest
+            if memory is not None:
+                self._practice.settled(
+                    memory, lost=self._setbacks > lost_before, settling=self._settling
+                )
         if not from_route:
             self._count_aim(state)
         if self._setbacks > lost_before and not settled:
@@ -3827,6 +3848,25 @@ class EpisodeRunner:
         since = self._moments.since(0) if self._moments is not None else None
         return carry(since[1]) if since is not None and since[1] else None
 
+    def _practise(self, *, chooses: bool) -> int | None:
+        """Before a step: practice is shown the screen as it is, and gives the move where
+        it ``chooses`` (T-1262). None where the move is another's, and for the rest of
+        the go once there is no picture it can see."""
+        if self._practice is None or not self._practises:
+            return None
+        try:
+            frame = self._screen
+            if frame is None:  # the go's first step, or the game was put somewhere else
+                frame = self._connection.call(lambda a: a.capture_frame())
+            with app_work.timed("step: practice"):
+                if chooses:
+                    return self._practice.choose(frame)
+                self._practice.shown(frame)
+        except (EmulatorError, ConfigurationError) as exc:
+            self._practises = False
+            log.warning("The AI can't practise in this go, so it plays as before: %s", exc)
+        return None
+
     def _have_lesson(self, state: State) -> bool:
         """Before a step the AI chooses for itself (T-1246): where a choice of the
         learner of lessons is due, the look for it, a lesson first where one is due, and
@@ -4880,6 +4920,7 @@ class EpisodeRunner:
             if isinstance(move, bool) or not isinstance(move, int) or not 0 <= move < size:
                 raise ConfigurationError(f"The controls have no move {move!r}.")
         self._connection.call(lambda a: a.load_state(moment.slot))
+        self._screen = None
         # From the moment as a try from it plays: nothing held before (T-1110).
         self._last_buttons = frozenset()
         self._observation.expect_jump(back=True)  # nobody's event (T-1004)
@@ -4963,13 +5004,17 @@ class EpisodeRunner:
         self._bus.publish(ButtonsHeld(self._observation.frame, self._last_buttons, "child"))
         return self._settle(self._state, action, frames, "child")
 
+    @property
+    def _settling(self) -> bool:
+        return self._restored and self._frames <= self._settle_frames
+
     def _settle(self, state: State, action: int | None, frames: int, source: str) -> bool:
         """After the frames passed: collect the reward, read the next state, learn."""
         self._frames += frames
         # Putting the game back to the checkpoint may show only a few frames later (an
         # emulator that reads the old memory a step longer): a value that was higher at
         # the last go's end then seems to fall. It is the restore, not a life (T-1122).
-        settling = self._restored and self._frames <= self._settle_frames
+        settling = self._settling
         if settling:
             self._put_back_falls()
         lost = self._signals.take_setbacks()
@@ -5055,8 +5100,10 @@ class EpisodeRunner:
             next_state = self._sighted(next_state, NO_MOVE if action is None else action)
         done = resets > 0
         with app_work.timed("step: learn"):
-            if action is None:
-                self._flush(state, done=False)  # an unstick step is nobody's lesson (T-963)
+            if action is None or self._practises:
+                # An unstick step is nobody's lesson (T-963), and one of practice is
+                # not the brain's (T-1262).
+                self._flush(state, done=False)
             else:
                 self._learn(state, action, reward, next_state, done)
                 if self._on_learned is not None:
