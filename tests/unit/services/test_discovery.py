@@ -394,6 +394,11 @@ def test_judged_counts_start_over_with_each_connection(
     assert again.get(own.id).kind is VariableKind.LIVES
     play(connection, observation, 100)
     assert d.reviews == 1  # the count starts over with the connection too
+    # It waits for as many changes as it was judged on, thirty at the most (T-1259).
+    assert observation.tracker.stats("ram", LAYOUT.speed).changes < 30
+    assert again.get(own.id).kind is VariableKind.LIVES
+    while observation.tracker.stats("ram", LAYOUT.speed).changes < 30:
+        play(connection, observation, 100)
     (now,) = [c for c in find_candidates(observation.tracker) if c.offset == LAYOUT.speed]
     assert again.get(own.id).kind is now.kind and now.kind is not VariableKind.LIVES
     assert again.get(own.id).judged == now.changes
