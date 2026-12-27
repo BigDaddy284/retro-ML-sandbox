@@ -5,6 +5,8 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Added
+- T-1270: the app can treat an emulator core it runs itself like any other console: buttons, memory, pictures, saves and speed, by the names BizHawk uses. It is not in the Console list yet.
+- T-1269: the first part of an emulator inside the app, for faster practice. The app can load a libretro core (the emulators RetroArch uses) and a game, play it frame by frame, and read its picture and memory. Nothing in the app uses it yet, and no core or game comes with the app.
 - T-1268: when the AI takes another value for the score in the middle of a go of practice, points count from there. Before, the new value was held against the best of the old one, which could pay for nothing or end the go.
 - T-1267: when the AI finds out late that a game takes diagonals, what it learned by practice stays. Its network gets the new moves, each about as likely to begin with as the moves it is made of. Before, it began afresh.
 - T-1266: a go of practice ends when the game does. Some time after a life is lost the game is asked whether its buttons still do what they do where the go began, and three times no ends the go; so does a score that falls back to what it was at the start, which is another game. On the free shooter the AI had played on for up to 600 steps after its last life, which taught it nothing.

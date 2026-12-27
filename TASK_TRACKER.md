@@ -195,6 +195,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1270 | Run a game on an emulator core inside the app: the console the app sees. | 9 | Done | – | – |
+| T-1269 | Run a game on an emulator core inside the app: the core. | 9 | Done | – | – |
 | T-1268 | Practice starts counting anew when another value is taken for the score. | 9 | Done | – | – |
 | T-1267 | Practice is kept when the AI finds new moves. | 9 | Done | – | – |
 | T-1266 | A go of practice ends when the game is over. | 9 | Done | – | – |
@@ -3313,6 +3315,36 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1270 – Run a game on an emulator core inside the app: the console the app sees
+- **Status:** Done
+- **Phase:** 9 (part 2 of the built-in emulator; follows T-1269).
+- **Objective:** a core is an `EmulatorAdapter`, so everything the app does with BizHawk it can do with a core.
+- **Scope:** `emulator/libretro/adapter.py`. Not in the console list yet (part 4). Tests, documents.
+- **Acceptance criteria:**
+  1. All of an adapter's work: buttons, memory, pictures, steps, saves by name, speed. After a save is loaded the picture is the one saved with it, until a frame is played.
+  2. Buttons and memory go by the names BizHawk has for them, where the console is known by the game file's ending: `up`, `a`, `start`; `ram` for a NES, `wram` for a SNES. Buttons that are no pad's (turbo, coins, discs) are left out. Memory a core holds with each pair of bytes changed round is put right.
+  3. The console is not run faster than the speed asked for, and is as fast as it can be when more is asked than it can do.
+  4. Disconnecting closes the core, and connecting again starts the game afresh.
+- **Test plan:** `tests/unit/emulator/libretro/test_adapter.py` on the made-up core; the real core in `tests/real_games/test_libretro.py`; the time of a step against stable-retro's.
+- **Results:** 22 tests on the made-up core and one more on the real Genesis core, which plays the free shooter from switching the console on to 20 points. 27 deliberate breaks, all caught. A step of four frames with the whole memory read and a picture took 3.1 and 3.5 ms, stable-retro's 2.6 and 3.1 ms (two runs of each on the cloud machine, which was noisy): about the same. Not measured in the app's own practice, nor on Boss's PC, which the design's stop rule asks for and which needs Boss's OK.
+- **Commit:** see its PR.
+
+### T-1269 – Run a game on an emulator core inside the app: the core
+- **Status:** Done
+- **Phase:** 9 (part 1 of `docs/superpowers/specs/2026-12-27-built-in-emulator-design.md`).
+- **Why:** practice needs far more steps than BizHawk gives: with a picture at every step the emulator takes most of the time. An emulator core run by the app itself was 1,586 frames a second with pictures in a trial, against 341.
+- **Objective:** one libretro core and one game, run from Python with nothing new to install.
+- **Scope:** `emulator/libretro/core.py`. Nothing in the app uses it yet. Tests, documents.
+- **Acceptance criteria:**
+  1. `LibretroCore(library, game, folder=)` starts a core with a game, and says plainly what is wrong with a file that is missing, is no core, or is a game the core won't take.
+  2. `run(held, picture=)` plays one frame with the buttons held; `picture` False leaves the picture out, and `screen()` gives the last one taken, in red, green and blue, whatever of the three ways the core holds its pixels, and whatever padding its rows have. A frame the core says is the same as the last keeps the last.
+  3. `memory()` is the console's work memory, also where the core tells of it by a map alone; `save()` and `restore()` put everything back, so that the same buttons give the same memory.
+  4. `buttons` names the first pad's buttons as the core describes them.
+  5. The core's settings are its own defaults, save those the caller chooses. One core runs once at a time, and `close()` lets go of it.
+- **Test plan:** `tests/unit/emulator/libretro/test_core.py` on a made-up core in Python; `tests/real_games/test_libretro.py` on a real core where stable-retro has one.
+- **Results:** 23 tests, and one on a real Genesis core (left out where stable-retro is not installed, as on GitHub). 37 deliberate breaks, all caught, eight only after the made-up core asked and checked more; one of them stops the program outright, which is what a real core does without a log to write to. The real core ran at 1,782 frames a second with a picture in colour every fourth frame, on the cloud machine.
+- **Commit:** see its PR.
 
 ### T-1268 – Practice starts counting anew when another value is taken for the score
 - **Status:** Done
