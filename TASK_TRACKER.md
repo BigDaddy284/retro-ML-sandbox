@@ -195,6 +195,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1126 | A menu cursor is not the player. A thing that answers to a button with one jump and then stands, as a menu's cursor does when a button is held, is not taken for the AI: on Boss's PC (T-1125's build) Batman's password-screen cursor moved one letter for A and for B, the AI took it for itself, and every go after started on the password screen. The player goes on moving while a button is held. | 8 | Done | 10/10 | see PR #362 |
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
+| T-1257 | The learner of lessons weighs what it sees directly, and learns each lesson's mirror image where left and right are alike. | 8 | In progress | – | see its PR |
 | T-1256 | A race leaves the way the AI remembers alone: it is run from a save state of its own. | 8 | Done | – | see its PR |
 | T-1255 | The learner of lessons leads unless it is surely worse than the brain, not only while its mark is the higher. | 8 | Done | – | see its PR |
 | T-1254 | A dead screen is known by its picture, so a map between two rooms no longer hides the game over screen. | 8 | Done | – | see its PR |
@@ -3301,6 +3302,32 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Results:** 2 new tests pass; understanding + services + integration 241 passed; full suite 1358 passed, 10 skipped in 183.18s (0:03:03).
 - **Commit:** see PR #185. **PR:** #185.
 - **Completion report:** The rule reads the idle trial's own before/after as what the game does by itself, so it needs no list of button names and holds for a pause, a menu or Start on a title screen alike. Sprites already carrying "changes when Start is held" in the user's knowledge keep it until the knowledge is started from scratch or the evidence is dropped; a later task may clean stale links when a button turns out to sweep.
+
+### T-1257 – Lessons and their mirror images
+- **Status:** In progress
+- **Phase:** 8 (follows T-1245 and T-1255).
+- **Why (measured, 26 and 27 Dec):** on Boss's Smash T.V. the learner alone was no better after 3,975 lessons than after 3,335, and at 32 moments it had not seen its choice came to +0.39 against the average move where always making the one best move came to +0.47. One play of the moment with every move finds +0.86, so the lessons are sound enough: the learner does not carry what one said over to the next moment. On the free console shooter (8 runs of about 560 lessons, each tested on the lessons of the other seven) the network of 64 by 64 picks +0.19, no more than always one move (+0.18); with the hidden layers taken out +0.21, and with mirror images as well +0.25.
+- **What plays best there:** learners made from the same lessons, 10 goes alone each and 3,000 steps a go at most, mean of 8 runs:
+
+| Learner | Points a go | Points a life | +/- on lessons not seen |
+|---|---|---|---|
+| Network of 64 by 64 (as it was) | 310 | 108 | +0.19 |
+| The same with mirror images, weights held down (4 runs) | 285 | 101 | +0.26 |
+| No hidden layers | 336 | 114 | +0.21 |
+| No hidden layers, with mirror images | **388** | **169** | +0.25 |
+| The same, solved exactly (ridge; 7 runs) | 338 | 134 | +0.28 |
+
+  Points a life were better than as it was in all 8 runs. Six of ten goes in the run looked at ended on "Congratulations, warping to level 2" with lives left.
+- **Objective:** the learner carries over what lessons say: a weight for each number it sees and each move, made afresh from all lessons after each go, from each lesson and from its mirror image, in games where left and right are alike.
+- **Scope:** `learning/pupil.py`, `learning/places.py` (the mirror image of a view), `learning/actions.py` (of the moves), tests, the documents. **Not in it:** up and down; how lessons are given; what they are worth; that a race ends a go at a screen that stands still between levels.
+- **Acceptance criteria:**
+  1. The mirror image of a view is the view of the mirrored screen, and that of a move holds left for right and right for left. Where some move has no mirror image, or the view is not the exact one, there is none and nothing is mirrored.
+  2. One lesson with something on the left teaches the move for the same thing on the right.
+  3. In a game where left and right are not alike the mirror images are left out once its tests show it: when the learner without them picks better by 2 or more standard errors of the difference, over 150 tests or more, lesson by lesson. Until then, and as soon as that no longer holds, they are used.
+  4. It is made afresh from all lessons after each go, so that how it plays rests on the lessons and not on how many goes they were spread over.
+  5. One saved before learns afresh from its lessons when it is loaded, and keeps its tests and its trust. One saved now is the same when loaded.
+  6. The free console shooter through the app, 180 console minutes, 8 seeds: no worse than before on average.
+- **Test plan:** made views and mirrored screens (1); lessons of one side only (2); made games with left and right alike, not alike, and that change (3); the same lessons in one go and in ten (4); a saved one of the old kind (5); the bench (6). Deliberate breaks for each.
 
 ### T-1256 – A race forgets no way
 - **Status:** Done

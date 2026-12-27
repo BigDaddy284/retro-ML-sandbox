@@ -22,6 +22,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,6 +82,13 @@ def _put(grid: NDArray[np.float32], kind: int, dx: float, dy: float) -> None:
             grid[kind, j, i] += down * across
 
 
+def mirrored(rows: NDArray[Any]) -> NDArray[Any]:
+    """The rows of the same looks with left and right the other way round (T-1257)."""
+    grids = rows[:, : 2 * _GRID].reshape(-1, 2, KINDS, _N, _N)
+    across = rows[:, 2 * _GRID :]
+    return np.concatenate([grids[..., ::-1].reshape(len(rows), -1), across[:, ::-1]], axis=1)
+
+
 class Places:
     """Makes the rows of a go, one after another: a thing's speed is told from where it
     was at the row before."""
@@ -135,4 +143,15 @@ class Places:
         return out
 
 
-__all__ = ["ACROSS", "AHEAD", "GAP", "KINDS", "POINTS", "SIZE", "SIZES", "Places", "Thing"]
+__all__ = [
+    "ACROSS",
+    "AHEAD",
+    "GAP",
+    "KINDS",
+    "POINTS",
+    "SIZE",
+    "SIZES",
+    "Places",
+    "Thing",
+    "mirrored",
+]

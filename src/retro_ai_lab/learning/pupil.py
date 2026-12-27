@@ -1,10 +1,21 @@
 """The learner of lessons (T-1245).
 
 A lesson (:mod:`retro_ai_lab.training.lessons`) says of one moment what each of some
-moves came to. This learner keeps lessons, and a small network learns from them, from
-the exact view of the moment (:mod:`retro_ai_lab.learning.places`), how much more or
-less than the others each move comes to. That is all it does: no rewards, no
-exploring, no memory of what followed.
+moves came to. This learner keeps lessons, and learns from them, from the exact view of
+the moment (:mod:`retro_ai_lab.learning.places`), how much more or less than the others
+each move comes to. That is all it does: no rewards, no exploring, no memory of what
+followed.
+
+It has a weight for each number it sees and each move, and no more (T-1257). A few
+hundred lessons are few beside the moments a game has, and a network with layers in
+between learned them by heart: at moments it had not seen it picked no better than one
+move made always. From each lesson it learns the mirror image too, the same moment with
+left and right the other way round. That is twice the lessons, and what it learned of a
+thing on one side it knows of the same thing on the other. Not every game is alike on
+both sides, so a second one learns beside it without the mirror images, and takes its
+place where the tests show that it surely picks better. Both are made afresh from all the
+lessons after each go: how it plays rests on the lessons, not on how long ago the first
+of them was.
 
 It has to prove itself. Moments of one go are alike, so it learns only between goes
 (:meth:`Pupil.study`), and every lesson of a go is first a test of what it knew
@@ -33,13 +44,12 @@ from numpy.typing import NDArray
 from retro_ai_lab.core import ConfigurationError
 from retro_ai_lab.learning.actions import ActionSpace
 from retro_ai_lab.learning.network import Network
-from retro_ai_lab.learning.places import SIZE
+from retro_ai_lab.learning.places import SIZE, mirrored
 
-SCHEMA_VERSION = 1
-HIDDEN = (64, 64)
+SCHEMA_VERSION = 2  # 1: a network with layers in between, and no mirror images
 LEARNING_RATE = 3e-4
 BATCH = 32
-STUDY = 500  # batches learned from after each go with lessons
+STUDY = 4000  # batches it is made from, afresh after each go with lessons
 KEPT = 6000  # lessons kept, the newest
 JUDGED = 600  # tests it is judged on, the newest
 LEAST = 150  # ... and how many of them it takes before it can be trusted
@@ -58,21 +68,47 @@ def _unpack(text: str, dtype: Any, columns: int) -> NDArray[Any]:
     return np.frombuffer(raw, dtype=dtype).reshape(-1, columns).copy()
 
 
+def _packed(net: Network) -> list[str]:
+    return [_pack(p.astype(np.float32)) for p in net.parameters]
+
+
+def _unpacked(net: Network, texts: list[str]) -> None:
+    for mine, text in zip(net.parameters, texts, strict=True):
+        mine[...] = _unpack(text, np.float32, mine.size).reshape(mine.shape)
+
+
+def _picked(values: NDArray[Any], worth: Worth) -> float:
+    """What the best of the moves tried, by ``values``, came to."""
+    moves = np.flatnonzero(np.isfinite(worth))
+    return float(worth[moves[int(np.argmax(values[moves]))]])
+
+
+def _surely(more: NDArray[Any]) -> bool:
+    """Whether these differences lie above nought by ``SURE`` standard errors."""
+    few = SURE / math.sqrt(len(more))
+    return bool(more.mean() > 0 and more.mean() >= few * more.std())
+
+
 class Pupil:
     def __init__(self, space: ActionSpace, *, inputs: int = SIZE, seed: int | None = None) -> None:
         self._space = space
         self._inputs = inputs
         self._dice = np.random.default_rng(seed)
-        self._net = Network(
-            (inputs, *HIDDEN, len(space)),
-            seed=int(self._dice.integers(2**32)),
-            learning_rate=LEARNING_RATE,
-        )
+        # For each move its mirror image, where the moves and the view have one.
+        self._turn = space.mirrored() if inputs == SIZE else None
+        self._net = self._new_net()
+        self._plain = self._new_net() if self._turn else None  # without mirror images
+        self._sides: deque[float] = deque(maxlen=JUDGED)  # what that one's pick came to more
+        self._one_sided = False
         self._rows: list[Row] = []
         self._worth: list[Worth] = []
         self._new: list[tuple[Row, Worth, int]] = []  # this go's: tests until it is over
         self._proofs: deque[tuple[float, float]] = deque(maxlen=JUDGED)
         self._trusted = False
+
+    def _new_net(self) -> Network:
+        seed = int(self._dice.integers(2**32))
+        return Network((self._inputs, len(self._space)), seed=seed, learning_rate=LEARNING_RATE)
 
     # ------------------------------------------------------------ queries
 
@@ -108,6 +144,11 @@ class Pupil:
         """Whether its choices have shown themselves worth following, as of the last go."""
         return self._trusted
 
+    @property
+    def mirrors(self) -> bool:
+        """Whether it chooses by what it learned from the lessons' mirror images too."""
+        return self._turn is not None and not self._one_sided
+
     def follow(self, space: ActionSpace) -> None:
         """Choose among the moves as ``space`` knows them from now on: the same moves,
         in the object that is told which of them do nothing in the game (T-1231)."""
@@ -117,7 +158,20 @@ class Pupil:
 
     def values(self, row: Any) -> tuple[float, ...]:
         """How much more than the others it takes each move to come to."""
-        return tuple(float(v) for v in self._net.forward(np.asarray(row)[None])[0])
+        return tuple(float(v) for v in self._says(np.asarray(row)[None])[0])
+
+    def _says(self, rows: NDArray[Any]) -> NDArray[Any]:
+        return (
+            self._alike(rows) if self._plain is None or self.mirrors else self._plain.forward(rows)
+        )
+
+    def _alike(self, rows: NDArray[Any]) -> NDArray[Any]:
+        """By the one that learns from mirror images, which says of a view and of its
+        mirror image the same, the other way round."""
+        here = self._net.forward(rows)
+        if self._turn is None:
+            return here
+        return (here + self._net.forward(mirrored(rows))[:, self._turn]) / 2
 
     def choose(self, row: Any) -> int:
         """The move it takes for the best, of those that differ."""
@@ -168,24 +222,26 @@ class Pupil:
             self._train()
 
     def _test(self) -> None:
-        values = self._net.forward(np.stack([row for row, _, _ in self._new]))
-        for mine, (_, worth, brain) in zip(values, self._new, strict=True):
-            moves = np.flatnonzero(np.isfinite(worth))
-            average = float(worth[moves].mean())
-            own = moves[int(np.argmax(mine[moves]))]
-            self._proofs.append((float(worth[own]) - average, float(worth[brain]) - average))
+        rows = np.stack([row for row, _, _ in self._new])
+        for mine, (_, worth, brain) in zip(self._says(rows), self._new, strict=True):
+            average = float(np.nanmean(worth))
+            own = _picked(mine, worth)
+            self._proofs.append((own - average, float(worth[brain]) - average))
+        if self._plain is not None:
+            pairs = zip(self._alike(rows), self._plain.forward(rows), self._new, strict=True)
+            for alike, plain, (_, worth, _) in pairs:
+                self._sides.append(_picked(plain, worth) - _picked(alike, worth))
 
     def _judge(self) -> None:
+        sides = np.array(self._sides)
+        self._one_sided = len(sides) >= LEAST and _surely(sides)
         if len(self._proofs) < LEAST:
             self._trusted = False
             return
         own, brain = np.array(self._proofs).T
-        behind = brain - own  # lesson by lesson: the same moment and the same dice
         few = SURE / math.sqrt(len(own))
-        self._trusted = bool(
-            own.mean() > few * own.std()
-            and not (behind.mean() > 0 and behind.mean() >= few * behind.std())
-        )
+        # The difference is taken lesson by lesson: the same moment and the same dice.
+        self._trusted = bool(own.mean() > few * own.std() and not _surely(brain - own))
 
     def _keep(self) -> None:
         for row, worth, _ in self._new:
@@ -195,8 +251,18 @@ class Pupil:
         del self._rows[:-KEPT], self._worth[:-KEPT]
 
     def _train(self) -> None:
+        """Make it, and the one without mirror images, afresh from all the lessons."""
         rows = np.stack(self._rows)
         worth = np.stack(self._worth).astype(np.float64)
+        if self._turn is not None:
+            self._plain = self._learned(rows, worth)
+            rows = np.concatenate([rows, mirrored(rows)])
+            # What a move came to is what its mirror image comes to there.
+            worth = np.concatenate([worth, worth[:, self._turn]])
+        self._net = self._learned(rows, worth)
+
+    def _learned(self, rows: NDArray[Any], worth: NDArray[Any]) -> Network:
+        net = self._new_net()
         tried = np.isfinite(worth)
         worth = np.where(tried, worth, 0.0)
         count = tried.sum(axis=1, keepdims=True)
@@ -206,8 +272,9 @@ class Pupil:
             x, mask = rows[pick], tried[pick]
             # A lesson of some of the moves says how they compare with each other, not
             # with those left out: its average is taken to be what the network says.
-            says = np.where(mask, self._net.forward(x), 0.0).sum(axis=1, keepdims=True)
-            self._net.train_step(x, worth[pick] + says / count[pick], mask)
+            says = np.where(mask, net.forward(x), 0.0).sum(axis=1, keepdims=True)
+            net.train_step(x, worth[pick] + says / count[pick], mask)
+        return net
 
     def on(self, space: ActionSpace) -> Pupil:
         """One for ``space``, which has more moves after the ones of this one (T-1194):
@@ -232,10 +299,12 @@ class Pupil:
             "schema": SCHEMA_VERSION,
             "inputs": self._inputs,
             "moves": len(self._space),
-            "network": [_pack(p.astype(np.float32)) for p in self._net.parameters],
+            "network": _packed(self._net),
+            "plain": None if self._plain is None else _packed(self._plain),
             "rows": _pack(rows),
             "worth": _pack(worth),
             "proofs": [list(p) for p in self._proofs],
+            "sides": list(self._sides),
             "trusted": self._trusted,
         }
 
@@ -245,18 +314,25 @@ class Pupil:
         try:
             if not isinstance(data, dict):
                 raise TypeError("not a mapping")
-            if int(data["schema"]) > SCHEMA_VERSION:
+            schema = int(data["schema"])
+            if schema > SCHEMA_VERSION:
                 raise ConfigurationError("These lessons are from a newer version.")
             if int(data["moves"]) != len(space):
                 raise ConfigurationError("These lessons were had with other controls.")
             made = cls(space, inputs=int(data["inputs"]))
-            for mine, text in zip(made._net.parameters, data["network"], strict=True):
-                mine[...] = _unpack(text, np.float32, mine.size).reshape(mine.shape)
+            if schema == SCHEMA_VERSION:
+                _unpacked(made._net, data["network"])
+                if made._plain is not None:
+                    _unpacked(made._plain, data["plain"])
+                made._sides.extend(float(more) for more in data["sides"])
             made._rows = list(_unpack(data["rows"], np.float16, made._inputs))
             made._worth = list(_unpack(data["worth"], np.float32, len(space)))
             if len(made._rows) != len(made._worth):
                 raise ValueError("as many views as lessons are needed")
+            if schema < SCHEMA_VERSION and made._rows:
+                made._train()  # another learner's weights: it learns from the lessons
             made._proofs.extend((float(own), float(brain)) for own, brain in data["proofs"])
+            made._judge()
             made._trusted = bool(data["trusted"])
         except (KeyError, TypeError, ValueError, binascii.Error, zlib.error) as exc:
             raise ConfigurationError(f"Bad lessons data: {exc}") from exc

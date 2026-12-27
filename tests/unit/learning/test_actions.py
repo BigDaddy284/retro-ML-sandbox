@@ -151,3 +151,32 @@ def test_sample_near_is_half_near_and_half_anything() -> None:
     assert one.random() == other.random()
     with pytest.raises(ConfigurationError):
         space.sample_near(rng, -1)
+
+
+# ---------------------------------------------------------------- mirror images (T-1257)
+
+
+def test_the_mirror_image_of_the_moves_swaps_left_and_right() -> None:
+    names = ("up", "down", "left", "right", "a")
+    space = ActionSpace.from_buttons([Button(n, n) for n in names]).with_diagonals()
+    turned = space.mirrored()
+    assert turned is not None and sorted(turned) == list(range(len(space)))
+    swap = {"left": "right", "right": "left"}
+    for move, other in enumerate(turned):
+        assert space.buttons_for(other) == {swap.get(b, b) for b in space.buttons_for(move)}
+        assert turned[other] == move
+    assert turned[0] == 0 and turned[space.index_of(["left", "a"])] == space.index_of(
+        ["right", "a"]
+    )
+
+
+@pytest.mark.parametrize(
+    "moves",
+    [
+        [[], ["left"], ["a"]],  # no right
+        [[], ["left"], ["right"], ["left", "a"]],  # a move with no mirror image
+        [[], ["up"], ["a"]],  # nothing to swap: the mirror image would be no other lesson
+    ],
+)
+def test_moves_with_no_mirror_image(moves: list[list[str]]) -> None:
+    assert ActionSpace(moves).mirrored() is None
