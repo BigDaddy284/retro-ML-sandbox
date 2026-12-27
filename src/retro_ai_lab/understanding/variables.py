@@ -794,7 +794,13 @@ def rethink_candidates(
     attached (the input link, "played", the long look's) is kept and the old
     kind's zero-weight doubts go. A life count that moves only by one, and
     seldom, is not rethought when it stops being mostly down (T-1101): a game
-    that hands lives out to a player who keeps them. A person's word is never
+    that hands lives out to a player who keeps them. Nor does a guess of
+    another kind become a flag, dropped or not (T-1258): a flag is a byte of two
+    values, every other kind is found on three or more, and the values seen only
+    grow within a session. So such a verdict comes early in a later session, which
+    counts from nothing (T-926): on Boss's PC the real count of lives, which the game
+    had borne out six times of six, became a flag at the first life lost of the next
+    session. A person's word is never
     argued with: a confirmed, named or person-rejected guess holds, as does one
     placed by a person's "I just …" or by the restart finding, and a position
     the input link found. A guess the AI dropped stays dropped while the classifier
@@ -850,6 +856,10 @@ def rethink_candidates(
         if v is None or not _rethinkable(v):
             continue
         if above is None and c.changes < 2 * v.judged:
+            continue
+        if c.kind is VariableKind.FLAG and v.kind not in (VariableKind.FLAG, VariableKind.UNKNOWN):
+            # Two values seen this session, of a byte that had shown more in one before
+            # (T-1258): it is early, and no other verdict.
             continue
         if above is None and v.kind is c.kind and _reasons(v.evidence) == _reasons(c.evidence):
             continue  # the same verdict for the same reasons: nothing to rethink
