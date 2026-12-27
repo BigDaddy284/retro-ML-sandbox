@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -11,10 +12,11 @@ from retro_ai_lab.emulator.fake.toy_hopper import LAYOUT
 from retro_ai_lab.training import EpisodeRunner, episode
 from retro_ai_lab.training.episode import OVER_ASK_EVERY, OVER_NOES, WHOLE_EVERY
 from retro_ai_lab.training.practice import Practice
+from retro_ai_lab.understanding.knowledge import Encoding, Variable
 from tests.unit.training import test_going_back as going_back
 from tests.unit.training.test_going_back import Lab, steps
 from tests.unit.training.test_light_steps import a_go
-from tests.unit.training.test_practice_in_a_go import Hand, screen_now
+from tests.unit.training.test_practice_in_a_go import SCORE, Hand, Told, screen_now
 
 lab = going_back.lab  # the practice game behind the real services (pytest fixture)
 
@@ -151,6 +153,32 @@ def test_a_new_game_is_told_of_the_last_step_alone(lab: Lab) -> None:
         practice.settled(points, lost=False)
         told.append(practice.new_game)
     assert told == [False, False, True, False, False]
+
+
+@pytest.mark.parametrize(
+    "other", [replace(SCORE, offset=SCORE.offset + 2), replace(SCORE, encoding=Encoding.U8)]
+)
+def test_another_value_for_the_score_counts_from_where_it_is(lab: Lab, other: Variable) -> None:
+    """T-1268: the app changes its mind in the middle of a go about what the score is."""
+    paying = [SCORE]
+    practice = Told(Hand(screen_now(lab).shape, 0))
+    practice._score = lambda: paying[0]
+    ended = []
+    for score, points in (
+        (SCORE, 10),
+        (SCORE, 50),
+        (other, 5),  # not a new game
+        (other, 6),
+        (SCORE, 90),  # nor has the first one risen by the time it is taken again
+        (SCORE, 91),
+        (SCORE, 90),
+    ):
+        paying[0] = score
+        practice.shown(lab.connection.call(lambda a: a.capture_frame()))
+        practice.settled(points, lost=False)
+        ended.append(practice.new_game)
+    assert [rose for rose, _ in practice.heard] == [False, True, False, True, False, True, False]
+    assert ended == [False] * 6 + [True]
 
 
 def test_a_go_that_is_not_practice_is_as_before(lab: Lab, asked: Any) -> None:
