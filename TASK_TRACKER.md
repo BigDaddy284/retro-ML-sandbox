@@ -196,6 +196,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1127 | Keep remembering past a life that coming from further back cannot save. Where a life went with no way past about where an earlier go's cut left nothing of its story (that go came at the place from its very first step), and cutting back again would leave nothing again, the go keeps its way and goes on remembering itself. On Boss's PC Smash T.V. lost its first life 113 to 153 steps into every go; the doubled cut left goes 4 to 6 remembering nothing, so nothing played after a first life lost was ever kept. | 8 | Done | 11/11 | see PR #363 |
 | T-1128 | A clock the game says is no life count is set aside for the go. Where lives are counted on the AI's own guess, and the game answers both that it fell at the same steps whatever was played (T-1109) and that the player could still play just before it (T-1118), its next falls in the go are not counted as lives lost. On Boss's PC Batman counted lives on three clocks (ram[1607], wram[7550], wram[7838]); each fall after the game had answered so was counted all the same until the AI's review dropped the guess, up to 48 seconds later. | 8 | Done | 8/8 | see PR #364 |
 | T-1273 | The backdrop's colour is counted in half the time again. | 9 | Done | – | – |
+| T-1274 | The learner of lessons starts from nothing, not from chance. | 8 | Done | – | – |
+| T-1275 | A question that does not know play when it sees it ends no go of practice. | 9 | Done | – | – |
 | T-1272 | A game that still pays after a lost life is not over. | 9 | Done | – | – |
 | T-1271 | A score that starts again with no life lost has fallen. | 9 | Done | – | – |
 | T-1270 | Run a game on an emulator core inside the app: the console the app sees. | 9 | Done | – | – |
@@ -3331,6 +3333,22 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Test plan:** the T-1083 tests; tests that the slow count is not fallen back on; the time before and after.
 - **Results:** a colour is looked for byte after byte along each row, instead of in every third byte three times over. 0.105 ms against 0.192 before the change, 0.15 of the old time. 10 new tests (`test_backdrop_counted_by_bytes.py`): two of 7 deliberate breaks got past the T-1083 tests, as a count that comes out short only costs time; all are caught now.
 - **Commit:** see its PR.
+
+### T-1275 – A question that does not know play ends no go
+
+- **Objective (measured on Boss's PC, 27 Dec):** after a life lost the game is asked whether its buttons still change what they change where the go began, and three times no ends the go (T-1266). In Smash T.V.'s training 319 of 324 goes ended so, 309 of them with lives left; in Balloon Fight's 10 goes alone all ten, 8 of them with a life left (in its training 2 of 176). The start is one spot, and nothing checked that the question knows play anywhere else. T-1272 helps only where points come in between the 40th and the 120th step after the life.
+- **Scope:** `EpisodeRunner._played_on_after_life` and `_try_out_the_question` in `training/episode.py`. Not in it: the same question where a sign of the game being over was put off (T-1175), which three of the 324 goes ended by, all of them rightly.
+- **Acceptance criteria:** the question is tried out in goes of practice right after a rise of the score, before any life of the go is lost, 40 steps or more from the go's start and from the last time, 3 times for each checkpoint; one "not as at the start" there, and no go from that checkpoint is ended by it; three times "as at the start", and goes end as before; a new checkpoint is tried out afresh; the log says so once.
+- **Test plan:** `test_the_question_must_know_play.py`, seen to fail first; the tests of T-1266 and T-1272 unchanged; deliberate breaks; all training tests. Whether goes on the two games now run to the end is for the next run on Boss's PC.
+- **Results:** 13 tests, seen to fail first. 13 deliberate breaks, all caught, three only after tests were added; one more showed a line that did nothing, now gone. No older test changed. All 239 test files of training, learning, races, the bench and what uses training pass; mypy (3.13 and CI's 3.11) and ruff clean. On the free shooter, three runs of five and a half minutes: in one the question said no in the middle of play and was put aside; its goes still ended by the other signs. Not yet tried on Smash T.V. or Balloon Fight.
+
+### T-1274 – The learner of lessons starts from nothing, not from chance
+
+- **Objective:** CI's ubuntu / py3.11 job of PR 463 failed on `test_with_more_moves_it_learns_afresh_from_its_lessons`. A learner read back from a save has dice of its own, so each run of the test starts from other random weights; 1 start in 300 was so far off that the 4,000 batches did not bring it back. In the app a thing no lesson has shown keeps its random weight for good, and has a say in the choice.
+- **Scope:** `learning/pupil.py` (`_new_net`).
+- **Acceptance criteria:** a learner with no lessons says nought of every move; what no lesson has shown changes nothing in what it says; the draw that failed (dice 73) learns the lessons; lessons are learned as before.
+- **Test plan:** the three above in `test_pupil_starts_from_nothing.py`, seen to fail first; `test_pupil.py` unchanged; all tests that use the learner; points on the free shooter are not measured (the learner is tuned no more, Boss, 27 Dec).
+- **Results:** over 200 starts the best move led by less than 1 in 32, and in one (dice 73) not at all; from nought, over 60, by 1.58 or more (the lessons say 2). 4 new tests, all failing on the code before; the 14 other test files that use the learner pass, unchanged; mypy (3.13 and CI's 3.11) and ruff clean. Points a go not measured.
 
 ### T-1272 – A game that still pays after a lost life is not over
 - **Status:** Done
