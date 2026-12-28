@@ -131,6 +131,11 @@ class ConnectionService:
     def available_adapters(self) -> Sequence[tuple[str, str]]:
         return tuple((i.name, i.display_name) for i in self._registry.describe())
 
+    def games_of(self, adapter_name: str) -> tuple[str, ...]:
+        """The endings of the game files that emulator opens itself (T-1277): it wants one
+        as ``game`` to connect. None where the emulator has its game open already."""
+        return self._registry.get(adapter_name).plays
+
     # ---------------------------------------------------------- lifecycle
 
     def connect(

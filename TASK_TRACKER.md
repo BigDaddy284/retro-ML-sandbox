@@ -198,6 +198,11 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1273 | The backdrop's colour is counted in half the time again. | 9 | Done | – | – |
 | T-1274 | The learner of lessons starts from nothing, not from chance. | 8 | Done | – | – |
 | T-1275 | A question that does not know play when it sees it ends no go of practice. | 9 | Done | – | – |
+| T-1280 | Play a game from inside a zip on the built-in emulator. | 9 | Done | – | – |
+| T-1279 | Download a missing emulator core at a click. | 9 | Done | – | – |
+| T-1278 | Saves of the built-in emulator last from one sitting to the next. | 9 | Done | – | – |
+| T-1277 | Pick a game for the built-in emulator in the Console list. | 9 | Done | – | – |
+| T-1276 | The built-in emulator runs in a process of its own. | 9 | Done | – | – |
 | T-1272 | A game that still pays after a lost life is not over. | 9 | Done | – | – |
 | T-1271 | A score that starts again with no life lost has fallen. | 9 | Done | – | – |
 | T-1270 | Run a game on an emulator core inside the app: the console the app sees. | 9 | Done | – | – |
@@ -3333,6 +3338,75 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
 - **Test plan:** the T-1083 tests; tests that the slow count is not fallen back on; the time before and after.
 - **Results:** a colour is looked for byte after byte along each row, instead of in every third byte three times over. 0.105 ms against 0.192 before the change, 0.15 of the old time. 10 new tests (`test_backdrop_counted_by_bytes.py`): two of 7 deliberate breaks got past the T-1083 tests, as a count that comes out short only costs time; all are caught now.
 - **Commit:** see its PR.
+
+### T-1277 – Pick a game for the built-in emulator in the Console list
+- **Status:** Done
+- **Phase:** 9 (part 4 of docs/superpowers/specs/2026-12-27-built-in-emulator-design.md; follows T-1276).
+- **Objective:** a person picks "Built-in emulator" in the Console list, presses Connect, chooses a game file, and plays.
+- **Scope:** new `emulator/libretro/cores.py` (which core plays which game, and where cores are looked for); the adapter finds its core and its folder itself and runs the core in a process of its own unless told otherwise; an emulator says which game files it opens (`EmulatorAdapter.plays`); the connect bar asks for one; the registry. **Not in it:** getting a core that is missing (Boss asked on 27 Dec, by a card), zipped games, saves that last from one sitting to the next.
+- **Acceptance criteria:**
+  1. It is in the Console list. Connect asks for a game file of the kinds it plays; no file chosen, nothing happens. For BizHawk and mGBA nothing is asked.
+  2. The core is found in the app's own folder `cores` or where RetroArch keeps them on Windows, Linux and macOS; the best core for the console first.
+  3. No core there: the message names the file that is missing and where it goes. A file of no console it knows: the message says which it plays.
+  4. The next time, the chooser opens where the last game was. After a lost connection, Reconnect takes the same game without asking.
+- **Test plan:** `test_cores.py`, `tests/ui/test_pick_a_game.py`, the registry's test (it lists the emulators by name, so it changes with the list); a real core through the real window; deliberate breaks.
+- **Results:** 23 new tests of the cores and the folders, 6 of the window, 2 of the pace; 23 deliberate breaks, all caught. The real window with the free shooter and its real core showed what the tests had not: the picture came 10 times a second, as the play clock and the adapter both waited for the time. The adapter now waits before it plays and may be a tenth of a second behind: 60 frames a second, one at a time. For that `test_it_runs_no_faster_than_asked` (T-1270) changed: it measures the same pace over 600 frames instead of after the first 60. Three tests that list the emulators by name have the new one added. The 72 test files that use the list or the window pass. Not tried on Boss's PC.
+
+### T-1280 – Play a game from inside a zip on the built-in emulator
+- **Status:** Done
+- **Phase:** 9 (follows T-1277). Boss, 28 Dec: "i need it to play roms in zip folders".
+- **Objective:** a person picks a zip in the game chooser and the game in it opens.
+- **Scope:** new `emulator/libretro/zipped.py` (which games are in a zip, taking one out); the adapter's `inside`; the connect bar asks which where there are several. **Not in it:** other kinds of archive (7z, rar), a zip in a zip.
+- **Acceptance criteria:**
+  1. The chooser shows zips. One game in it, also in a folder and beside other files, opens at once; with several the app asks which; nothing chosen, nothing happens.
+  2. The game goes by its own name, not the zip's, and what the AI learned about it is the same zipped or not.
+  3. Not a zip, no game in it, a password on it, a spoiled one, one far too big: said in plain words.
+  4. The game is taken out to a folder of its own that is gone when the game is closed; no name in the zip can make a file land anywhere else. The zip is not changed.
+- **Test plan:** `test_zipped.py`, `tests/ui/test_pick_a_game.py`, the real window with the free shooter zipped; deliberate breaks.
+- **Results:** 23 tests of the zips and 3 of the window, seen to fail first; 20 deliberate breaks, all caught. A zip of two games in a folder, one of them the free shooter, opened in the real window after asking which, and played at 60 frames a second; nothing was left of what was taken out. Boss's NES folder holds 274 zips and all can be opened: 272 have a `.nes` in them; 2 have a Famicom Disk System game (`.fds`), which the built-in emulator doesn't play and says so.
+
+### T-1279 – Download a missing emulator core at a click
+- **Status:** Done
+- **Phase:** 9 (follows T-1277). Boss's choice, 27 Dec: "Yes, fetch it when I click": the app offers a button that downloads the one free file a game needs from the makers' own site (libretro).
+- **Objective:** a person without RetroArch gets a console's core with one click, and the game they picked opens.
+- **Scope:** `emulator/libretro/cores.py`: `MissingCoreError`, `fetch_core`; the connect bar's button. The app goes online for nothing else, and never without the click (DEVELOPMENT_RULES §4). **Not in it:** newer versions of a core that is there.
+- **Acceptance criteria:**
+  1. The button is there only after a game could not be opened for want of its core, and says where the file comes from. Nothing is asked of the internet before it is pressed.
+  2. Pressed: only that core's file is taken out of what came, put in the app's own folder, and the game opens. The window stays free meanwhile.
+  3. No internet, a site that says no, something that is no such file, a disk that is full: said in plain words, nothing half written stays, and the button is still there.
+  4. Only over https, also where the site sends it on; never more than a core can be in size.
+- **Test plan:** `test_fetch_a_core.py` with a made-up site, `tests/ui/test_pick_a_game.py`; the real site can't be reached from here (it was, by hand, from Boss's PC on 27 Dec, for the speed test); deliberate breaks.
+- **Results:** 19 tests of the download on a made-up site and 8 of the window, seen to fail first; 18 deliberate breaks, all caught. The real site can't be reached from the cloud machine; pressed there, the button said so and stayed. The message beside it was cut to a third of the bar and pushed the other buttons out: it now wraps, and has the whole room while nothing is connected. So the first real download by the app itself will be on Boss's PC.
+
+### T-1278 – Saves of the built-in emulator last
+- **Status:** Done
+- **Phase:** 9 (follows T-1277 and T-1068).
+- **Objective:** a remembered way starts from a save. On BizHawk the saves are files (T-1068); on the built-in emulator they went with the game, so the next day the way could not be taken up.
+- **Scope:** `EmulatorAdapter.keep_state(slot)`, which the training asks for the one save it needs the next time, the start of the remembered way; `emulator/libretro/adapter.py` writes such a save to a file, and reads one that is not in memory from there. Every save as a file would be over a megabyte many times a minute. Not in it: tidying old saves (there is one for each game).
+- **Acceptance criteria:**
+  1. A save made before the app was closed loads after it, with its picture, and the game goes on from there as it did.
+  2. A save of another game, or of another core or version of it, is never loaded: it is as if there were none.
+  3. A file cut short or spoiled is no save, and says so as a missing one does; a folder that can't be written to costs the lasting copy, with a line in the log, and not the save.
+  4. A save is never half written: the old one stays until the new one is whole.
+- **Test plan:** in `test_saves_last.py`; the time a save takes before and after; deliberate breaks.
+- **Results:** 14 tests, seen to fail first where the code was not there. A save with its picture is 1.25 million bytes for a Genesis game and took 4.0 ms against 1.3 when every save was written, so only the one that is needed the next time is (`keep_state`). 11 deliberate breaks, all caught. No older test changed. Not tried on Boss's PC.
+
+### T-1276 – The built-in emulator runs in a process of its own
+- **Status:** Done
+- **Phase:** 9 (part 3 of docs/superpowers/specs/2026-12-27-built-in-emulator-design.md; follows T-1270).
+- **Why now:** the design's stop rule asked for practice at least one and a half times as fast as with BizHawk on Boss's PC. Measured there on 27 Dec, 90 seconds a run: Smash T.V. 88 and 89 steps a second against 20 and 20; Balloon Fight 48 against 38, which was not the same work (the faster run reached go 20, a whole go of some 45 seconds of the app's own questions). So parts 3 and 4 are built.
+- **Objective:** a core is somebody else's machine code. If it crashes or hangs, the connection ends and the app says so; the app itself plays on.
+- **Scope:** new `emulator/libretro/process.py` (`CoreProcess`, with the calls of `LibretroCore`); `LibretroCore.play`; `LibretroAdapter(own_process=)`; two hidden options of the command line, as the packaged app has no Python to start; the packaged app's launch test. **Not in it:** the console page (part 4).
+- **Acceptance criteria:**
+  1. Everything the adapter does, it does the same with the core in a process of its own, and two games can run at once from one core file.
+  2. A core that crashes, and one that does not answer for 10 seconds, end the connection with an error that says so in plain words; nothing is left running.
+  3. What the core refuses (a file that is not there, no libretro core, a save it can't take) is the same error as without the process, and does not end the connection.
+  4. Closing ends the process; so does the end of the app, however it ends.
+  5. Nobody else on the computer can speak on the link: it listens on the computer itself only, for one caller, who must know a word made up for it.
+  6. The packaged Windows app can do it, without a second "starting" window or a console window.
+  7. A step costs little more than without: under half a millisecond on the cloud machine.
+- **Test plan:** `tests/unit/emulator/libretro/test_process.py` with the made-up core in a real process, the adapter's contract run on it, a real core in `tests/real_games`; the launch test of the built app in CI for 6; the time of a step before and after for 7. Deliberate breaks.
+- **Results:** 28 tests on the made-up core in a real second process and the adapter's contract on it, two more of the core's colours, and the real Genesis core plays the free shooter this way too. 27 deliberate breaks, all caught, four only after tests were added. A trial build of the packaged app on Linux showed what no test had: PyInstaller puts a loader of its own in the place of `ctypes.CDLL`, and that can't be sent to another process; it is not sent any more, and the launch test of the built app now asks for this. A step with its picture and memory took 2.68 ms against 2.21 in the app's own process (3,000 of each by turns, Genesis, cloud machine); it was 1.45 ms more before memory and picture came along with the step. Not tried on Boss's PC.
 
 ### T-1275 – A question that does not know play ends no go
 

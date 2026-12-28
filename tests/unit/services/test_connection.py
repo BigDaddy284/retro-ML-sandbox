@@ -62,6 +62,7 @@ def test_initial_state(service: ConnectionService) -> None:
         ("fake", "Practice console (Toy Racer)"),
         ("bizhawk", "BizHawk (EmuHawk)"),
         ("mgba", "mGBA"),
+        ("libretro", "Built-in emulator"),
     )
 
 

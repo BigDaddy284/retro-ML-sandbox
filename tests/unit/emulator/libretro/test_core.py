@@ -207,3 +207,17 @@ def test_a_core_runs_once_at_a_time(bench: Bench) -> None:
         with pytest.raises(EmulatorError, match="closed"):
             ask()
     bench.start(MadeUpCore())
+
+
+@pytest.mark.parametrize(("held_by", "green"), [("565", 6), ("1555", 5)])
+def test_every_colour_of_two_bytes_is_told_right(bench: Bench, held_by: str, green: int) -> None:
+    """T-1276: colours are looked up in a list made once. All 65,536 of them, as the sum has it."""
+    core = bench.start(MadeUpCore(held_by))
+    core._picture = (256, 256, 512, b"".join(n.to_bytes(2, "little") for n in range(1 << 16)))
+    width, height, raw = core.screen()
+    assert (width, height, len(raw)) == (256, 256, 3 << 16)
+    most = (1 << green) - 1
+    parts = ((5 + green, 31), (5, most), (0, 31))
+    assert raw == bytes(
+        (n >> at & full) * 255 // full for n in range(1 << 16) for at, full in parts
+    )

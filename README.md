@@ -112,6 +112,29 @@ the app asks for several frames at once (a tenth of a second at most)
 rather than letting the game crawl. When the AI starts playing it holds the
 game between its steps again.
 
+### The built-in emulator
+
+"Built-in emulator" in the Console list needs no emulator beside the app. Press
+Connect, pick a game file (`.nes`, `.sfc`, `.smc`, `.md`, `.gen`, `.smd`, `.gb`,
+`.gbc`, `.sms` or `.gg`), or a zip with one in it, and play with the keyboard or the
+pad on the screen. Of a zip with several games the app asks which; 7z and rar
+files have to be unpacked first. There is no sound and no real controller yet. The AI
+practises faster here than through BizHawk: on Smash T.V. 88 steps a second
+against 20 on the user's PC.
+
+The games are run by *cores*, the files RetroArch uses. None comes with the
+app, as each has a licence of its own. The app looks in its own folder `cores`
+(on Windows `%LOCALAPPDATA%\RetroAILab\cores`) and where RetroArch keeps
+them. When there is none it says which file it needs, such as
+`fceumm_libretro.dll` for NES games, and offers **Download it**: pressed, it
+gets that one file from libretro's own site (buildbot.libretro.com) and opens
+your game. That is the only thing the app goes online for, and only when you
+press it. A core that crashes ends the connection, not the app.
+
+What the AI has learned about a game goes with the game file, and the built-in
+emulator tells games apart by the whole file. If BizHawk tells the same game
+apart in another way, the AI starts on it from nothing here.
+
 To see what playing costs on your PC, run the profiling tool while the
 bridge script is loaded:
 

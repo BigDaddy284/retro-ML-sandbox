@@ -1,4 +1,4 @@
-"""T-1269, T-1270: a real libretro core, where stable-retro is installed and brings one."""
+"""T-1269, T-1270, T-1276: a real libretro core, where stable-retro is installed and brings one."""
 
 from __future__ import annotations
 
@@ -62,8 +62,11 @@ def test_a_real_core_plays_shows_and_goes_back(core: LibretroCore) -> None:
     assert core.screen() == (width, height, pixels)  # none was taken since
 
 
-def test_a_real_core_is_a_console_to_the_app(files: tuple[Path, Path], tmp_path: Path) -> None:
-    console = LibretroAdapter(*files, folder=tmp_path, settings=LENIENT)
+@pytest.mark.parametrize("own_process", [False, True])
+def test_a_real_core_is_a_console_to_the_app(
+    files: tuple[Path, Path], tmp_path: Path, own_process: bool
+) -> None:
+    console = LibretroAdapter(*files, folder=tmp_path, settings=LENIENT, own_process=own_process)
     console.connect()
     try:
         assert console.game_info().system == "GEN"

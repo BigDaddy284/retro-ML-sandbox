@@ -8,6 +8,8 @@ row; white, black, and red as strong as ``ram[1]`` on the bottom one.
 from __future__ import annotations
 
 import ctypes as c
+import os
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -32,6 +34,8 @@ class Function:
 
 class MadeUpCore:
     """``held_by`` says how it holds pixels: "1555", "8888" or "565"."""
+
+    edition = b"1.0"
 
     def __init__(
         self,
@@ -76,7 +80,7 @@ class MadeUpCore:
 
     def get_system_info(self, at: Any) -> None:
         info = at._obj
-        info.name, info.version, info.extensions = b"Made up", b"1.0", b"bin|rom"
+        info.name, info.version, info.extensions = b"Made up", self.edition, b"bin|rom"
         info.need_fullpath = self.full_path
 
     def ask(self, number: int, thing: Any = None) -> bool:
@@ -185,3 +189,63 @@ class MadeUpCore:
 
     def deinit(self) -> None:
         self.calls.append("deinit")
+
+
+class Crashes(MadeUpCore):
+    """Takes its process with it as soon as "A" is held."""
+
+    def run(self) -> None:
+        super().run()
+        if self.ram[2]:
+            os._exit(3)
+
+
+class Hangs(MadeUpCore):
+    """Plays no further once "A" is held."""
+
+    def run(self) -> None:
+        super().run()
+        while self.ram[2]:
+            time.sleep(0.01)
+
+
+class SaysItsSpeed(MadeUpCore):
+    """``ram[10]`` on: the "speed" it was told to play at, as text."""
+
+    def load_game(self, at: Any) -> bool:
+        _, speed = self.answers["speed"]
+        for i, letter in enumerate(speed):
+            self.ram[10 + i] = letter
+        return super().load_game(at)
+
+
+# What a process of its own can be told to load: a function that it finds by its name.
+
+
+def made_up(path: str) -> MadeUpCore:
+    return MadeUpCore()
+
+
+def crashes(path: str) -> MadeUpCore:
+    return Crashes()
+
+
+def hangs(path: str) -> MadeUpCore:
+    return Hangs()
+
+
+def never_loads(path: str) -> MadeUpCore:
+    time.sleep(60)
+    return MadeUpCore()
+
+
+def refuses_saves(path: str) -> MadeUpCore:
+    return MadeUpCore(saves=False)
+
+
+def breaks(path: str) -> MadeUpCore:
+    raise KeyError("something nobody thought of")
+
+
+def says_its_speed(path: str) -> MadeUpCore:
+    return SaysItsSpeed()

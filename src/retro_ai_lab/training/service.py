@@ -1184,6 +1184,7 @@ class TrainingService:
         spot = _digests(snapshot.regions)
         slot = way_slot(game)
         self._connection.call(lambda a: a.save_state(slot))
+        self._connection.call(lambda a: a.keep_state(slot))
         self._kept = ((harness.slot, harness.taken), spot)
 
     def _write_way(self, brain: Brain) -> None:

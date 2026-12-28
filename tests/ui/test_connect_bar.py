@@ -220,6 +220,7 @@ def test_bizhawk_is_offered_and_a_missing_emulahawk_is_explained(qtbot: QtBot) -
         "Practice console (Toy Racer)",
         "BizHawk (EmuHawk)",
         "mGBA",
+        "Built-in emulator",
     ]  # the tests ask for the practice console; see test_the_built_app_hides_the_practice_console
     b.select_adapter("bizhawk")
     with socket.socket() as probe:  # a port nobody is listening on
@@ -246,6 +247,7 @@ def test_the_built_app_hides_the_practice_console(
     assert [b._picker.itemText(i) for i in range(b._picker.count())] == [
         "BizHawk (EmuHawk)",
         "mGBA",
+        "Built-in emulator",
     ]
     assert b.selected_adapter == "bizhawk"
     with pytest.raises(ValueError, match="No adapter 'fake' in the picker"):

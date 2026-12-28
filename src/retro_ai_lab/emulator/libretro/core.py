@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes as c
 import os
 from collections.abc import Callable, Iterable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -223,22 +224,29 @@ class LibretroCore:
         self._wanted = picture
         self._call["run"]()
 
+    def play(self, held: Iterable[str], frames: int) -> None:
+        """Play so many frames with the buttons ``held``, the last with its picture."""
+        held = tuple(held)
+        for left in reversed(range(frames)):
+            self.run(held, picture=left == 0)
+
     def screen(self) -> tuple[int, int, bytes]:
         """The width and height of the last picture taken, and its red, green and blue."""
         self._check_open()
         if self._picture is None:
             raise EmulatorError("The core has shown no picture yet.")
         width, height, pitch, raw = self._picture
-        out = np.empty((height, width, 3), np.uint8)
         if self._format == 1:
             rows = np.frombuffer(raw, np.uint8).reshape(height, pitch)
-            out[:] = rows[:, : width * 4].reshape(height, width, 4)[:, :, 2::-1]
+            told, order = rows[:, : width * 4], (2, 1, 0)
         else:
             dots = np.frombuffer(raw, "<u2").reshape(height, pitch // 2)[:, :width]
-            green = 6 if self._format == 2 else 5  # how many of the 16 bits are its own
-            for i, (at, bits) in enumerate(((5 + green, 5), (5, green), (0, 5))):
-                most = (1 << bits) - 1
-                out[:, :, i] = (dots >> at & most).astype(np.uint32) * 255 // most
+            looked_up = _colours(6 if self._format == 2 else 5).take(dots)
+            told, order = looked_up.view(np.uint8), (0, 1, 2)
+        four = told.reshape(height, width, 4)
+        out = np.empty((height, width, 3), np.uint8)
+        for i, at in enumerate(order):  # one by one: far sooner done than all in one go
+            out[:, :, i] = four[:, :, at]
         return width, height, out.tobytes()
 
     def memory(self) -> bytes:
@@ -318,6 +326,19 @@ class LibretroCore:
 
     def _is_held(self, port: int, device: int, index: int, number: int) -> int:
         return int(port == 0 and device == PAD and number in self._held)
+
+
+@cache
+def _colours(green: int) -> np.ndarray[Any, np.dtype[np.uint32]]:
+    """Red, green, blue and nothing, a byte each, for every colour of two bytes: five bits
+    of red, ``green`` of green, five of blue. Looking a picture up here takes a third of
+    the time of working it out (T-1276)."""
+    dots = np.arange(1 << 16, dtype=np.uint32)
+    out = np.zeros((1 << 16, 4), np.uint8)
+    for i, (at, bits) in enumerate(((5 + green, 5), (5, green), (0, 5))):
+        most = (1 << bits) - 1
+        out[:, i] = (dots >> at & most) * 255 // most
+    return out.view(np.uint32).reshape(-1)
 
 
 def _text(raw: bytes | None) -> str:

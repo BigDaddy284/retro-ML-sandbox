@@ -43,9 +43,11 @@ So about twice as fast to begin with, and the emulator no longer sets the limit.
 
 ## Left open
 
-- Where a person without RetroArch gets a core: Boss's to decide, before part 4.
+- Where a person without RetroArch gets a core: decided by Boss on 27 December, "Yes, fetch it when I click". The app offers a button that downloads the one file from libretro's own site.
 - Whether a network trained on one emulator plays as well on the other. The pictures should be all but the same; to be measured.
 
 ## When to stop
 
 If part 2 does not make practice at least one and a half times as fast as BizHawk on Boss's PC, parts 3 and 4 are not built, and Boss is told so.
+
+**Measured, 27 December:** Smash T.V. 88 and 89 steps a second against 20 and 20 with BizHawk; Balloon Fight 48 against 38, where the faster run also did a round of the app's own questions that the other did not reach. Parts 3 and 4 are built.

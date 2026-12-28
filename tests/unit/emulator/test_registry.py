@@ -104,11 +104,17 @@ def test_default_registry_ships_the_fake_and_bizhawk_adapters() -> None:
     from retro_ai_lab.emulator.mgba import MgbaAdapter
 
     reg = default_registry()
-    assert reg.names() == ("fake", "bizhawk", "mgba")
-    assert [i.name for i in reg.describe()] == ["fake", "bizhawk", "mgba"]
+    assert reg.names() == ("fake", "bizhawk", "mgba", "libretro")
+    assert [i.name for i in reg.describe()] == ["fake", "bizhawk", "mgba", "libretro"]
     hidden = default_registry(practice_console=False)
-    assert hidden.names() == ("fake", "bizhawk", "mgba")  # still reachable by name (T-892)
-    assert [i.name for i in hidden.describe()] == ["bizhawk", "mgba"]
+    # T-892: the practice console is still reachable by name.
+    assert hidden.names() == (
+        "fake",
+        "bizhawk",
+        "mgba",
+        "libretro",
+    )
+    assert [i.name for i in hidden.describe()] == ["bizhawk", "mgba", "libretro"]
     assert isinstance(hidden.create("fake", seed=1), FakeEmulatorAdapter)
     assert reg.get("mgba") is MgbaAdapter and issubclass(MgbaAdapter, BizHawkAdapter)
     assert reg.get("bizhawk") is BizHawkAdapter

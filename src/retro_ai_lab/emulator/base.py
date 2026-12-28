@@ -46,6 +46,9 @@ class EmulatorAdapter(ABC):
 
     name: ClassVar[str] = ""
     display_name: str = ""
+    #: The endings of the game files it opens itself, given as ``game`` (T-1277). None for
+    #: an emulator that has its game open when the app connects.
+    plays: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self) -> None:
         self._connected = False
@@ -327,6 +330,15 @@ class EmulatorAdapter(ABC):
             self._do_save_state(slot)
 
     @final
+    def keep_state(self, slot: str) -> None:
+        """The save in ``slot`` is wanted the next time the app is used too (T-1278)."""
+        with self._lock:
+            self._require_connected()
+            self._require("save_states")
+            _check_slot(slot)
+            self._do_keep_state(slot)
+
+    @final
     def load_state(self, slot: str) -> None:
         with self._lock:
             self._require_connected()
@@ -421,6 +433,9 @@ class EmulatorAdapter(ABC):
 
     def _do_save_state(self, slot: str) -> None:
         raise UnsupportedCapabilityError("save_states")
+
+    def _do_keep_state(self, slot: str) -> None:  # noqa: B027 (nothing to do by default)
+        """Make the save in ``slot`` last. For an adapter whose saves don't."""
 
     def _do_load_state(self, slot: str) -> None:
         raise UnsupportedCapabilityError("save_states")
