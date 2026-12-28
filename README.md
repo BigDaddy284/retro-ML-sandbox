@@ -132,8 +132,10 @@ your game. That is the only thing the app goes online for, and only when you
 press it. A core that crashes ends the connection, not the app.
 
 What the AI has learned about a game goes with the game file, and the built-in
-emulator tells games apart by the whole file. If BizHawk tells the same game
-apart in another way, the AI starts on it from nothing here.
+emulator tells games apart by the whole file. For Smash T.V. and Balloon Fight
+that is what BizHawk does too, so what the AI learned in one it knows in the
+other. Where BizHawk tells a game apart in another way, the AI starts on it from
+nothing here.
 
 To see what playing costs on your PC, run the profiling tool while the
 bridge script is loaded:

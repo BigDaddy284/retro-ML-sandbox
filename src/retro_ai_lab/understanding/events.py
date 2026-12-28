@@ -275,6 +275,11 @@ class EventDetector:
         # straight after another (T-1154, ``in_a_run``).
         self._rises: dict[_Place, tuple[int, int]] = {}
         self._rose_last: dict[_Place, int] = {}
+        # The rises over steps nobody looked at (T-1281), which tell neither. In a light
+        # go of practice one step in eight is looked at (T-1265), and a score that goes
+        # up every few steps has gone up at nearly every look: on Boss's PC Smash T.V.'s
+        # own was taken for a clock so, and paid no more.
+        self._rises_apart: dict[_Place, int] = {}
         # How often each score fell in play, by place (T-1157): a real score does not
         # fall but at a new game; a count of things, a timer or an animation byte
         # taken for one falls again and again. Not across a put-back or a new go; nor
@@ -322,6 +327,13 @@ class EventDetector:
         if variable_id not in self._knowledge:
             return (0, 0)
         return self._rises.get(_place(self._knowledge.get(variable_id)), (0, 0))
+
+    def rises_apart(self, variable_id: str) -> int:
+        """How often the score at this value's place had risen over steps that nobody
+        looked at (T-1281): not among :meth:`rises`."""
+        if variable_id not in self._knowledge:
+            return 0
+        return self._rises_apart.get(_place(self._knowledge.get(variable_id)), 0)
 
     def falls(self, variable_id: str) -> int:
         """How often the score at this value's place fell in play while it was watched
@@ -390,7 +402,7 @@ class EventDetector:
             for ends in (self._low, self._high):
                 for place in [p for p in ends if self._knowledge.at(p[0], p[1]) is None]:
                     del ends[place]
-            for counts in (self._rises, self._falls, self._odd_rises):
+            for counts in (self._rises, self._rises_apart, self._falls, self._odd_rises):
                 for place in [p for p in counts if self._knowledge.at(p[0], p[1]) is None]:
                     del counts[place]
         return self._tracked_list
@@ -423,11 +435,14 @@ class EventDetector:
             else:
                 watch.last = value
 
-    def observe(self, snapshot: MemorySnapshot, *, put_back: bool = False) -> tuple[GameEvent, ...]:
+    def observe(
+        self, snapshot: MemorySnapshot, *, put_back: bool = False, unseen: bool = False
+    ) -> tuple[GameEvent, ...]:
         """The events ``snapshot`` implies. ``put_back`` says it is the first snapshot
         since the app loaded a saved state (T-1021): its events are as ever, but a
         value at its first value again in it was put there, and is not counted as
-        having come home in play."""
+        having come home in play. ``unseen`` says that steps went by since the snapshot
+        before that nobody looked at (T-1281)."""
         if not isinstance(snapshot, MemorySnapshot):
             raise ConfigurationError("EventDetector.observe needs a MemorySnapshot.")
         if not isinstance(put_back, bool):
@@ -507,10 +522,15 @@ class EventDetector:
                 self._falls[place] -= 1
             self._unpaid.clear()
         for place in score_rose:
+            if unseen:
+                self._rises_apart[place] = self._rises_apart.get(place, 0) + 1
+                continue
             rises, in_a_row = self._rises.get(place, (0, 0))
             running = self._rose_last.get(place, 0)
             self._rises[place] = (rises + 1, in_a_row + in_a_run(running))
-        self._rose_last = {place: self._rose_last.get(place, 0) + 1 for place in score_rose}
+        self._rose_last = (
+            {} if unseen else {place: self._rose_last.get(place, 0) + 1 for place in score_rose}
+        )
         sure = any(w.variable.confidence >= RESET_SURE for w in returned_home)
         most = len(returned_home) >= RESET_SHARE * self._moved
         # ... and one of them is no home-goer: it does not come home in mid-play (T-1021).
@@ -570,7 +590,7 @@ class EventDetector:
         watch.variable = var
         _carry(self._homes, old, new)
         _carry(self._rises, old, new)
-        for count in (self._low, self._high, self._falls, self._odd_rises):
+        for count in (self._low, self._high, self._rises_apart, self._falls, self._odd_rises):
             _carry(count, old, new)
         for places in (self._said, self._counts_down, self._began_anew, self._unpaid):
             if old in places:

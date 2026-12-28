@@ -637,6 +637,8 @@ class RewardService:
         rises, in_a_row = self._discovery.score_rises(score.id)
         if not in_jumps(rises, in_a_row):
             return False
+        # Over steps not looked at it rose too (T-1281): no telling how, but it did.
+        rises += self._discovery.score_rises_apart(score.id)
         if not seldom_falls(rises, self._discovery.score_falls(score.id)):
             return False
         return score.encoding in DIGIT_ENCODINGS or round_sums(
@@ -663,8 +665,15 @@ class RewardService:
         ]
         if not scores:
             return
+        had = profile.find(SCORE_RISES_ID)
         score = scores[0]
-        if profile.find(SCORE_RISES_ID) is None:
+        if had is not None:
+            # The one that pays keeps its place against one that is ahead by its place in
+            # memory alone (T-1282): the last two parts of the order.
+            paid = next((v for v in scores if v.id == had.trigger.variable_id), score)
+            if belief_rank(paid)[:-2] == belief_rank(score)[:-2]:
+                score = paid
+        if had is None:
             if SCORE_RISES_ID in profile.dismissed:
                 return
             rises, in_a_row = self._discovery.score_rises(score.id)
@@ -678,7 +687,6 @@ class RewardService:
                 if self._ground
                 else "no new ground was found in a whole go",
             )
-        had = profile.find(SCORE_RISES_ID)
         if not ensure_score_rises_row(
             profile,
             score,

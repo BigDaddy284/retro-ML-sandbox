@@ -40,6 +40,9 @@ class MemoryObserved:
     # experiment or a search putting the game back where it was. Values back at their
     # first values in it were put there by the app.
     put_back: bool = False
+    # Steps went by that nobody looked at since the snapshot before (T-1281): a light go
+    # of practice looks at the whole memory now and then.
+    unseen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,7 +229,10 @@ class ObservationService:
             self._errors += 1
             return None
         self._ring.append(captured)
+        unseen = self._skipped > 0
         frames, self._skipped = frames + self._skipped, 0
+        if unseen:
+            self._tracker.expect_unseen()
         game_loads = self._tracker.loads
         with app_work.timed("observe: track"):
             diff = self._tracker.observe(captured, frames=frames)
@@ -240,7 +246,7 @@ class ObservationService:
                 f"{diff.changed_count:,}",
             )
         loads = self._states_loaded()
-        event = MemoryObserved(captured, diff, self._went_back, loads != self._loads)
+        event = MemoryObserved(captured, diff, self._went_back, loads != self._loads, unseen=unseen)
         self._loads = loads
         self._went_back = False
         self._bus.publish(event)
