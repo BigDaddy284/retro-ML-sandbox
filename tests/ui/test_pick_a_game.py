@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import threading
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QInputDialog
 from pytestqt.qtbot import QtBot
 
 from retro_ai_lab.core import Button, Capabilities, ConfigurationError, GameInfo
@@ -28,9 +29,9 @@ class OpensGames(EmulatorAdapter):
     display_name = "Opens games"
     plays: ClassVar[tuple[str, ...]] = ("nes", "sfc")
 
-    def __init__(self, game: Path | None = None) -> None:
+    def __init__(self, game: Path | None = None, inside: str | None = None) -> None:
         super().__init__()
-        self.game = game
+        self.game = game if inside is None else Path(inside)
 
     def _do_connect(self, timeout_s: float) -> None: ...
 
@@ -93,6 +94,59 @@ def test_connect_asks_for_a_game_and_opens_it(
     press(qtbot, bar)
     qtbot.waitUntil(lambda: bar.status_text == "Connected to Some Game.")
     assert chooser.asked == [("", "Games (*.nes *.sfc)")]
+
+
+def zipped(at: Path, *names: str) -> Path:
+    with zipfile.ZipFile(at, "w") as pack:
+        for name in names:
+            pack.writestr(name, b"the game")
+    return at
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Stands for the window that asks which of the games in a zip."""
+    out: dict[str, Any] = {"answer": ("", False), "games": []}
+
+    def ask(parent: object, title: str, label: str, items: Sequence[str], *_: Any) -> Any:
+        out["games"].append(list(items))
+        return out["answer"]
+
+    monkeypatch.setattr(QInputDialog, "getItem", ask)
+    return out
+
+
+def test_a_zip_with_one_game_opens_at_once(
+    qtbot: QtBot, bar: ConnectBar, chooser: Chooser, asked: dict[str, Any], tmp_path: Path
+) -> None:
+    bar.select_adapter("opens")
+    chooser.answer = str(zipped(tmp_path / "Pack.zip", "readme.txt", "in/One.nes"))
+    press(qtbot, bar)
+    qtbot.waitUntil(lambda: bar.status_text == "Connected to One.")
+    assert asked["games"] == []
+
+
+def test_of_several_in_a_zip_a_person_picks(
+    qtbot: QtBot, bar: ConnectBar, chooser: Chooser, asked: dict[str, Any], tmp_path: Path
+) -> None:
+    bar.select_adapter("opens")
+    chooser.answer = str(zipped(tmp_path / "Pack.zip", "Two.nes", "One.nes"))
+    press(qtbot, bar)  # and picks none
+    assert asked["games"] == [["One.nes", "Two.nes"]]
+    assert not bar.busy and bar.status_text == STATUS_IDLE
+    asked["answer"] = ("Two.nes", True)
+    press(qtbot, bar)
+    qtbot.waitUntil(lambda: bar.status_text == "Connected to Two.")
+
+
+def test_a_zip_with_no_game_is_said(
+    qtbot: QtBot, bar: ConnectBar, chooser: Chooser, tmp_path: Path
+) -> None:
+    bar.select_adapter("opens")
+    chooser.answer = str(zipped(tmp_path / "Pack.zip", "readme.txt"))
+    press(qtbot, bar)
+    assert bar.status_text.startswith("Couldn't connect: There is no game in Pack.zip")
+    assert not bar.busy and bar.connect_button.isEnabled()
 
 
 def test_no_file_chosen_and_nothing_happens(

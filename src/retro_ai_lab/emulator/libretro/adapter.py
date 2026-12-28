@@ -4,6 +4,7 @@ The app runs the core itself, so a picture is there as soon as it is drawn; wait
 BizHawk's is what takes most of a step of practice. The core runs in a process of its own
 (T-1276), which may crash without taking the app along, unless ``own_process`` is false.
 It is told a game and finds the core and a folder itself (T-1277), where it isn't told them.
+Of a zip with several games it is told which: ``inside`` (T-1280).
 Buttons and memory go by the names BizHawk has for them, so that what the AI finds out
 about a game on one holds on the other. Saves are kept here, by name, for as long as the
 game runs, and as a file where one is to last (T-1278); they are no other emulator's.
@@ -17,6 +18,7 @@ import logging
 import os
 import re
 import struct
+import tempfile
 import time
 import zlib
 from collections.abc import Callable, Mapping, Sequence
@@ -34,7 +36,7 @@ from retro_ai_lab.core import (
 )
 from retro_ai_lab.emulator.base import EmulatorAdapter
 from retro_ai_lab.emulator.bizhawk.description import identifier
-from retro_ai_lab.emulator.libretro import cores
+from retro_ai_lab.emulator.libretro import cores, zipped
 from retro_ai_lab.emulator.libretro.core import LibretroCore
 from retro_ai_lab.emulator.libretro.process import CoreProcess
 
@@ -69,13 +71,14 @@ _PAD_BUTTON = re.compile(r"(?:d-?pad\s+)?(\w+)", re.IGNORECASE)
 class LibretroAdapter(EmulatorAdapter):
     name = "libretro"
     display_name = "Built-in emulator"
-    plays: ClassVar[tuple[str, ...]] = tuple(CONSOLES)
+    plays: ClassVar[tuple[str, ...]] = (*CONSOLES, zipped.ZIP)
 
     def __init__(
         self,
         library: Path | None = None,
         game: Path | None = None,
         *,
+        inside: str | None = None,
         folder: Path | None = None,
         settings: Mapping[str, str] | None = None,
         load: Callable[[str], Any] = ctypes.CDLL,
@@ -87,9 +90,8 @@ class LibretroAdapter(EmulatorAdapter):
         self._library, self._game, self._folder = library, game, folder
         self._settings, self._load, self._own_process = settings, load, own_process
         self._clock, self._sleep = clock, sleep
-        ending = game.suffix.lstrip(".").lower() if game is not None else ""
-        self._system, self._memory_name = CONSOLES.get(ending, (ending.upper(), "RAM"))
-        self._region = identifier(self._memory_name)
+        self._inside = inside
+        self._out: tempfile.TemporaryDirectory[str] | None = None  # a game out of its zip
         self._core: LibretroCore | CoreProcess | None = None
         self._begin()
 
@@ -109,11 +111,28 @@ class LibretroAdapter(EmulatorAdapter):
         assert self._core is not None  # the base class lets nobody in before it is there
         return self._core
 
-    @property
-    def _file(self) -> Path:
+    def _open_game(self) -> Path:
+        """The file of the game itself, taken out of its zip if it is in one (T-1280)."""
         if self._game is None:
             raise ConfigurationError("Pick a game file first.")
-        return self._game
+        if not self._game.is_file():
+            raise ConfigurationError(f"There is no file {self._game}.")
+        if not zipped.is_zip(self._game):
+            return self._game
+        inside = self._inside
+        if inside is None:
+            inside, *more = zipped.games_in(self._game)
+            if more:
+                raise ConfigurationError(
+                    f"There are {len(more) + 1} games in {self._game.name}. Pick one of them."
+                )
+        self._out = tempfile.TemporaryDirectory(prefix="retro-ai-lab-", ignore_cleanup_errors=True)
+        return zipped.take_out(self._game, inside, Path(self._out.name))
+
+    def _put_away(self) -> None:
+        if self._out is not None:
+            self._out.cleanup()
+            self._out = None
 
     def keep_states_in(self, folder: Path) -> None:
         """The core's own files go beside the save states of the other emulators."""
@@ -121,8 +140,18 @@ class LibretroAdapter(EmulatorAdapter):
 
     def _do_connect(self, timeout_s: float) -> None:
         self._begin()
-        if not self._file.is_file():
-            raise ConfigurationError(f"There is no file {self._file}.")
+        self._put_away()
+        try:
+            self._start(self._open_game())
+        except BaseException:
+            self._put_away()
+            raise
+
+    def _start(self, game: Path) -> None:
+        self._file = game
+        ending = game.suffix.lstrip(".").lower()
+        self._system, self._memory_name = CONSOLES.get(ending, (ending.upper(), "RAM"))
+        self._region = identifier(self._memory_name)
         own = cores.own_cores()
         library = self._library or cores.find_core(self._file, cores.core_places(own))
         run_by: Callable[..., LibretroCore | CoreProcess] = LibretroCore
@@ -150,6 +179,7 @@ class LibretroAdapter(EmulatorAdapter):
         if self._core is not None:
             self._core.close()
             self._core = None
+        self._put_away()
 
     def _do_check_link(self) -> bool:
         return not isinstance(self._core, CoreProcess) or self._core.running()

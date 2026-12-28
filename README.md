@@ -116,8 +116,9 @@ game between its steps again.
 
 "Built-in emulator" in the Console list needs no emulator beside the app. Press
 Connect, pick a game file (`.nes`, `.sfc`, `.smc`, `.md`, `.gen`, `.smd`, `.gb`,
-`.gbc`, `.sms` or `.gg`; not one inside a zip), and play with the keyboard or the
-pad on the screen. There is no sound and no real controller yet. The AI
+`.gbc`, `.sms` or `.gg`), or a zip with one in it, and play with the keyboard or the
+pad on the screen. Of a zip with several games the app asks which; 7z and rar
+files have to be unpacked first. There is no sound and no real controller yet. The AI
 practises faster here than through BizHawk: on Smash T.V. 88 steps a second
 against 20 on the user's PC.
 

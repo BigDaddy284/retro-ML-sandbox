@@ -7,10 +7,19 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
-from PySide6.QtWidgets import QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QPushButton,
+    QWidget,
+)
 
-from retro_ai_lab.core import Capabilities
+from retro_ai_lab.core import Capabilities, ConfigurationError
 from retro_ai_lab.emulator.libretro.cores import MissingCoreError, core_file, fetch_core
+from retro_ai_lab.emulator.libretro.zipped import games_in, is_zip
 from retro_ai_lab.services import (
     ConnectionFailed,
     ConnectionState,
@@ -227,16 +236,29 @@ class ConnectBar(QWidget):
         if not kinds:
             self.connect_now()
         elif (game := self._pick_game(kinds)) is not None:
-            self.connect_now(game=game)
+            self.connect_now(**game)
 
-    def _pick_game(self, kinds: tuple[str, ...]) -> Path | None:
-        """The game a person picks for an emulator that opens it itself (T-1277)."""
+    def _pick_game(self, kinds: tuple[str, ...]) -> dict[str, Any] | None:
+        """What to connect with for the game a person picks, for an emulator that opens it
+        itself (T-1277). Of a zip with several games they pick which (T-1280)."""
         wanted = f"Games ({' '.join('*.' + kind for kind in kinds)})"
         picked, _ = QFileDialog.getOpenFileName(self, "Pick a game", self._games, wanted)
         if not picked:
             return None
-        self._games = str(Path(picked).parent)
-        return Path(picked)
+        file = Path(picked)
+        self._games = str(file.parent)
+        if not is_zip(file):
+            return {"game": file}
+        try:
+            games = games_in(file)
+        except ConfigurationError as exc:
+            self._status.setText(f"Couldn't connect: {exc}")
+            return None
+        name, sure = games[0], True
+        if len(games) > 1:
+            label = f"There are {len(games)} games in {file.name}:"
+            name, sure = QInputDialog.getItem(self, "Pick a game", label, games, 0, False)
+        return {"game": file, "inside": name} if sure else None
 
     def _on_task_done(self, error: object) -> None:
         self._busy = False

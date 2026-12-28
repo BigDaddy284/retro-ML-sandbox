@@ -198,6 +198,7 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1273 | The backdrop's colour is counted in half the time again. | 9 | Done | – | – |
 | T-1274 | The learner of lessons starts from nothing, not from chance. | 8 | Done | – | – |
 | T-1275 | A question that does not know play when it sees it ends no go of practice. | 9 | Done | – | – |
+| T-1280 | Play a game from inside a zip on the built-in emulator. | 9 | Done | – | – |
 | T-1279 | Download a missing emulator core at a click. | 9 | Done | – | – |
 | T-1278 | Saves of the built-in emulator last from one sitting to the next. | 9 | Done | – | – |
 | T-1277 | Pick a game for the built-in emulator in the Console list. | 9 | Done | – | – |
@@ -3350,6 +3351,19 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   4. The next time, the chooser opens where the last game was. After a lost connection, Reconnect takes the same game without asking.
 - **Test plan:** `test_cores.py`, `tests/ui/test_pick_a_game.py`, the registry's test (it lists the emulators by name, so it changes with the list); a real core through the real window; deliberate breaks.
 - **Results:** 23 new tests of the cores and the folders, 6 of the window, 2 of the pace; 23 deliberate breaks, all caught. The real window with the free shooter and its real core showed what the tests had not: the picture came 10 times a second, as the play clock and the adapter both waited for the time. The adapter now waits before it plays and may be a tenth of a second behind: 60 frames a second, one at a time. For that `test_it_runs_no_faster_than_asked` (T-1270) changed: it measures the same pace over 600 frames instead of after the first 60. Three tests that list the emulators by name have the new one added. The 72 test files that use the list or the window pass. Not tried on Boss's PC.
+
+### T-1280 – Play a game from inside a zip on the built-in emulator
+- **Status:** Done
+- **Phase:** 9 (follows T-1277). Boss, 28 Dec: "i need it to play roms in zip folders".
+- **Objective:** a person picks a zip in the game chooser and the game in it opens.
+- **Scope:** new `emulator/libretro/zipped.py` (which games are in a zip, taking one out); the adapter's `inside`; the connect bar asks which where there are several. **Not in it:** other kinds of archive (7z, rar), a zip in a zip.
+- **Acceptance criteria:**
+  1. The chooser shows zips. One game in it, also in a folder and beside other files, opens at once; with several the app asks which; nothing chosen, nothing happens.
+  2. The game goes by its own name, not the zip's, and what the AI learned about it is the same zipped or not.
+  3. Not a zip, no game in it, a password on it, a spoiled one, one far too big: said in plain words.
+  4. The game is taken out to a folder of its own that is gone when the game is closed; no name in the zip can make a file land anywhere else. The zip is not changed.
+- **Test plan:** `test_zipped.py`, `tests/ui/test_pick_a_game.py`, the real window with the free shooter zipped; deliberate breaks.
+- **Results:** 23 tests of the zips and 3 of the window, seen to fail first; 20 deliberate breaks, all caught. A zip of two games in a folder, one of them the free shooter, opened in the real window after asking which, and played at 60 frames a second; nothing was left of what was taken out. Boss's NES folder holds 274 zips and all can be opened: 272 have a `.nes` in them; 2 have a Famicom Disk System game (`.fds`), which the built-in emulator doesn't play and says so.
 
 ### T-1279 – Download a missing emulator core at a click
 - **Status:** Done

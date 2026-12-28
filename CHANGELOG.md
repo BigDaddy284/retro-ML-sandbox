@@ -6,6 +6,7 @@ All notable changes are recorded here, one entry per completed task. Format loos
 
 ### Added
 - T-1276: the emulator inside the app can run in a process of its own. If it crashes or hangs, the app says so and stays as it was; connect again to go on. On Boss's PC practice with it ran 88 steps a second on Smash T.V. where BizHawk gave 20.
+- T-1280: the built-in emulator plays games from inside a zip. With several in one zip the app asks which.
 - T-1279: when the core a game needs is missing, "Download it" gets that one file from libretro's own site and opens the game. The app goes online for nothing else, and never by itself.
 - T-1278: on the built-in emulator the start of a remembered way is kept as a file, so the AI can take the way up again the next day, as on BizHawk.
 - T-1277: "Built-in emulator" is in the Console list. Press Connect, pick a game file, and play. The app finds the emulator core in its own folder `cores` or where RetroArch keeps them, and says which file is missing if there is none.
