@@ -97,14 +97,17 @@ def pays_round(st: ByteStats) -> bool:
     half its rises straight after another (points come a sum at a time, and a
     speed under gravity, which on the practice hopper rose by twenty a look while
     the player fell, rises look after look, as a clock counting in tens does); and
-    not one pace every step (a thing swinging to and fro by tens).
+    not one pace every step (a thing swinging to and fro by tens). The least, and the
+    share straight after another, are asked of the rises from one step to the next
+    alone (T-1281).
     """
+    seen = st.ups - st.ups_unseen
     return (
-        st.ups >= ROUND_LEAST
+        seen >= ROUND_LEAST
         and st.round_rises == st.ups
         and len(st.distinct) >= 3
         and st.downs <= st.ups
-        and 2 * st.rises_in_a_row <= st.ups
+        and 2 * st.rises_in_a_row <= seen
         and not _is_steady(st)
     )
 
@@ -621,15 +624,16 @@ def digit_score(stats: NumberStats, nought: bool = False) -> tuple[Evidence, ...
     11,121,110). Every rise round adds the round-rises
     evidence.
     """
+    seen = stats.ups - stats.ups_unseen  # from one step to the next (T-1281)
     round_only = nought and stats.ups > 0 and stats.round_rises == stats.ups
     if (
-        stats.ups < ROUND_LEAST
+        seen < ROUND_LEAST
         or len(stats.distinct) < (ROUND_VALUES if round_only else DIGIT_VALUES)
         or stats.broken
         or stats.uncarried > stats.ups // UNCARRIED_SHARE
         or stats.stray_falls > max(1, stats.downs // STRAY_SHARE)
         or 2 * stats.downs > stats.ups
-        or IN_A_ROW_ONE_IN * stats.rises_in_a_row >= stats.ups
+        or IN_A_ROW_ONE_IN * stats.rises_in_a_row >= seen
     ):
         return None
     out = [

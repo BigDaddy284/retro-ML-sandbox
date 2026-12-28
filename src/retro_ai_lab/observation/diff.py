@@ -204,6 +204,7 @@ class ByteStats:
     top_rises: int = 0  # rises that landed on, or above, the highest value seen before (T-1097)
     round_rises: int = 0  # rises by a multiple of ROUND, as points are given (T-1130)
     rises_in_a_row: int = 0  # rises straight after a rise, the look before (T-1130)
+    ups_unseen: int = 0  # of the ups, those over steps nobody looked at (T-1281)
     # The rises and falls with the byte read as signed, -128 to 127 (T-1191): from 0 to
     # 255 is a fall of one so, as a count gone below nought at a game over reads.
     signed_ups: int = 0
@@ -268,6 +269,7 @@ class ByteStats:
             "top_rises": self.top_rises,
             "round_rises": self.round_rises,
             "rises_in_a_row": self.rises_in_a_row,
+            "ups_unseen": self.ups_unseen,
             "signed_ups": self.signed_ups,
             "signed_downs": self.signed_downs,
             "same_hops": self.same_hops,
@@ -319,6 +321,7 @@ class _RegionStats:
         "unit_hops",
         "unit_steps",
         "ups",
+        "ups_unseen",
         "usual_hop",
         "wraps",
     )
@@ -344,6 +347,7 @@ class _RegionStats:
     top_rises: Counts
     round_rises: Counts
     rises_in_a_row: Counts
+    ups_unseen: Counts
     signed_ups: Counts
     signed_downs: Counts
     rose: NDArray[np.bool_]
@@ -372,6 +376,7 @@ class _RegionStats:
         self.top_rises = zeros.copy()
         self.round_rises = zeros.copy()
         self.rises_in_a_row = zeros.copy()
+        self.ups_unseen = zeros.copy()
         self.signed_ups = zeros.copy()
         self.signed_downs = zeros.copy()
         self.rose = np.zeros(self.size, dtype=bool)  # rose in the last counted transition
@@ -395,8 +400,9 @@ class _RegionStats:
         self._note(_values(data))
         self.rose[:] = False  # a rise after a restore follows nothing
 
-    def count(self, data: bytes, frames: int = 1) -> None:
-        """Count the transition from the last values to ``data``, ``frames`` frames on."""
+    def count(self, data: bytes, frames: int = 1, *, unseen: bool = False) -> None:
+        """Count the transition from the last values to ``data``, ``frames`` frames on.
+        ``unseen``: over steps that nobody looked at (T-1281)."""
         values = _values(data)
         delta = values - self.last
         changed = delta != 0
@@ -430,12 +436,15 @@ class _RegionStats:
         self.look_falls += big_fall & (delta >= -frames)
         self.top_rises += up & (values >= self.maximum)
         self.round_rises += up & (delta % ROUND == 0)  # points come in round sums (T-1130)
-        self.rises_in_a_row += up & self.rose
+        if unseen:
+            self.ups_unseen += up
+        else:
+            self.rises_in_a_row += up & self.rose
         # Read as signed (T-1191): 128 onwards are below nought, so 0 to 255 is a fall.
         signed = (values + 128) % 256 - (self.last + 128) % 256
         self.signed_ups += signed > 0
         self.signed_downs += signed < 0
-        self.rose = up
+        self.rose = np.zeros_like(up) if unseen else up
         self.unit_steps += (delta == 1) | (delta == -255)  # +1, a roll-over counted as +1
         carry = np.zeros(self.size, dtype=bool)
         carry[1:] = wrapped[:-1]  # the byte below rolled over in the same transition
@@ -480,6 +489,7 @@ class _RegionStats:
             self.top_rises[offsets].tolist(),
             self.round_rises[offsets].tolist(),
             self.rises_in_a_row[offsets].tolist(),
+            self.ups_unseen[offsets].tolist(),
             self.signed_ups[offsets].tolist(),
             self.signed_downs[offsets].tolist(),
             self.last_hop[offsets].tolist(),
@@ -511,6 +521,7 @@ class _RegionStats:
                 top_rises=top_rises,
                 round_rises=round_rises,
                 rises_in_a_row=rises_in_a_row,
+                ups_unseen=ups_unseen,
                 signed_ups=signed_ups,
                 signed_downs=signed_downs,
                 last_hop=last_hop,
@@ -538,6 +549,7 @@ class _RegionStats:
                 top_rises,
                 round_rises,
                 rises_in_a_row,
+                ups_unseen,
                 signed_ups,
                 signed_downs,
                 last_hop,
@@ -570,6 +582,7 @@ class _RegionStats:
             top_rises=int(self.top_rises[offset]),
             round_rises=int(self.round_rises[offset]),
             rises_in_a_row=int(self.rises_in_a_row[offset]),
+            ups_unseen=int(self.ups_unseen[offset]),
             signed_ups=int(self.signed_ups[offset]),
             signed_downs=int(self.signed_downs[offset]),
             last_hop=int(self.last_hop[offset]),
@@ -602,6 +615,7 @@ class ChangeTracker:
         self._changed: deque[int] = deque(maxlen=USUAL_OF)  # bytes changed, last snapshots
         self._generation = 0  # moves on at every snapshot and reset (T-1093)
         self._digits = DigitWatch()  # numbers held one decimal digit a byte (T-1136)
+        self._unseen = False  # the next snapshot follows steps nobody looked at (T-1281)
 
     @property
     def observed(self) -> int:
@@ -639,6 +653,12 @@ class ChangeTracker:
         self._loads = 0
         self._changed.clear()
         self._digits.clear()
+        self._unseen = False
+
+    def expect_unseen(self) -> None:
+        """Steps went by that nobody looked at: what the next snapshot shows to have
+        gone up went up at some time in them (T-1281)."""
+        self._unseen = True
 
     def expect_jump(self) -> None:
         """The next snapshot follows a restore (T-935): move on to it without counting.
@@ -682,9 +702,10 @@ class ChangeTracker:
                 self._digits.move_on(snapshot.regions)
         else:
             for name, data in snapshot.regions.items():
-                self._regions[name].count(data, frames)
+                self._regions[name].count(data, frames, unseen=self._unseen)
             if len(self._digits):
-                self._digits.count(snapshot.regions)
+                self._digits.count(snapshot.regions, unseen=self._unseen)
+        self._unseen = False
         self._previous = snapshot
         return diff
 

@@ -1408,6 +1408,12 @@ class DiscoveryService:
         with self._lock:
             return (0, 0) if self._detector is None else self._detector.rises(variable_id)
 
+    def score_rises_apart(self, variable_id: str) -> int:
+        """How often this score had risen over steps nobody looked at (T-1281): see
+        :meth:`EventDetector.rises_apart`."""
+        with self._lock:
+            return 0 if self._detector is None else self._detector.rises_apart(variable_id)
+
     def score_falls(self, variable_id: str) -> int:
         """How often this score has fallen in play (T-1157): see
         :meth:`EventDetector.falls`."""
@@ -1711,7 +1717,9 @@ class DiscoveryService:
             return
         # Each stage is timed for the "App work" log line (T-947).
         with app_work.timed("discovery: events"):
-            events = self._detector.observe(event.snapshot, put_back=event.put_back)
+            events = self._detector.observe(
+                event.snapshot, put_back=event.put_back, unseen=event.unseen
+            )
             self._say_home_goers(self._detector.take_home_goers())
         if self._look is not None:
             with app_work.timed("discovery: long look"):

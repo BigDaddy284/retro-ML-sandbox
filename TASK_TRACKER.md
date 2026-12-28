@@ -199,6 +199,8 @@ Phases refer to DESIGN.md §16. Phases 1–2 are broken into small tasks now; la
 | T-1274 | The learner of lessons starts from nothing, not from chance. | 8 | Done | – | – |
 | T-1275 | A question that does not know play when it sees it ends no go of practice. | 9 | Done | – | – |
 | T-1280 | Play a game from inside a zip on the built-in emulator. | 9 | Done | – | – |
+| T-1281 | In practice most steps are not looked at: a score that rose over them is not one that rises step after step. | 9 | Done | – | – |
+| T-1282 | The score that pays keeps its place against a guess no better than it. | 9 | Done | – | – |
 | T-1279 | Download a missing emulator core at a click. | 9 | Done | – | – |
 | T-1278 | Saves of the built-in emulator last from one sitting to the next. | 9 | Done | – | – |
 | T-1277 | Pick a game for the built-in emulator in the Console list. | 9 | Done | – | – |
@@ -3351,6 +3353,33 @@ DESIGN.md §11 (experiments and comparison), §13 (competition and sharing), §1
   4. The next time, the chooser opens where the last game was. After a lost connection, Reconnect takes the same game without asking.
 - **Test plan:** `test_cores.py`, `tests/ui/test_pick_a_game.py`, the registry's test (it lists the emulators by name, so it changes with the list); a real core through the real window; deliberate breaks.
 - **Results:** 23 new tests of the cores and the folders, 6 of the window, 2 of the pace; 23 deliberate breaks, all caught. The real window with the free shooter and its real core showed what the tests had not: the picture came 10 times a second, as the play clock and the adapter both waited for the time. The adapter now waits before it plays and may be a tenth of a second behind: 60 frames a second, one at a time. For that `test_it_runs_no_faster_than_asked` (T-1270) changed: it measures the same pace over 600 frames instead of after the first 60. Three tests that list the emulators by name have the new one added. The 72 test files that use the list or the window pass. Not tried on Boss's PC.
+
+### T-1282 – The score that pays keeps its place against a guess no better
+- **Status:** Done
+- **Phase:** 9 (follows T-1281 and T-1174).
+- **Why:** on Boss's PC, 28 Dec, five guesses at Smash T.V.'s score held as digits had the same evidence to the last tenth (8.0: a guess keeps three "moved in a go" lines, whether it moved 79 times or once). Between equals the place in memory decided, so a guess found later at a lower place takes the score's seat, and what was paid is thrown away.
+- **Objective:** the score row changes to another value only where that one is better by something other than its place in memory.
+- **Scope:** `RewardService._score_by_rises`. **Not in it:** the order of guesses itself; which guess is taken first.
+- **Acceptance criteria:**
+  1. Equal in all but the place in memory: the value that pays goes on paying, whichever is lower.
+  2. Better in any other part (confirmed by a person, digits, surer, more evidence): it takes over as before.
+  3. The value that pays is no longer fit to (it falls, it rises step after step, it is gone): the next one takes over as before.
+- **Test plan:** `test_the_paid_score_stays.py`; the older tests of the score row; deliberate breaks.
+- **Results:** 9 tests, 3 of them seen to fail first (the others hold what was so before); 3 deliberate breaks, all caught, one only after a test more. No older test changed. The guesses' evidence is from Boss's PC; the change itself has not run there yet.
+
+### T-1281 – A score that rose over steps nobody looked at
+- **Status:** Done
+- **Phase:** 9 (follows T-1265, T-1156).
+- **Why:** on Boss's PC, 28 Dec, on the built-in emulator: the app found Smash T.V.'s score (ram[400..407]) and practice began at 5:01pm. At 5:07pm it took ram[1647] for the score instead, which moves once a go, then three others, and practised 190,000 steps on them. In 19 goes of 20 practice looks at the whole memory on one step in eight (T-1265). A score that rises every few steps has risen at nearly every such look, which was counted as rising step after step, as a clock does (T-1156), and a clock is not paid.
+- **Objective:** what is said of rises straight after another is said only of looks one step apart.
+- **Scope:** `ObservationService` says that steps went by unseen; the event detector, the digits finder and the change tracker count a rise over them apart. **Not in it:** how often practice looks.
+- **Acceptance criteria:**
+  1. A score that rises at every look of a light go keeps its place and pays; one that rises at every step still does not, however the looks are spaced.
+  2. A rise over unseen steps is neither "in jumps" nor "in a row": a guess known only from such rises is not taken for the score.
+  3. It still counts where the spacing does not matter: against the falls, and as round or not.
+  4. Where every step is looked at nothing changes.
+- **Test plan:** `test_rises_over_unseen_steps.py`: observer, detector, digits, bytes, and the whole app practising on the practice hopper with a score that rises often; deliberate breaks.
+- **Results:** 20 tests, seen to fail first but for two written after a break got through; 26 deliberate breaks, all caught (4 only after a test more). On the practice hopper a score that goes up on one step in four gave 0 rises in jumps and 19 apart in 160 light steps, and 19 in jumps where every step was looked at. The run of Boss's PC cannot be played again here, as the game is not here: that the real score now stays there is still to be seen. No older test changed.
 
 ### T-1280 – Play a game from inside a zip on the built-in emulator
 - **Status:** Done

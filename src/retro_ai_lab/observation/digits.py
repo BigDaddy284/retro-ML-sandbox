@@ -107,6 +107,9 @@ class NumberStats:
     # a game may write its points in two parts a look apart; a third rise in a row is
     # counting, and so was the run it ends.
     rises_in_a_row: int = 0
+    # Of ``ups``, the rises over steps nobody looked at (T-1281): they tell neither that
+    # it goes up in jumps nor that it goes up step after step.
+    ups_unseen: int = 0
     broken: int = 0  # transitions at which a byte of the run held no digit
     # Rises no sum makes (T-1150): a digit went down and the one above it stayed.
     uncarried: int = 0
@@ -115,7 +118,9 @@ class NumberStats:
     running: int = 0  # looks running at which it rose, up to the last
     distinct: set[int] = field(default_factory=set)
 
-    def count(self, value: int | None) -> None:
+    def count(self, value: int | None, *, unseen: bool = False) -> None:
+        """Count the look at ``value``. ``unseen``: steps went by that nobody looked at
+        since the look before (T-1281)."""
         self.samples += 1
         if value is None:
             self.broken += 1
@@ -130,13 +135,16 @@ class NumberStats:
             if rose:
                 self.ups += 1
                 self.round_rises += (value - before) % ROUND == 0
-                self.rises_in_a_row += in_a_run(self.running)
-                self.uncarried += not carried(before, value)
+                if unseen:  # several sums may have been added
+                    self.ups_unseen += 1
+                else:
+                    self.rises_in_a_row += in_a_run(self.running)
+                    self.uncarried += not carried(before, value)
             else:
                 self.downs += 1
                 self.stray_falls += value != 0
         self.rose = rose
-        self.running = self.running + 1 if rose else 0
+        self.running = self.running + 1 if rose and not unseen else 0
 
     def move_on(self, value: int | None) -> None:
         """Take the value without counting a transition (a restore or a load)."""
@@ -272,10 +280,10 @@ class DigitWatch:
             kept[run] = stats
         self._runs = kept
 
-    def count(self, regions: Mapping[str, bytes]) -> None:
+    def count(self, regions: Mapping[str, bytes], *, unseen: bool = False) -> None:
         for run, stats in self._runs.items():
             data = regions.get(run.region)
-            stats.count(None if data is None else run.read(data))
+            stats.count(None if data is None else run.read(data), unseen=unseen)
 
     def move_on(self, regions: Mapping[str, bytes]) -> None:
         for run, stats in self._runs.items():
