@@ -208,11 +208,12 @@ def test_a_long_message_leaves_room_for_the_buttons(qtbot: QtBot, bar: ConnectBa
 def test_a_message_has_the_whole_bar_while_nothing_is_connected(
     qtbot: QtBot, bar: ConnectBar
 ) -> None:
-    bar.resize(1000, 40)
-    qtbot.waitUntil(lambda: bar._status.width() > 500)
+    bar.resize(1000, 40)  # how wide the buttons are depends on the system's letters
+    qtbot.waitUntil(lambda: bar._status.geometry().right() > bar.width() - 20)
     bar.select_adapter("fake")
     press(qtbot, bar)
-    qtbot.waitUntil(lambda: bar._caps.isVisible() and bar._caps.width() > bar._status.width())
+    qtbot.waitUntil(lambda: bar._caps.geometry().right() > bar.width() - 20)
+    assert bar._caps.isVisible() and bar._status.geometry().right() < bar._caps.x()
     bar.disconnect_now()
     qtbot.waitUntil(lambda: not bar._caps.isVisible())
 
