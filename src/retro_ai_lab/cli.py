@@ -16,6 +16,8 @@ from retro_ai_lab import __version__
 
 PROG = "retro-ai-lab"
 
+PLAY_CORE, CHECK_CORE = "--play-core", "--check-core-process"
+
 Launcher = Callable[[Sequence[str]], int]
 
 
@@ -33,6 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     # Hidden: used by the launch smoke test and by tooling to open the app
     # and close it again after a delay.
     parser.add_argument("--exit-after-ms", type=int, default=None, help=argparse.SUPPRESS)
+    # Hidden too: the app starts itself with these to run an emulator core apart (T-1276).
+    parser.add_argument(PLAY_CORE, type=int, default=None, help=argparse.SUPPRESS)
+    parser.add_argument(CHECK_CORE, action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
@@ -74,7 +79,7 @@ def main(argv: Sequence[str] | None = None, *, launch: Launcher = _default_launc
     """
     parser = build_parser()
     try:
-        parser.parse_args(argv)
+        args = parser.parse_args(argv)
     except SystemExit as exc:
         code = exc.code
         if code is None:
@@ -82,4 +87,8 @@ def main(argv: Sequence[str] | None = None, *, launch: Launcher = _default_launc
         if isinstance(code, int):
             return code
         return 1
+    if args.play_core is not None or args.check_core_process:
+        from retro_ai_lab.emulator.libretro import process  # numpy: only where it is needed
+
+        return process.check() if args.check_core_process else process.serve(args.play_core)
     return launch(tuple(argv) if argv is not None else tuple(sys.argv[1:]))

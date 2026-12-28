@@ -3,12 +3,14 @@
 Usage: python packaging/smoke_test.py <path-to-executable> [--starting-window]
 
 Runs the executable with ``--exit-after-ms`` so the real window is created
-and torn down, and then with ``--version`` to check the CLI survived
-packaging. The window run writes its log to a fresh folder, and the log must
-name every stage of the start in order and leave no trace of a start that got
-stuck or crashed (T-995). With ``--starting-window`` the log must also say that
-the built app's "starting" window was showing while it loaded and was closed
-once the main window was up (T-1002). Exit code 0 means all of it passed.
+and torn down, then with ``--version`` to check the CLI survived packaging, and
+with ``--check-core-process`` to see that the app can start itself a second time
+to run an emulator core apart (T-1276). The window run writes its log to a fresh
+folder, and the log must name every stage of the start in order and leave no
+trace of a start that got stuck or crashed (T-995). With ``--starting-window``
+the log must also say that the built app's "starting" window was showing while
+it loaded and was closed once the main window was up (T-1002). Exit code 0
+means all of it passed.
 """
 
 from __future__ import annotations
@@ -110,6 +112,11 @@ def main(argv: list[str]) -> int:
     print(f"version run: exit {version.returncode}, stdout={version.stdout.strip()!r}")
     # A windowed build has no stdout on Windows, so only the exit code is checked there.
     if version.returncode != 0:
+        return 1
+    apart = run(exe, "--check-core-process")
+    print(f"emulator core in a process of its own: exit {apart.returncode}")
+    if apart.returncode != 0:
+        print(apart.stderr)
         return 1
     print("smoke test passed")
     return 0

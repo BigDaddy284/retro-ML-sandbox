@@ -108,6 +108,7 @@ def default_registry(*, practice_console: bool | None = None) -> AdapterRegistry
     """
     from retro_ai_lab.emulator.bizhawk import BizHawkAdapter
     from retro_ai_lab.emulator.fake import FakeEmulatorAdapter
+    from retro_ai_lab.emulator.libretro.adapter import LibretroAdapter
     from retro_ai_lab.emulator.mgba import MgbaAdapter
 
     if practice_console is None:
@@ -116,6 +117,7 @@ def default_registry(*, practice_console: bool | None = None) -> AdapterRegistry
     registry.register(FakeEmulatorAdapter, listed=practice_console)
     registry.register(BizHawkAdapter)
     registry.register(MgbaAdapter)
+    registry.register(LibretroAdapter)
     return registry
 
 

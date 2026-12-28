@@ -5,6 +5,10 @@ All notable changes are recorded here, one entry per completed task. Format loos
 ## [Unreleased]
 
 ### Added
+- T-1276: the emulator inside the app can run in a process of its own. If it crashes or hangs, the app says so and stays as it was; connect again to go on. On Boss's PC practice with it ran 88 steps a second on Smash T.V. where BizHawk gave 20.
+- T-1279: when the core a game needs is missing, "Download it" gets that one file from libretro's own site and opens the game. The app goes online for nothing else, and never by itself.
+- T-1278: on the built-in emulator the start of a remembered way is kept as a file, so the AI can take the way up again the next day, as on BizHawk.
+- T-1277: "Built-in emulator" is in the Console list. Press Connect, pick a game file, and play. The app finds the emulator core in its own folder `cores` or where RetroArch keeps them, and says which file is missing if there is none.
 - T-1270: the app can treat an emulator core it runs itself like any other console: buttons, memory, pictures, saves and speed, by the names BizHawk uses. It is not in the Console list yet.
 - T-1269: the first part of an emulator inside the app, for faster practice. The app can load a libretro core (the emulators RetroArch uses) and a game, play it frame by frame, and read its picture and memory. Nothing in the app uses it yet, and no core or game comes with the app.
 - T-1268: when the AI takes another value for the score in the middle of a go of practice, points count from there. Before, the new value was held against the best of the old one, which could pay for nothing or end the go.

@@ -11,7 +11,7 @@ import pytest
 
 from retro_ai_lab.core import Button, Capabilities, ConfigurationError, EmulatorError
 from retro_ai_lab.emulator.base import EmulatorAdapter
-from retro_ai_lab.emulator.libretro.adapter import FRAMES_A_SECOND, LibretroAdapter
+from retro_ai_lab.emulator.libretro.adapter import FRAMES_A_SECOND, LATE, LibretroAdapter
 from retro_ai_lab.testing.contract import AdapterContract
 from tests.unit.emulator.libretro.made_up_core import MadeUpCore
 
@@ -52,6 +52,7 @@ class Bench:
             rom,
             folder=self.folder / "own",
             load=load,
+            own_process=False,
             clock=self.clock,
             sleep=self.clock.sleep,
         )
@@ -197,18 +198,40 @@ def test_pairs_of_bytes_are_put_right_for_a_mega_drive(bench: Bench) -> None:
     assert console.read_memory("n68k_ram", 1, 1) == bytes((4,))
 
 
+def test_who_keeps_the_time_is_not_held_up_as_well(bench: Bench) -> None:
+    """T-1277: the play clock asks for the frames that are due, late and in lumps now and
+    then. Waiting here too kept the picture at 10 a second."""
+    console, clock = bench.connected(), bench.clock
+    for frames in [1, 1, 6, 2, 1, 5, 6, 6, 1, 1] * 5:
+        clock.now += frames / FRAMES_A_SECOND
+        console.advance_frames(frames)
+    assert clock.slept == 0.0
+
+
+def test_a_picture_is_seen_as_soon_as_it_is_drawn(bench: Bench) -> None:
+    console, clock = bench.connected(), bench.clock
+    run, drawn = bench.cores[0].retro_run.does, []  # type: ignore[attr-defined]
+
+    def told() -> None:
+        drawn.append(clock.now)
+        run()
+
+    bench.cores[0].retro_run.does = told  # type: ignore[attr-defined]
+    for _ in range(20):
+        console.advance_frames(4)
+        assert clock.now == drawn[-1]
+    assert clock.slept > 0.0  # it waited, but before it drew
+
+
 def test_it_runs_no_faster_than_asked(bench: Bench) -> None:
     console, clock = bench.connected(), bench.clock
-    console.step(60)
-    assert clock.slept == pytest.approx(60 / FRAMES_A_SECOND)
-    clock.slept = 0.0
-    console.set_speed(2.0)
-    for _ in range(15):
-        console.step(4)
-    assert clock.slept == pytest.approx(30 / FRAMES_A_SECOND)
-    clock.now, clock.slept = clock.now + 10.0, 0.0  # the app was busy
-    console.step(60)
-    assert clock.slept == pytest.approx(30 / FRAMES_A_SECOND)  # it doesn't hurry after
+    for speed in (1.0, 2.0):
+        console.set_speed(speed)
+        clock.now, clock.slept = clock.now + 10.0, 0.0  # the app was busy
+        for _ in range(150):
+            console.step(4)
+        due = 149 * 4 / (FRAMES_A_SECOND * speed)
+        assert clock.slept == pytest.approx(due - LATE)  # and it hurries no more than that
 
 
 def test_it_doesn_t_wait_when_it_is_behind(bench: Bench) -> None:
